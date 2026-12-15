@@ -33,7 +33,7 @@ OpenBVE VR is built from source for now (there's no download yet). This takes ab
 Open PowerShell in the folder where you want the source:
 
 ```powershell
-git clone https://github.com/<owner>/OpenBVE-VR.git
+git clone https://github.com/xorc7st/OpenBVE-VR.git
 ```
 ```powershell
 cd OpenBVE-VR
