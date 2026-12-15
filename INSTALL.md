@@ -71,7 +71,12 @@ Without it the left panel still works, but it is blank grey.
 
 ## 3. Tell the start menu where your trains and routes are
 
-Create `bin_release\UserData\Settings\vrmenu.cfg` with your two folders (change the paths):
+OpenBVE keeps its settings and its log in **`%APPDATA%\openBVE\Settings\`** (paste that into Explorer's address bar).
+If you've set OpenBVE up with a `filesystem.cfg` that moves them, they're wherever that points, often
+`bin_release\UserData\Settings\`. Below, "the settings folder" means that folder. Run the game once first if it
+doesn't exist yet.
+
+Create `vrmenu.cfg` in the settings folder with your two folders (change the paths):
 
 ```
 trainFolder=C:\path\to\OpenBVE\Train
@@ -122,7 +127,7 @@ train operator leaves once the doors are shut and you've signalled, or 6 s later
 
 ### Settings
 
-`bin_release\UserData\Settings\vr.cfg` (written when you change things in the headset):
+`vr.cfg` in the settings folder (written when you change things in the headset):
 
 | Key | What | Default |
 |---|---|---|
@@ -137,7 +142,7 @@ Command-line extras: `/vrmsaa=N` (anti-aliasing samples, default 4), `/vrstats=0
 ## Troubleshooting
 
 - **The game opens on the desktop, not in the headset.** Link isn't running or isn't the active OpenXR runtime (step 4).
-  The log says why: `bin_release\UserData\Settings\log.txt`, lines starting `VR:`.
+  The log says why: `log.txt` in the settings folder, lines starting `VR:`.
 - **Choppy or juddering.** Look in the log for `VR stats (10 s)` lines: fps and missed frames. Lower `/vrmsaa`, turn off
   Air Link's high bitrate, or close other GPU-heavy programs. Conductor mode draws the whole train, so it is the
   heaviest.

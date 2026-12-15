@@ -129,8 +129,9 @@ grips the handles, presses every button, walks the train, works the doors and th
 OpenBve.exe /vrselftest=1 /route=<route.csv> /train=<train folder> [/vrrole=conductor]
 ```
 It quits by itself (a few minutes). It writes:
-- `VR self-test: ok …` / `FAIL …` lines to `bin_release/UserData/Settings/log.txt`;
-- pictures to `UserData/Settings/VrSelfTest/`.
+- `VR self-test: ok …` / `FAIL …` lines to `log.txt` in OpenBVE's settings folder: `%APPDATA%\openBVE\Settings\`
+  by default, or `bin_release/UserData/Settings/` when a `filesystem.cfg` points there (the original dev machine);
+- pictures to `VrSelfTest/` in the same folder.
 
 `vr-dev/tools/selftest.sh` wraps this. Run **one train at a time**. After any change, run at least the R142 in both
 roles, plus one SMEE train (an R32).
@@ -144,7 +145,7 @@ roles, plus one SMEE train (an R32).
 - `/vrmirror=N`: mirror every Nth frame to the window.
 - `/vrstats=0|1`: the stats overlay.
 
-**Reading a headset run.** The log (`UserData/Settings/log.txt`) gets these lines every 10 s:
+**Reading a headset run.** The log (`log.txt` in the settings folder) gets these lines every 10 s:
 - `VR stats (10 s): fps, missed frames, CPU/GPU ms, draw calls`;
 - `VR average loop (ms): simulation, before eyes, wait for headset, left eye, right eye, mirror…`.
 
