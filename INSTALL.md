@@ -1,6 +1,31 @@
 # Installing OpenBVE VR
 
-OpenBVE VR is built from source for now (there's no download yet). This takes about 15 minutes the first time.
+## The quick way: download it
+
+1. Download **`OpenBVE-VR-<version>.zip`** from the [latest release](https://github.com/xorc7st/OpenBVE-VR/releases/latest)
+   and **unzip the whole thing** (don't run it from inside the zip).
+2. Run **`Setup.exe`**. It isn't signed, so Windows may say "Windows protected your PC": click **More info → Run anyway**.
+3. Choose your OpenBVE **Train folder** and **Route folder** (it finds them itself if it can). The list shows which of
+   your trains are VR-ready.
+4. Click **Install**. It installs for you only (no admin), into `%LOCALAPPDATA%\Programs\OpenBVE VR`, with Start menu
+   and desktop shortcuts. It also copies the R142's second door panel picture from your own R142 (step 2 below).
+5. Set up the headset ([step 4](#4-set-up-the-headset)) and play ([step 5](#5-play)).
+
+**Updates come from GitHub by themselves.** The **OpenBVE VR** shortcut checks this repo's latest release first (it
+gives up after 4 s, so offline it just starts the game). If there's a newer one it asks, downloads it, installs it over
+the old one (keeping your settings and folders) and starts the game. **Start menu → OpenBVE VR → Check for Updates**
+checks on demand. To stop the check at start-up, put `check=0` in `UserData\Settings\update.cfg` in the install folder.
+
+Later: **Start menu → OpenBVE VR → Train and Route Folders** changes the folders; **Uninstall OpenBVE VR** (or
+Windows Settings → Apps) removes it. Your trains and routes are never touched. The installed copy keeps its settings
+and log in its own `UserData\Settings` folder, apart from a normal OpenBVE's.
+
+For a script: `Setup.exe /silent /dir=FOLDER /trains=FOLDER /routes=FOLDER [/noshortcuts]` (writes `setup.log`).
+
+## Building it from source
+
+This takes about 15 minutes the first time. Building yourself needs Visual Studio's tools and Git (below); the
+download doesn't.
 
 ## What you need
 

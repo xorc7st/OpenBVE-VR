@@ -100,7 +100,8 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 | Stereo, 72 fps, hands, handles (NTT + SMEE), TOD touch, buttons, door panels, walking/sitting | built and tested in the headset |
 | Conductor mode, windows, zebra boards, the door key | built and tested in the headset |
 | Start menu in the headset | tested once in the headset; works |
-| Latest batch (log §17.21): the menu laser uses the aim pose, two conductor's panels, each column works its half of the train, partial close, conductor mode hides the driver's cab, frame-rate work at the post | built and self-tested, **waiting for a headset retest** |
+| Log §17.21: the menu laser uses the aim pose, two conductor's panels, partial close, conductor mode hides the driver's cab | tested in the headset (2026-12-15) |
+| Latest batch (log §17.22): fixed door groups (left column cars 1–5, right column 6–10), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
 2025 Kawasaki R142A by Apex, Kawasaki R211A 2025, R32 Phase I/II (three folders), and the R62a Lenox set. Kits are
@@ -151,6 +152,21 @@ roles, plus one SMEE train (an R32).
 
 Every `VR:` line is an event: doors, the key, buttons, the conductor, boards. Ask the tester to play, then read the
 log. At 72 Hz the budget is 13.9 ms.
+
+**Making a release.** Build Release from a clean clone (so nothing local slips in), then run
+`installers/vr/make-release.sh VERSION <clone>/bin_release`. It packs `OpenBVE-VR-VERSION.zip` in `installers/vr/out/`:
+`Setup.exe` (compiled from `installers/vr/Setup.cs` with the .NET Framework's `csc`, no extra tools), `README.txt` and
+the game in `OpenBVE VR/`, without `.pdb`s, `UserData` or the R142's `LeftDoorPanel.png` (the installer copies that
+from the user's own R142). Check it before publishing: unzip, `Setup.exe /silent /dir=… /trains=… /routes=…
+/noshortcuts`, then `/vrselftest=1` from the installed folder. The installer writes OpenBVE's own `filesystem.cfg`
+into the install's `UserData/Settings` (and makes `1.5.0/` there, or OpenBVE won't use that folder and falls back to
+`%APPDATA%`), plus `vrmenu.cfg`, and removes the downloaded-file mark from every file it copies. Publish with
+`gh release create vVERSION <zip> --latest`: installed copies update from it. **Updates:** the shortcuts run
+`OpenBVE VR Setup.exe /launch`, which reads `api.github.com/repos/xorc7st/OpenBVE-VR/releases/latest` (4 s limit),
+compares its tag with the install's `version.txt`, and if newer downloads the release's `OpenBVE-VR-*.zip` asset,
+copies the game over the install (UserData kept), moves its own running exe aside to `*.old` (deleted next run) and
+puts the new `Setup.exe` in its place. So every release must keep that zip name and layout, and a tag that reads as a
+higher version. Test with `/update /yes` on an install whose `version.txt` says an older version.
 
 ## 6. Tricks and tips (learned the hard way)
 
@@ -211,12 +227,14 @@ log. At 72 Hz the budget is 13.9 ms.
 ## 7. What's next
 
 In rough order (log §17.1 has the full step table):
-1. **Headset retest of the §17.21 batch**: the menu laser, both conductor panels, half-train doors, partial close,
-   frame rate at the post.
-2. **Left-wall door panels** for the R142A, Apex and R211A (panel-from-photo), and conductor's panels for them.
-3. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
-4. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn is done).
-5. **Step 15**: OPTO (one-person operation).
-6. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
+1. **Headset retest of the §17.22 batch**: door groups by column, the buzzer, full screen in the menu, frame rate
+   looking down the El.
+2. **Frame rate, if still short**: draw both eyes in one call (instanced stereo), or merge the route's static objects
+   by texture within a block (log §17.22).
+3. **Left-wall door panels** for the R142A, Apex and R211A (panel-from-photo), and conductor's panels for them.
+4. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
+5. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn is done).
+6. **Step 15**: OPTO (one-person operation).
+7. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
 
 Open questions for the owner are in log §21 (SMEE brake positions, deadman type, TOD functions, B Division lines).

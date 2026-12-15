@@ -23,7 +23,9 @@ Without a headset it's still the normal OpenBVE.
 
 ## Get started
 
-- **[INSTALL.md](INSTALL.md)**: build it, set up the headset, play, the controls, settings and troubleshooting.
+- **[Download the latest release](https://github.com/xorc7st/OpenBVE-VR/releases/latest)**: unzip, run `Setup.exe`,
+  choose your train and route folders.
+- **[INSTALL.md](INSTALL.md)**: the installer, building it yourself, set up the headset, play, the controls, settings and troubleshooting.
 - **[DESIGN.md](DESIGN.md)**: for developers and coding agents picking up the work: how it's built, what's done,
   what's next, and tips learned the hard way.
 - **[docs/DESIGN-LOG.md](docs/DESIGN-LOG.md)**: the full step-by-step build log with every decision.
