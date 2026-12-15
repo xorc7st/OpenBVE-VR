@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenBVE VR kit for the R62a (Lenox set) (SMEE, step 12). Nothing in the train's own folder is changed. DESIGN §17.16.
+     The master controller, brake handle and reverser key are found by the handle scanner (step 6); the key is pinched. -->
+<VrCab version="1" division="A">
+  <!-- The horn: the modelled button on the desk top (3D Cab/halfCab.b3d, Horn.png), pushed down. -->
+  <Button control="0" name="horn" from="3D Cab/halfCab.b3d" at="1.1530,2.0340,7.1435" radius="0.0215" push="0,-1,0" travel="0.004" action="Command:HornPrimary" mode="hold" />
+  <!-- The panel on the cab's left wall (a photo, ControlPanel1.png, on a face turned towards the driver): BUZZER signals
+       the conductor (the train's buzzer, held while pushed). The rest are pushable but do nothing yet: the sim has no
+       air-comfort or main-lighting controls. The toggles (END DOOR LIGHT, ENRCON, CAB LIGHT) and the WIPER knob are left
+       as they are. -->
+  <Button control="10" name="BUZZER"              from="3D Cab/halfCab.b3d" at="0.5383,2.5957,7.1637" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="Command:HornSecondary" mode="hold" />
+  <Button control="11" name="RESET"               from="3D Cab/halfCab.b3d" at="0.5548,2.5957,7.2147" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
+  <Button control="12" name="MAIN LIGHTING ON"    from="3D Cab/halfCab.b3d" at="0.5380,2.6970,7.1628" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
+  <Button control="13" name="MAIN LIGHTING OFF"   from="3D Cab/halfCab.b3d" at="0.5548,2.6970,7.2147" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
+  <Button control="14" name="AIR COMFORT ON"      from="3D Cab/halfCab.b3d" at="0.5380,2.7968,7.1628" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
+  <Button control="15" name="AIR COMFORT OFF"     from="3D Cab/halfCab.b3d" at="0.5548,2.7968,7.2147" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
+</VrCab>

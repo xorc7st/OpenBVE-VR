@@ -89,6 +89,26 @@ namespace LibRender2.Objects
 			quadTree = new QuadTree(renderer.currentOptions.ViewingDistance);
 		}
 
+		/// <summary>Hidden objects whose faces are still in the lists until Purge.</summary>
+		private readonly HashSet<ObjectState> pendingHide = new HashSet<ObjectState>();
+
+		/// <summary>Takes the faces of every object hidden since the last call out of the lists. Call before reading them.</summary>
+		public void Purge()
+		{
+			lock (LockObject)
+			{
+				if (pendingHide.Count == 0)
+				{
+					return;
+				}
+				myOpaqueFaces.RemoveAll(x => pendingHide.Contains(x.Object));
+				myAlphaFaces.RemoveAll(x => pendingHide.Contains(x.Object));
+				myOverlayOpaqueFaces.RemoveAll(x => pendingHide.Contains(x.Object));
+				myOverlayAlphaFaces.RemoveAll(x => pendingHide.Contains(x.Object));
+				pendingHide.Clear();
+			}
+		}
+
 		private bool AddObject(ObjectState state)
 		{
 			return state != null && state.Prototype != null && Objects.TryAdd(state, 0);
@@ -104,10 +124,9 @@ namespace LibRender2.Objects
 			{
 				if (Objects.TryRemove(state, out _))
 				{
-					myOpaqueFaces.RemoveAll(x => x.Object == state);
-					myAlphaFaces.RemoveAll(x => x.Object == state);
-					myOverlayOpaqueFaces.RemoveAll(x => x.Object == state);
-					myOverlayAlphaFaces.RemoveAll(x => x.Object == state);
+					// OpenBVE VR: its faces leave the lists at the next Purge, all hidden objects in one pass (hiding a
+					// car's couple of thousand parts one list scan each took tens of milliseconds)
+					pendingHide.Add(state);
 				}	
 			}
 			
@@ -118,6 +137,7 @@ namespace LibRender2.Objects
 			lock (LockObject)
 			{
 				Objects.Clear();
+				pendingHide.Clear();
 				myOpaqueFaces.Clear();
 				myAlphaFaces.Clear();
 				myOverlayOpaqueFaces.Clear();
@@ -134,6 +154,17 @@ namespace LibRender2.Objects
 			if (!result)
 			{
 				return;
+			}
+			lock (LockObject)
+			{
+				if (pendingHide.Remove(State))
+				{
+					// hidden and shown again before a purge: its old faces go first
+					myOpaqueFaces.RemoveAll(x => x.Object == State);
+					myAlphaFaces.RemoveAll(x => x.Object == State);
+					myOverlayOpaqueFaces.RemoveAll(x => x.Object == State);
+					myOverlayAlphaFaces.RemoveAll(x => x.Object == State);
+				}
 			}
 
 			// Per-material cache: avoid repeated textureCache lookups for faces sharing the same material
@@ -325,6 +356,7 @@ namespace LibRender2.Objects
 
 		public List<FaceState> GetSortedPolygons(bool overlay = false)
 		{
+			Purge();
 			if (overlay)
 			{
 				List<FaceState> sorted = GetSortedPolygons(myOverlayAlphaFaces.AsReadOnly(), overlaySortScratch);

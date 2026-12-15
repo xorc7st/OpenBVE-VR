@@ -26,3 +26,13 @@
 *.bin binary
 *.dat binary
 *.tgz binary
+# OpenBVE VR: binary files, never convert line endings
+*.glb binary
+*.blend binary
+*.blend1 binary
+*.wav binary
+*.flac binary
+*.png binary
+*.jpg binary
+*.bmp binary
+*.dll binary

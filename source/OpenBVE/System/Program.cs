@@ -269,8 +269,32 @@ namespace OpenBve {
 				Game.Reset(false);
 			}
 			
+			// OpenBVE VR: /vrmenupreview writes the start menu's panel to a picture and quits
+			if (!string.IsNullOrEmpty(Graphics.VrMenu.PreviewFile))
+			{
+				Graphics.VrMenu.WritePreview();
+				return;
+			}
+			// OpenBVE VR: /vr=1 without a route or a train: the start menu in the headset, not the desktop's (DESIGN §17.20)
+			if (Graphics.VrRenderer.Requested && !Graphics.VrSelfTest.Requested && (result.RouteFile == null || result.TrainFolder == null))
+			{
+				Graphics.VrMenu.Pending = true;
+			}
+			if (Graphics.VrMenu.Pending)
+			{
+				result.Start = true;
+				result.ExperimentalGLMenu = false;
+				Translations.SetInGameLanguage(Translations.CurrentLanguageCode);
+			}
+			else if (Graphics.VrRenderer.Requested && result.RouteFile != null && result.TrainFolder != null)
+			{
+				// remember a command-line start for the menu next time
+				Graphics.VrMenu.RememberCommandLine(result.TrainFolder, result.RouteFile, Graphics.VrConductor.Requested);
+			}
 			// --- show the main WinForms menu if necessary ---
-			if (result.RouteFile == null | result.TrainFolder == null) {
+			if (Graphics.VrMenu.Pending) {
+				// the headset's menu chooses (GameWindow.OnLoad)
+			} else if (result.RouteFile == null | result.TrainFolder == null) {
 				Joysticks.RefreshJoysticks();
 
 				if (CurrentHost.Platform == HostPlatform.AppleOSX && IntPtr.Size != 4)

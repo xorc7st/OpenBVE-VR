@@ -338,6 +338,8 @@ namespace OpenBveApi.FunctionScripting
 					}
 					throw new System.IO.InvalidDataException(f + " is expected to have 1 argument in " + Expression);
 				case "pluginstate":
+				case "vrcontrol":
+				case "vrstate":
 				case "raindrop":
 				case "snowflake":
 					if (n == 1) {

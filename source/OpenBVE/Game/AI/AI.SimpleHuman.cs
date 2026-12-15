@@ -18,6 +18,9 @@ namespace OpenBve
 		/// <summary>This class forms an AI representation of a simple human driver</summary>
 		internal class SimpleHumanDriverAI : GeneralAI
 		{
+			/// <summary>OpenBVE VR conductor mode: the conductor opens and closes the doors, not the AI.</summary>
+			private bool ConductorDoors => Graphics.VrConductor.TakesDoors(Train);
+
 			/// <summary>The time last processed, in seconds since midnight</summary>
 			private double TimeLastProcessed;
 			/// <summary>The processing interval in seconds</summary>
@@ -285,7 +288,7 @@ namespace OpenBve
 						if (Train.Station >= 0 && stopIndex >= 0 && Train.StationDistanceToStopPoint < Program.CurrentRoute.Stations[Train.Station].Stops[stopIndex].BackwardTolerance && (Program.CurrentRoute.Stations[Train.Station].StopsHere(Train) & (Program.CurrentRoute.Stations[Train.Station].OpenLeftDoors | Program.CurrentRoute.Stations[Train.Station].OpenRightDoors) & Math.Abs(Train.CurrentSpeed) < 0.25 & Train.StationState == TrainStopState.Pending))
 						{
 							// doors not fully open at station - open doors
-							if (Train.Specs.DoorOpenMode != DoorMode.Automatic)
+							if (Train.Specs.DoorOpenMode != DoorMode.Automatic && !ConductorDoors)
 							{
 								AttemptToOpenDoors();
 							}
@@ -340,7 +343,7 @@ namespace OpenBve
 						if (Train.Station >= 0 & Train.StationState == TrainStopState.Completed)
 						{
 							// ready for departure - close doors
-							if (Train.Specs.DoorOpenMode != DoorMode.Automatic)
+							if (Train.Specs.DoorOpenMode != DoorMode.Automatic && !ConductorDoors)
 							{
 								doorOpenAttempted = false;
 								Train.CloseDoors(true, true);
@@ -352,7 +355,7 @@ namespace OpenBve
 						else if (Train.Station >= 0 && stopIndex >= 0 && Train.StationDistanceToStopPoint < Program.CurrentRoute.Stations[Train.Station].Stops[stopIndex].BackwardTolerance && (Program.CurrentRoute.Stations[Train.Station].StopsHere(Train) & (Program.CurrentRoute.Stations[Train.Station].OpenLeftDoors | Program.CurrentRoute.Stations[Train.Station].OpenRightDoors) & Math.Abs(Train.CurrentSpeed) < 0.25 & Train.StationState == TrainStopState.Pending))
 						{
 							// doors not fully open at station - open doors
-							if (Train.Specs.DoorOpenMode != DoorMode.Automatic)
+							if (Train.Specs.DoorOpenMode != DoorMode.Automatic && !ConductorDoors)
 							{
 								AttemptToOpenDoors();
 							}
@@ -361,7 +364,7 @@ namespace OpenBve
 						else
 						{
 							// not at station - close doors
-							if (Train.Specs.DoorOpenMode != DoorMode.Automatic)
+							if (Train.Specs.DoorOpenMode != DoorMode.Automatic && !ConductorDoors)
 							{
 								doorOpenAttempted = false;
 								Train.CloseDoors(true, true);
@@ -369,10 +372,32 @@ namespace OpenBve
 						}
 					}
 				}
+				else if (Graphics.VrConductor.HoldsTrain(Train))
+				{
+					// OpenBVE VR conductor mode (DESIGN §17.13): the doors are shut but the conductor hasn't answered the
+					// T/O's buzzes yet: stay put, brakes on, as when boarding
+					if (Train.Handles.Power.Actual > 0)
+					{
+						Train.Handles.Power.ApplyState(-1, true);
+					}
+					if (Train.Handles.Brake is AirBrakeHandle)
+					{
+						Train.Handles.Brake.ApplyState(AirBrakeHandleState.Service);
+					}
+					else
+					{
+						int b = (int)Math.Ceiling(0.5 * Train.Handles.Brake.MaximumNotch);
+						if (Train.Handles.Brake.Driver < b)
+						{
+							Train.Handles.Brake.ApplyState(1, true);
+						}
+					}
+					CurrentInterval = 0.3;
+				}
 				else if (Train.Station >= 0 && stopIndex >= 0 && Train.StationDistanceToStopPoint < Program.CurrentRoute.Stations[Train.Station].Stops[stopIndex].BackwardTolerance && (Program.CurrentRoute.Stations[Train.Station].StopsHere(Train) & (Program.CurrentRoute.Stations[Train.Station].OpenLeftDoors | Program.CurrentRoute.Stations[Train.Station].OpenRightDoors) & Math.Abs(Train.CurrentSpeed) < 0.25 & Train.StationState == TrainStopState.Pending))
 				{
-					// arrived at station - open doors
-					if (Train.Specs.DoorOpenMode != DoorMode.Automatic)
+					// arrived at station - open doors (in conductor mode the conductor does)
+					if (Train.Specs.DoorOpenMode != DoorMode.Automatic && !ConductorDoors)
 					{
 						AttemptToOpenDoors();
 					}

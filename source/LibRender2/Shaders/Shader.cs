@@ -198,6 +198,12 @@ namespace LibRender2.Shaders
 		}
 
 
+		// OpenBVE VR: the last values sent of the uniforms set for every face (ProgramUniform keeps them in the program)
+		private Matrix4 lastModelView, lastTextureMatrix;
+		/// <summary>Self-test: send every value every time (to measure what the cache saves).</summary>
+		public static bool VrNoUniformCache;
+		private bool haveModelView, haveTextureMatrix;
+
 		private Matrix4 ConvertToMatrix4(Matrix4D mat)
 		{
 			return new Matrix4(
@@ -258,6 +264,11 @@ namespace LibRender2.Shaders
 		{
 			Renderer.lastObjectState = null; // clear the cached object state, as otherwise it might be stale
 			Matrix4 matrix = ConvertToMatrix4(ModelViewMatrix);
+			// OpenBVE VR: the same value as last sent (the route's objects are placed in world coordinates, so most share one
+			// matrix): no need to send it again. Per draw call this adds up (DESIGN §17.21).
+			if (haveModelView && matrix == lastModelView && !VrNoUniformCache) return;
+			haveModelView = true;
+			lastModelView = matrix;
 
 			// When transpose is false, B is equal to the transposed matrix of A.
 			// B = transpose(A) = transpose(M * V) = transpose(V) * transpose(M)
@@ -288,6 +299,9 @@ namespace LibRender2.Shaders
 		public void SetCurrentTextureMatrix(Matrix4D TextureMatrix)
 		{
 			Matrix4 matrix = ConvertToMatrix4(TextureMatrix);
+			if (haveTextureMatrix && matrix == lastTextureMatrix && !VrNoUniformCache) return;
+			haveTextureMatrix = true;
+			lastTextureMatrix = matrix;
 			GL.ProgramUniformMatrix4(Handle, UniformLayout.CurrentTextureMatrix, false, ref matrix);
 		}
 
@@ -324,18 +338,36 @@ namespace LibRender2.Shaders
 			GL.ProgramUniform4(Handle, UniformLayout.LightModel, (float)LightModel.X, (float)LightModel.Y, (float)LightModel.Z, (float)LightModel.W);
 		}
 
+		private Color32 lastMaterialAmbient;
+		private bool haveMaterialAmbient;
+
 		public void SetMaterialAmbient(Color32 MaterialAmbient)
 		{
+			if (haveMaterialAmbient && MaterialAmbient == lastMaterialAmbient && !VrNoUniformCache) return;
+			haveMaterialAmbient = true;
+			lastMaterialAmbient = MaterialAmbient;
 			GL.ProgramUniform4(Handle, UniformLayout.MaterialAmbient, MaterialAmbient.R / 255.0f, MaterialAmbient.G / 255.0f, MaterialAmbient.B / 255.0f, MaterialAmbient.A / 255.0f);
 		}
 
+		private Color32 lastMaterialDiffuse;
+		private bool haveMaterialDiffuse;
+
 		public void SetMaterialDiffuse(Color32 MaterialDiffuse)
 		{
+			if (haveMaterialDiffuse && MaterialDiffuse == lastMaterialDiffuse && !VrNoUniformCache) return;
+			haveMaterialDiffuse = true;
+			lastMaterialDiffuse = MaterialDiffuse;
 			GL.ProgramUniform4(Handle, UniformLayout.MaterialDiffuse, MaterialDiffuse.R / 255.0f, MaterialDiffuse.G / 255.0f, MaterialDiffuse.B / 255.0f, MaterialDiffuse.A / 255.0f);
 		}
 
+		private Color32 lastMaterialSpecular;
+		private bool haveMaterialSpecular;
+
 		public void SetMaterialSpecular(Color32 MaterialSpecular)
 		{
+			if (haveMaterialSpecular && MaterialSpecular == lastMaterialSpecular && !VrNoUniformCache) return;
+			haveMaterialSpecular = true;
+			lastMaterialSpecular = MaterialSpecular;
 			GL.ProgramUniform4(Handle, UniformLayout.MaterialSpecular, MaterialSpecular.R / 255.0f, MaterialSpecular.G / 255.0f, MaterialSpecular.B / 255.0f, MaterialSpecular.A / 255.0f);
 		}
 
@@ -345,13 +377,21 @@ namespace LibRender2.Shaders
 			GL.ProgramUniform3(Handle, UniformLayout.MaterialEmission, MaterialEmission.R / 255.0f, MaterialEmission.G / 255.0f, MaterialEmission.B / 255.0f);
 		}
 
+		private float lastShininess = float.NaN;
+
 		public void SetMaterialShininess(float materialShininess)
 		{
+			if (materialShininess == lastShininess && !VrNoUniformCache) return;
+			lastShininess = materialShininess;
 			GL.ProgramUniform1(Handle, UniformLayout.MaterialShininess, materialShininess);
 		}
 
+		private int lastMaterialFlags = int.MinValue;
+
 		public void SetMaterialFlags(MaterialFlags Flags)
 		{
+			if ((int)Flags == lastMaterialFlags && !VrNoUniformCache) return;
+			lastMaterialFlags = (int)Flags;
 			GL.ProgramUniform1(Handle, UniformLayout.MaterialFlags, (int)Flags);
 		}
 
@@ -400,8 +440,12 @@ namespace LibRender2.Shaders
 			GL.ProgramUniform1(Handle, UniformLayout.Brightness, brightness);
 		}
 
+		private float lastOpacity = float.NaN;
+
 		public void SetOpacity(float opacity)
 		{
+			if (opacity == lastOpacity && !VrNoUniformCache) return;
+			lastOpacity = opacity;
 			GL.ProgramUniform1(Handle, UniformLayout.Opacity, opacity);
 		}
 

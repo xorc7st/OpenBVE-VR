@@ -1,89 +1,99 @@
-[![Build Status](https://dev.azure.com/leezer3/OpenBVE/_apis/build/status/leezer3.OpenBVE?branchName=master)](https://dev.azure.com/leezer3/OpenBVE/_build/latest?definitionId=1&branchName=master)
+# OpenBVE VR
 
-[![Build status](https://ci.appveyor.com/api/projects/status/p4d983eclo738hjo?svg=true)](https://ci.appveyor.com/project/leezer3/openbve)
+**Drive and conduct NYC Subway trains in virtual reality.** OpenBVE VR is
+[OpenBVE](https://github.com/leezer3/OpenBVE), the open-source train simulator, with a VR layer added. Put on a
+headset (made on a Meta Quest 2 over Link, through OpenXR) and you stand in the 3D cab with your own hands.
 
-## OpenBVE Source Code - Readme
+- **Drive with your hands.** Grip the real handles in the cab: one hand on an NTT combined handle (R142, R142A,
+  R211A), both hands on an SMEE car's master controller and brake (R32, R62a).
+- **Press real buttons** that move in and click, and **touch the TOD** screen with your fingertip.
+- **Walk the train.** Get up from the seat, walk back through the cars, and hold a button to sit down again.
+- **Work the doors** from 3D door panels with a door key you take off your belt, with the "stand clear of the closing
+  doors" announcement and chime.
+- **Conductor mode.** The AI drives. You stand at the conductor's post in car 5, open and close the doors (each
+  half of the train, or a partial close), signal the operator with the buzzer, pull the window down, lean out, and
+  point at the zebra boards.
+- **A start menu inside the headset** to pick the train, the route and driver or conductor.
+- **72 fps** held in the headset on a mid-range PC (RTX 3060 Ti).
 
-This repository contains the source code for the Train Simulator OpenBVE, a 3D cab based simulator.
+Without a headset it's still the normal OpenBVE.
 
-Supported route formats:
-* Native CSV / RW.
-* BVE5 TXT format.
-* Mechanik DAT format.
+> **Status:** early and "semi working". Tested by one person on a Quest 2, with the trains listed in
+> [INSTALL.md](INSTALL.md). Expect rough edges.
 
-Supported train formats:
-* BVE2 / BVE4, with native OpenBVE extensions.
-* Microsoft Train Simulator (MSTS) - Partial support, work in progress.
+## Get started
 
-OpenBVE is built in OpenGL, using the OpenTK framework for windowing.
+- **[INSTALL.md](INSTALL.md)**: build it, set up the headset, play, the controls, settings and troubleshooting.
+- **[DESIGN.md](DESIGN.md)**: for developers and coding agents picking up the work: how it's built, what's done,
+  what's next, and tips learned the hard way.
+- **[docs/DESIGN-LOG.md](docs/DESIGN-LOG.md)**: the full step-by-step build log with every decision.
 
-### Fixed Errata
+## What VR adds to OpenBVE
 
-These are described fully [here](https://github.com/leezer3/OpenBVE/wiki/Errata).
+The first commit in this repo is upstream OpenBVE exactly as cloned (`leezer3/OpenBVE` at `5de4eb4`, 2026-12-10).
+Everything after it is the VR work, so `git diff <first commit>` shows every change. Most edits to upstream files carry
+an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 
-### Nightly Builds
+### New code
 
-Automatically generated daily builds are available [here](http://vps.bvecornwall.co.uk/OpenBVE/Builds/).
+| Where | What |
+|---|---|
+| `source/OpenBveVr/` | A new project that talks to the headset through **OpenXR**: the session and the per-eye frames (`VrSession`), the Touch controllers (`VrInput`), a small hand-written OpenXR binding (`OpenXr`), the hand model loader (`GlbSkinnedMesh`) and the Khronos OpenXR loader DLL |
+| `source/OpenBVE/Graphics/VrRenderer.cs` | Draws the scene once per eye into the headset; mirror, snap turn, walking speed, player size, settings, performance stats |
+| `VrHands.cs` | Your hands, posed from the controllers |
+| `VrCabHandle.cs` | Finds a cab's handles by scanning its animations, and lets you drive by gripping them (NTT and SMEE) |
+| `VrCabKit.cs` | Reads a train's `vr.xml` kit, which describes its VR parts without touching the train's files |
+| `VrCabButtons.cs`, `VrCabLift.cs` | Pushable buttons and lamps, including ones lifted out of a single big cab model |
+| `VrCabTouch.cs`, `VrTod.cs` | Touching the TOD; the R142's TOD fitted onto other NTT trains |
+| `VrDoorPanel.cs`, `VrKey.cs` | Door panels with announcements and chimes; the door key (belt, either hip, either hand, OFF/ON/CREW) |
+| `VrConductor.cs`, `VrWindow.cs`, `VrZebra.cs` | Conductor mode; side windows you pull down; acknowledging zebra boards |
+| `VrWalk.cs`, `VrOneBody.cs` | Walking through the train with walls; the cab and car body made one space (no z-fighting) |
+| `VrCord.cs` | The R32's pull-cord horn |
+| `VrMenu.cs` | The start menu in the headset |
+| `VrSelfTest.cs` | An automatic test that plays the train on the desktop with fake hands (`/vrselftest=1`) |
+| `OpenBveApi/FunctionScripts/VrVariables.cs` | Animation variables so VR buttons, levers and doors move a train's models |
+| `RouteManager2/ConductorBoard.cs` | The zebra boards a route places |
+| `TrainManager/SafetySystems/Plugin/PluginAssemblyResolver.cs` | Lets a train plugin load the helper DLLs next to it (the R142 needs it) |
 
-### Developer Documentation
-Documentation for development of add-ons (update version of docs originally written by _michelle_) can be found [here](https://openbve-project.net/documentation_hugo/en/).
+### Changes inside OpenBVE's existing files
 
-### Packages
+| Area | File | Change |
+|---|---|---|
+| Start-up | `OpenBVE/System/Program.cs`, `Program/CommandLine.cs` | `/vr`, `/vrrole`, `/vrselftest`, `/vrmenu`, `/vrmenupreview`, `/vrmsaa`, `/vrmirror`, `/vrstats`; the headset menu instead of the desktop one |
+| Main loop | `OpenBVE/System/GameWindow.cs` | Hands each frame to the VR renderer; start menu and loading bar in the headset; frame timing |
+| Rendering | `OpenBVE/Graphics/NewRenderer.cs` | The cab shares the scenery's depth instead of being an overlay; per-eye view; hands drawn |
+| | `LibRender2/BaseRenderer.cs` | Reversed float depth, so distant scenery doesn't flicker |
+| | `LibRender2/Shaders/Shader.cs` | Skips sending uniforms that haven't changed |
+| | `LibRender2/Textures/TextureManager.cs` | Mipmaps and anisotropic filtering in VR (sharper TOD text) |
+| | `LibRender2/Objects/ObjectLibrary.cs` | Hides many objects in one pass |
+| Trains | `TrainManager/Car/CarBase.cs` | Every car's body shows around the cab; far cars drop their small parts; each car follows its own doors; partial close |
+| AI | `OpenBVE/Game/AI/AI.SimpleHuman.cs` | In conductor mode the AI leaves the doors to you and waits for your signal (or 6 s) |
+| Animation | `FunctionScripts.cs`, `OpenBveApi/FunctionScripts/FunctionScript.cs`, `Instructions.cs` | VR variables for animated objects; per-car doors |
+| | `AnimatedObject.cs`, `Plugins/Object.Animated/Plugin.Parser.cs` | Remember which file each cab part came from, so a kit can name it |
+| Routes | `Plugins/Route.CsvRw/…ObjectLoader.cs`, `Structures/Route/FreeObject.cs`, `RouteManager2/CurrentRoute.cs` | Notice zebra boards in a route by their file name |
+| Small hooks | `LibRender2/Camera/Camera.cs`, `openGL/FrameBufferObject.cs`, `Shadows/*.cs` | Move the camera to each eye without redoing visibility; shadow and picking passes return to the eye's framebuffer, not the window |
+| | `OpenBVE/Game/World.cs` | In VR your real head does the tilting: the view no longer pitches and rolls with the car |
+| | `OpenBVE/System/Loading.cs`, `TrainManager/SafetySystems/Plugin/Plugin.Functions.cs` | The R142's TOD plugin on other NTT trains; plugins find their helper DLLs |
+| | `OpenBVE/Game/Game.cs`, `Route.CsvRw/CsvRwRouteParser.cs` | Reset the zebra board list per route |
+| | `ObjectViewer/…`, `RouteViewer/…` | Keep the two viewer tools building with the new animation variables |
+| Build | `OpenBVE.sln`, `OpenBve.csproj`, `TrainManager.csproj`, `OpenBveApi.csproj`, `RouteManager2.csproj` | The new project and files; `assets/**` copied into `Data/` |
 
-OpenBVE now supports the installation of 'package files' , which are intended as a replacement for the now defunct managed content. These are described fully [here](http://openbve-project.net/packages/).
+### Content
 
-### How to build
+| Where | What |
+|---|---|
+| `assets/VrKit/<train>/vr.xml` | Per-train VR kits (R142, R142A ×2, R211A, R32 ×3, R62a): handles, buttons, lamps, door panels, key, windows, conductor's panel, TOD |
+| `assets/VrKit/Common/` | The door key model, pushable light buttons, click sounds (all made for this project) |
+| `assets/VrHands/` | The hand model (WebXR generic hand, MIT) |
+| `vr-dev/tools/` | Blender and Python tools: the key, click sounds, `panel_from_photo` (turns a panel picture into a clickable 3D panel) |
+| `.claude/skills/panel-from-photo/` | The same panel tool as a skill for coding agents |
 
-This build has been tested to compile correctly using Visual Studio 2017 onwards and MonoDevelop. These are described fully [here](Building.md).
+No train files are changed, and none are included.
 
-### Contributing
+## Credits and licences
 
-Please see the [Contributors File](Contributing.md) for a list of contributors, and basic guidelines for contributing to the development of OpenBVE.
-
-
-### Links
-
-**Project Website**:
-
-https://openbve-project.net
-
-Project Source Code on GitHub: https://github.com/leezer3/OpenBVE
-
-**Discussion Boards**:
-
-- [BVE Worldwide](http://bveworldwide.forumotion.com)
-
-**Official Project Forum:**
-
-http://bveworldwide.forumotion.com/f14-the-sim-in-time-general-discussion
-
-### License
-
-The original founder of this project, Michelle intended for this program to be placed in the public domain. 
-In practice over the last 10+ years I've been maintaining this, we've found that whilst public domain was a noble idea, having no recognised licence and attempting to disclaim copyright tends to produce many of it's own challenges.
-
-As a result, all new code is licenced under BSD-2 or a similar permissive licence (as appropriate)- Please see the source headers.
-
-It is our belief that BSD-2 on **new** code keeps most of original philosophical aims intact, whilst at the same time giving the benfits of a recognised licence.
-At some point, the project will probably have to re-licence entirely, but that is somewhere in the future.
-
-In practical terms, what this means is that you can make any modifications to the source like and share your modifications with others.
-Please also see the following issue for further discussion on the topic: https://github.com/leezer3/OpenBVE/issues/305
-
-**Third-Party Libraries**
-
-- OpenBVE uses [**CoreFX**](https://github.com/dotnet/corefx). This is licensed under the _MIT License_, which may be found in [here](licenses/CoreFX.txt).
-- OpenBVE uses [**CS Script**](https://github.com/oleg-shilo/cs-script) for animation scripting. This is licensed under the _MIT License_, which may be found in [here](licenses/CS-Script.txt).
-- OpenBVE uses [**DotNetZip**](https://github.com/haf/DotNetZip.Semverd) for loading compressed DirectX file. This is licensed under the *Microsoft Public License*, which may be found in [here](licenses/DotNetZip.txt).
-- OpenBVE uses [**NAudio**](https://github.com/naudio/NAudio) for decoding sound file. This is licensed under the *Microsoft Public License*, which may be found in [here](licenses/NAudio.txt).
-- OpenBVE uses [**NAudio.Vorbis**](https://github.com/naudio/Vorbis) for decoding Vorbis file. This is licensed under the *Microsoft Public License*, which may be found in [here](licenses/NAudio.Vorbis.txt).
-- OpenBVE uses [**NLayer**](https://github.com/naudio/NLayer) for decoding MP3 file. This is licensed under the *MIT License*, which may be found in [here](licenses/NLayer.txt).
-- OpenBVE uses [**NVorbis**](https://github.com/NVorbis/NVorbis) for decoding Vorbis file. This is licensed under the *Microsoft Public License*, which may be found in [here](licenses/NVorbis.txt).
-- OpenBVE uses [**OpenTK**](https://github.com/opentk/opentk) library for windowing and input handling. This is licensed under the _Open Toolkit Library License_, which may be found in [here](licenses/OpenTK.txt).
-- OpenBVE uses [**ReactiveProperty**](https://github.com/runceel/ReactiveProperty) This is licensed under the *MIT License*, which may be found in [here](licenses/ReactiveProperty.txt).
-- OpenBVE uses [**SharpCompress**](https://github.com/adamhathcock/sharpcompress) for archive handling. This is licensed under the _MIT License_, which may be found in [here](licenses/SharpCompress.txt).
-- OpenBVE uses [**Reactive Extensions**](https://github.com/dotnet/reactive) This is licensed under the *Apache License, Version 2.0*, which may be found in [here](licenses/ReactiveExtensions.txt).
-- OpenBVE uses [**Ude**](https://github.com/yinyue200/ude) for character set detection. This is tri-licensed under the _Mozilla Public License v1.1_, _GPL 2.0_ and _LGPL 2.0_, which may be found in [here](licenses/Ude.txt).
-- OpenBVE uses [**XamlBehaviors for WPF**](https://github.com/microsoft/XamlBehaviorsWpf) This is licensed under the *MIT License*, which may be found in [here](licenses/XamlBehaviorsForWPF.txt).
-- OpenBVE uses [**TOLK**](https://github.com/dkager/tolk) for screen reader API access. This is licenced under the *LGPL V3* which may be found in [here](licences/TOLK.txt)
-- OpenBVE uses [**BVE_Parsing**](https://github.com/leezer3/bve5_parsing) for parsing BVE5 map grammar. This is licenced under the *MIT Licence* which may be found in [here](licences/BVE5.txt)
+- OpenBVE: its authors and contributors, see [Readme.OpenBVE.md](Readme.OpenBVE.md) and `licenses/`.
+- OpenXR loader: Khronos Group, Apache-2.0 (`source/OpenBveVr/native/openxr_loader.LICENSE.txt`).
+- Hand model: WebXR Input Profiles generic hand, MIT (`assets/VrHands/LICENSE.md`).
+- Trains and routes are by their own authors and are not part of this repo. The kits only describe where the VR parts
+  are on them.

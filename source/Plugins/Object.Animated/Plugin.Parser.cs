@@ -39,6 +39,7 @@ namespace Plugin
 				{
 					case AnimatedSection.Include:
 						UnifiedObject[] obj = new UnifiedObject[4];
+						string[] objFiles = new string[4]; // OpenBVE VR: so a VR kit can name an included cab part by its file
 						int objCount = 0;
 						Block.GetVector3(AnimatedKey.Position, ',', out Position);
 						while (Block.RemainingDataValues > 0 && Block.GetNextPath(Folder, out string file))
@@ -46,9 +47,11 @@ namespace Plugin
 							if (obj.Length == objCount)
 							{
 								Array.Resize(ref obj, obj.Length << 1);
+								Array.Resize(ref objFiles, objFiles.Length << 1);
 							}
 
 							currentHost.LoadObject(file, Encoding, out obj[objCount]);
+							objFiles[objCount] = file;
 							objCount++;
 						}
 						for (int j = 0; j < objCount; j++)
@@ -70,6 +73,7 @@ namespace Plugin
 										Translation = Matrix4D.CreateTranslation(Position.X, Position.Y, -Position.Z)
 									};
 									a.States = new[] { aos };
+									a.StateFiles = new[] { objFiles[j] };
 									Result.Objects[ObjectCount] = a;
 									ObjectCount++;
 								}
@@ -210,6 +214,7 @@ namespace Plugin
 							}
 
 							Result.Objects[ObjectCount].States = new ObjectState[stateFiles.Length];
+							Result.Objects[ObjectCount].StateFiles = stateFiles; // OpenBVE VR: so a VR kit can name a cab part by its file
 							bool forceTextureRepeatX = Result.Objects[ObjectCount].TextureShiftXFunction != null & Result.Objects[ObjectCount].TextureShiftXDirection.X != 0.0 |
 							                           Result.Objects[ObjectCount].TextureShiftYFunction != null & Result.Objects[ObjectCount].TextureShiftYDirection.X != 0.0;
 							bool forceTextureRepeatY = Result.Objects[ObjectCount].TextureShiftXFunction != null & Result.Objects[ObjectCount].TextureShiftXDirection.Y != 0.0 |

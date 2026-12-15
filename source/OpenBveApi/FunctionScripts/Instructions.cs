@@ -66,6 +66,8 @@ namespace OpenBveApi.FunctionScripting
 		OverheadVoltsTarget, ThirdRailVoltsTarget, FourthRailVoltsTarget,
 		OverheadHeightTarget, ThirdRailHeightTarget, FourthRailHeightTarget,
 		OverheadAmpsTarget, ThirdRailAmpsTarget, FourthRailAmpsTarget,
+		// OpenBVE VR (DESIGN §11b)
+		VrControl, VrState,
 
 #pragma warning restore CS1591
 

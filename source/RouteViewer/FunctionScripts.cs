@@ -958,6 +958,12 @@ namespace RouteViewer {
 						//Not supported by Route Viewer
 						Function.Stack[s] = 0.0;
 						s++; break;
+					case Instructions.VrControl:
+						Function.Stack[s - 1] = OpenBveApi.FunctionScripting.VrVariables.Get(OpenBveApi.FunctionScripting.VrVariables.Control, Function.Stack[s - 1]);
+						break;
+					case Instructions.VrState:
+						Function.Stack[s - 1] = OpenBveApi.FunctionScripting.VrVariables.Get(OpenBveApi.FunctionScripting.VrVariables.State, Function.Stack[s - 1]);
+						break;
 					case Instructions.SafetyPluginState:
 						//Not supported by Route Viewer
 						Function.Stack[s - 1] = 0.0;

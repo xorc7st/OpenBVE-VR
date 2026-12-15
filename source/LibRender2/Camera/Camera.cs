@@ -47,6 +47,16 @@ namespace LibRender2.Cameras
 				TranslationMatrix = Matrix4D.CreateTranslation(-value.X, -value.Y, value.Z);
 			}
 		}
+		/// <summary>Moves the camera to one VR eye without starting a new visibility update.</summary>
+		/// <remarks>The scene's visible objects are worked out once per frame from the head; both eyes then draw that same set.</remarks>
+		public void SetEyePose(Vector3 position, Vector3 direction, Vector3 up, Vector3 side)
+		{
+			absolutePosition = position;
+			TranslationMatrix = Matrix4D.CreateTranslation(-position.X, -position.Y, position.Z);
+			AbsoluteDirection = direction;
+			AbsoluteUp = up;
+			AbsoluteSide = side;
+		}
 		/// <summary>The absolute in-world camera Direction vector</summary>
 		public Vector3 AbsoluteDirection;
 		/// <summary>The absolute in-world camera Up vector</summary>

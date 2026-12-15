@@ -1,6 +1,8 @@
-﻿using OpenBveApi.Math;
+﻿using System.Collections.Generic;
+using OpenBveApi.Math;
 using OpenBveApi.Objects;
 using OpenBveApi.World;
+using RouteManager2;
 
 namespace CsvRwRouteParser
 {
@@ -17,6 +19,9 @@ namespace CsvRwRouteParser
 		/// <summary>The roll of the object (radians)</summary>
 		private readonly double Roll;
 
+		/// <summary>OpenBVE VR: the free object types (route indices) that are conductor's boards, and their files.</summary>
+		internal static readonly Dictionary<int, string> Boards = new Dictionary<int, string>();
+
 		internal FreeObj(double trackPosition, int type, Vector2 position, double yaw, double pitch = 0, double roll = 0) : base(trackPosition)
 		{
 			Type = type;
@@ -32,6 +37,7 @@ namespace CsvRwRouteParser
 			WorldPosition += Position.X * RailTransformation.X + Position.Y * RailTransformation.Y + dz * RailTransformation.Z;
 			FreeObjects.TryGetValue(Type, out UnifiedObject obj);
 			obj?.CreateObject(WorldPosition, RailTransformation, new Transformation(Yaw, Pitch, Roll), new ObjectCreationParameters(TrackPositionOverride, StartingDistance, EndingDistance));
+			Board(obj, WorldPosition, RailTransformation, TrackPositionOverride);
 		}
 
 		internal void CreateRailAligned(ObjectDictionary FreeObjects, Vector3 WorldPosition, Transformation RailTransformation, double StartingDistance, double EndingDistance)
@@ -40,6 +46,7 @@ namespace CsvRwRouteParser
 			WorldPosition += Position.X * RailTransformation.X + Position.Y * RailTransformation.Y + dz * RailTransformation.Z;
 			FreeObjects.TryGetValue(Type, out UnifiedObject obj);
 			obj?.CreateObject(WorldPosition, RailTransformation, new Transformation(Yaw, Pitch, Roll), new ObjectCreationParameters(TrackPosition, StartingDistance, EndingDistance));
+			Board(obj, WorldPosition, RailTransformation, TrackPosition);
 		}
 
 		internal void CreateGroundAligned(ObjectDictionary FreeObjects, Vector3 WorldPosition, Transformation GroundTransformation, Vector2 Direction, double Height, double StartingDistance, double EndingDistance)
@@ -48,6 +55,37 @@ namespace CsvRwRouteParser
 			Vector3 wpos = WorldPosition + new Vector3(Direction.X * d + Direction.Y * Position.X, Position.Y - Height, Direction.Y * d - Direction.X * Position.X);
 			FreeObjects.TryGetValue(Type, out UnifiedObject obj);
 			obj?.CreateObject(wpos, GroundTransformation, new Transformation(Yaw, Pitch, Roll), new ObjectCreationParameters(TrackPosition, StartingDistance, EndingDistance));
+			Board(obj, wpos, GroundTransformation, TrackPosition);
+		}
+
+		/// <summary>OpenBVE VR: if this is a conductor's board, note where it went (its middle, and the way it faces).</summary>
+		private void Board(UnifiedObject obj, Vector3 position, Transformation baseTransformation, double trackPosition)
+		{
+			if (obj == null || !Boards.TryGetValue(Type, out string file) || Plugin.CurrentRoute?.ConductorBoards == null)
+			{
+				return;
+			}
+			// the middle of its model, else its origin
+			Vector3 middle = Vector3.Zero;
+			if (obj is StaticObject s && s.Mesh?.Vertices != null && s.Mesh.Vertices.Length > 0)
+			{
+				Vector3 lo = s.Mesh.Vertices[0].Coordinates, hi = lo;
+				foreach (VertexTemplate v in s.Mesh.Vertices)
+				{
+					Vector3 c = v.Coordinates;
+					lo = new Vector3(System.Math.Min(lo.X, c.X), System.Math.Min(lo.Y, c.Y), System.Math.Min(lo.Z, c.Z));
+					hi = new Vector3(System.Math.Max(hi.X, c.X), System.Math.Max(hi.Y, c.Y), System.Math.Max(hi.Z, c.Z));
+				}
+				middle = 0.5 * (lo + hi);
+			}
+			Transformation own = new Transformation(Yaw, Pitch, Roll);
+			Vector3 m = new Vector3(middle);
+			m.Rotate(own);
+			m.Rotate(baseTransformation);
+			// A board faces the track: from its side of the rail, back across it.
+			Vector3 across = new Vector3(baseTransformation.X);
+			Vector3 facing = Position.X > 0.0 ? -across : across;
+			Plugin.CurrentRoute.ConductorBoards.Add(new ConductorBoard { Position = position + m, Facing = facing, TrackPosition = trackPosition, Rail = 0, File = file });
 		}
 	}
 }

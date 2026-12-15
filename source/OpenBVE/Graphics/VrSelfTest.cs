@@ -1,0 +1,1959 @@
+// OpenBVE VR: a self-test of hand driving and TOD touch that runs on the desktop, without a headset.
+// OpenBve.exe /vrselftest=1 /route=... /train=...  - waits for the cab, runs the checks, writes them to the log
+// ("VR self-test:" lines) and quits. Nothing is saved.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using LibRender2.Trains;
+using TrainManager.Car;
+using OpenBveApi.Math;
+using OpenBveApi.Objects;
+using TrainManager.Trains;
+using Vector3 = OpenBveApi.Math.Vector3;
+
+namespace OpenBve.Graphics
+{
+	internal static class VrSelfTest
+	{
+		internal static bool Requested;
+		private static bool kitLoaded;
+		private static bool beeped;
+
+		private static bool Beeping(TrainBase train)
+		{
+			return train.Cars[train.DriverCar].Sounds.Plugin.TryGetValue(0, out var s) && s.Buffer != null && s.IsPlaying;
+		}
+		private static int stage;
+		private static double t;
+		private static int failures;
+		private static TouchElement zone;
+		private static int screenBefore, pressesBefore, screenIndex;
+		private static Vector3 centre, far;
+
+		private static void Log(string message)
+		{
+			Program.FileSystem.AppendToLogFile("VR self-test: " + message);
+			if (message.StartsWith("perf from", StringComparison.Ordinal) || message.StartsWith("PROFILE", StringComparison.Ordinal))
+			{
+				// also kept apart: a run that restarts the game (conductor mode) starts the log afresh
+				try { System.IO.File.AppendAllText(System.IO.Path.Combine(Program.FileSystem.SettingsFolder, "vrperf.txt"), DateTime.Now.ToString("HH:mm:ss") + "  " + message + Environment.NewLine); } catch { }
+			}
+		}
+
+		private static void Check(bool ok, string what)
+		{
+			if (!ok) failures++;
+			Log((ok ? "ok   " : "FAIL ") + what);
+		}
+
+		/// <summary>Called once a frame once the simulation is running. True when finished (the game then closes).</summary>
+		internal static bool Frame(double dt)
+		{
+			t += dt;
+			TrainBase train = TrainManager.PlayerTrain;
+			VrRenderer.PlainCabView(Program.Renderer.Camera);
+			switch (stage)
+			{
+				case 0:
+					Log("start: " + (train == null ? "no train" : train.Cars.Length + " cars, driver car " + train.DriverCar) + ", camera " + Program.Renderer.Camera.CurrentMode + ".");
+					try
+					{
+						failures += VrHands.SelfTest(Log);
+						if (VrConductor.Requested)
+						{
+							Log("conductor mode: the AI has the handle, so the handle test is skipped.");
+						}
+						else
+						{
+							failures += VrCabHandle.SelfTest(Log);
+						}
+					}
+					catch (Exception ex)
+					{
+						failures++;
+						Log("FAIL handle test threw " + ex);
+					}
+					// /vrrole=conductor: only the conductor's tests (the AI drives; the driver's tests are for a normal run)
+					Next(VrConductor.Requested ? 60 : 1);
+					return false;
+				case 1:
+					// the train's vr.xml first: a <Tod> kit adds touch zones (step 11); give them a moment to be placed
+					if (!kitLoaded)
+					{
+						kitLoaded = true;
+						VrCabKit.Ensure(train);
+						t = 0.0;
+					}
+					if (t < 0.3)
+					{
+						break;
+					}
+					if (VrTod.Configured)
+					{
+						Log("TOD kit: " + VrTod.Zones + " zones on " + VrTod.Screens + " screens, " + VrTod.Parts + " page parts, from " + VrTod.Source +
+						    (VrTod.PluginSwapped ? "; its plugin runs." : "; its plugin is NOT running."));
+						Check(VrTod.PluginSwapped, "the TOD's own plugin runs in place of the train's.");
+					}
+					{
+						// the TOD's sounds (the R142's): the selection beep (0) and, where its plugin was brought in, its messages (1-18)
+						var sounds = train.Cars[train.DriverCar].Sounds.Plugin;
+						bool Has(int i) => sounds.TryGetValue(i, out var s) && s.Buffer != null;
+						if (VrTod.PluginSwapped)
+						{
+							int n = 0;
+							for (int i = 1; i <= 18; i++) if (Has(i)) n++;
+							Check(n == 18, "the R142's 18 Special Automatic Messages are this train's plugin sounds 1-18 (" + n + " there).");
+						}
+						if (VrTod.Configured || VrTod.SoundsLoaded > 0)
+						{
+							Check(Has(0), "the TOD's selection beep is plugin sound 0.");
+						}
+					}
+					if (!PickZone(train))
+					{
+						Next(20);
+						return false;
+					}
+					VrCabTouch.FakeTip = far;
+					Next(2);
+					break;
+				case 2:
+					// fingertip away from the screen
+					if (t > 0.2)
+					{
+						pressesBefore = VrCabTouch.Presses;
+						VrCabTouch.FakeTip = centre;
+						Next(3);
+					}
+					break;
+				case 3:
+					// fingertip on the zone
+					if (t > 0.3)
+					{
+						Check(VrCabTouch.Touching(1) && VrCabTouch.Presses == pressesBefore + 1, "fingertip in the zone presses it (presses " + (VrCabTouch.Presses - pressesBefore) + ").");
+						VrCabTouch.FakeTip = SideOf(zone);
+						Next(4);
+					}
+					break;
+				case 4:
+					// slid off past an edge: cancelled, no screen change
+					if (t > 0.2)
+					{
+						Check(!VrCabTouch.Touching(1) && Screen(train) == screenBefore, "sliding off the edge cancels (screen " + Screen(train) + ", was " + screenBefore + ").");
+						VrCabTouch.FakeTip = far;
+						Next(5);
+					}
+					break;
+				case 5:
+					if (t > 0.2)
+					{
+						VrCabTouch.FakeTip = centre;
+						Next(6);
+					}
+					break;
+				case 6:
+					if (t > 0.3)
+					{
+						Check(VrCabTouch.Touching(1), "pressed again.");
+						beeped = false;
+						Next(7);
+					}
+					break;
+				case 7:
+					// pulled back out towards the driver's eye, a few millimetres a frame: a tap, the screen changes
+					VrCabTouch.FakeTip = centre + (FrontOf(zone) - centre) * Math.Min(1.0, t / 0.25);
+					beeped |= Beeping(train);
+					if (t > 0.4)
+					{
+						Check(!VrCabTouch.Touching(1) && Screen(train) == zone.JumpScreenIndex,
+							"pulling the finger back out taps: screen " + Screen(train) + " (want " + zone.JumpScreenIndex + ", was " + screenBefore + ").");
+						Next(8);
+					}
+					break;
+				case 8:
+					beeped |= Beeping(train);
+					if (t > 1.5)
+					{
+						if (train.Cars[train.DriverCar].Sounds.Plugin.TryGetValue(0, out var beep) && beep.Buffer != null)
+						{
+							Check(beeped, "the tap beeps (the TOD plugin plays its selection beep, sound 0).");
+						}
+						Log("1.5 s later the screen is " + Screen(train) + " (the TOD plugin may move it on).");
+						screenIndex = 0;
+						Next(10);
+					}
+					break;
+				case 10:
+					// every screen in turn: its zones must be where the fingertip test finds them
+					if (!train.Cars[train.DriverCar].CarSections.TryGetValue(CarSectionType.Interior, out CarSection cab) || screenIndex >= cab.Groups.Length)
+					{
+						if (VrTod.Configured && cab != null)
+						{
+							// pictures of the fitted TOD: the operating screen, and the route selection screen
+							int was = cab.CurrentAdditionalGroup;
+							cab.CurrentAdditionalGroup = 0;
+							View(train, train.DriverCar, VrTod.Middle + VrTod.Facing * 0.35, -1.0 * VrTod.Facing, "tod");
+							View(train, train.DriverCar, VrTod.Middle + VrTod.Facing * 0.9 + new Vector3(-0.35, 0.25, 0), VrTod.Middle - (VrTod.Middle + VrTod.Facing * 0.9 + new Vector3(-0.35, 0.25, 0)), "tod-in-cab");
+							cab.CurrentAdditionalGroup = was;
+						}
+						Next(20);
+						break;
+					}
+					if (t < 0.15)
+					{
+						if (cab.CurrentAdditionalGroup != screenIndex - 1)
+						{
+							cab.CurrentAdditionalGroup = screenIndex - 1;
+							train.Cars[train.DriverCar].ChangeCarSection(CarSectionType.Interior, false, true);
+						}
+						break;
+					}
+					TouchElement[] zones = cab.Groups[screenIndex].TouchElements;
+					if (zones != null && zones.Length > 0)
+					{
+						int hit = 0;
+						foreach (TouchElement z in zones)
+						{
+							if (VrCabTouch.Inside(z, Centre(z), 0) >= 0) hit++;
+						}
+						Check(hit == zones.Length, "screen " + (screenIndex - 1) + ": " + hit + " of " + zones.Length + " zones hit at their middle.");
+					}
+					screenIndex++;
+					t = 0;
+					break;
+				case 20:
+					// Pictures of the one-space view (D17): the cab and the car bodies together, as the headset draws them.
+					VrCabTouch.FakeTip = null;
+					global::TrainManager.Car.CarBase.VrTrainVisible = true;
+					if (shot >= Shots.Length)
+					{
+						Program.Renderer.Camera.Alignment = new LibRender2.Cameras.CameraAlignment();
+						Next(30);
+						break;
+					}
+					Vector3 driver = train.Cars[train.DriverCar].Driver;
+					var view = Shots[shot];
+					Program.Renderer.Camera.Alignment = new LibRender2.Cameras.CameraAlignment
+					{
+						Position = new Vector3(view.Centre ? -driver.X : 0.0, 0.0, view.Forward),
+						Yaw = view.Yaw,
+						Pitch = view.Pitch
+					};
+					shotFrames++;
+					// a few frames as well as the time: after a slow frame (the timing below) the next one jumps on
+					if (t > 0.4 && shotFrames > 5)
+					{
+						shotFrames = 0;
+						if (shot == 0)
+						{
+							double still = VrOneBody.StillOn(train, out string worst);
+							Log("one body: " + VrOneBody.Summary);
+							Check(still < 0.05, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+								"the cab and the car body are one: {0:0.000} m² of the body still lies on the cab{1}.", still, worst.Length > 0 ? " (most: " + worst + ")" : ""));
+						}
+						if (shot == 1 || shot == 3)
+						{
+							string where = shot == 1 ? "the driver's seat" : "the first car";
+							// as before: every car, nothing left out
+							global::TrainManager.Car.CarBase.VrNearCar = -1;
+							Program.Renderer.VrNoCull = true;
+							Perf(train, where + ", all drawn");
+							Program.Renderer.VrNoCull = false;
+							VrRenderer.NearCars(true, Program.Renderer.Camera.AbsolutePosition);
+							Perf(train, where);
+							global::TrainManager.Car.CarBase.VrNearCar = -1;
+							for (int c = 0; c < train.Cars.Length; c++) train.Cars[c].UpdateObjects(0.0, true, false);
+						}
+						Snapshot(view.Name, view.OneSpace);
+						if (view.Name == "cab-back")
+						{
+							Program.Renderer.VrNoCull = true;
+							Snapshot("cab-back-nocull", true);
+							Program.Renderer.VrNoCull = false;
+						}
+						shot++;
+						t = 0;
+					}
+					return false;
+				case 30:
+					// walk maps of the first two cars, as pictures
+					global::TrainManager.Car.CarBase.VrTrainVisible = true;
+					if (t > 0.3)
+					{
+						string folder = System.IO.Path.Combine(Program.FileSystem.SettingsFolder, "VrSelfTest");
+						System.IO.Directory.CreateDirectory(folder);
+						for (int c = 0; c < Math.Min(2, train.Cars.Length); c++)
+						{
+							VrWalk.Map map = VrWalk.Wait(train, c);
+							Vector3 eye = train.Cars[train.DriverCar].Driver;
+							VrWalk.SaveMap(map, System.IO.Path.Combine(folder, "walkmap-car" + c + ".png"), c == train.DriverCar ? eye : (Vector3?)null);
+							Log("walk map car " + c + ": " + map.Nx + "x" + map.Nz + " cells, floor " + map.Floor.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) +
+							    ", driver's eye " + (c == train.DriverCar ? (map.Free(eye.X, eye.Z) ? "free" : "blocked") : "-") + ".");
+						}
+						Next(40);
+					}
+					return false;
+				case 40:
+					// Walking: stand up, step across to the aisle, walk back through the cab door and two cars.
+					global::TrainManager.Car.CarBase.VrTrainVisible = true;
+					if (t < 0.2) return false;
+					VrWalk.Seated = true;
+					VrWalk.Stand(train, Program.Renderer.Camera, Program.Renderer.Camera.AbsolutePosition, 1.0);
+					walkLog = 0;
+					Next(41);
+					return false;
+				case 41:
+				case 42:
+				{
+					global::TrainManager.Car.CarBase.VrTrainVisible = true;
+					var cam = Program.Renderer.Camera;
+					int carNow = train.CameraCar;
+					Vector3 head = VrWalk.ToCar(train.Cars[carNow], cam.AbsolutePosition);
+					VrWalk.Map map = VrWalk.Wait(train, carNow);
+					Vector3 forward = VrWalk.FromCar(train.Cars[carNow], new Vector3(0, 0, 1)) - VrWalk.FromCar(train.Cars[carNow], Vector3.Zero);
+					double sx = 0, sy = 0;
+					if (stage == 41)
+					{
+						// to the centre line
+						if (Math.Abs(head.X) > 0.05) sx = head.X > 0 ? -1 : 1;
+						else Next(42);
+					}
+					else
+					{
+						sy = -1; // walk backwards along the car (facing the front)
+						// back to the aisle only when well off it (round a pole the walker steps aside by itself)
+						if (head.X > 0.35) sx = -0.5;
+						if (head.X < -0.35) sx = 0.5;
+					}
+					VrWalk.Walk(train, cam, cam.AbsolutePosition, forward, sx, sy, 1.5, dt);
+					walkLog += dt;
+					if (walkLog > 1.0)
+					{
+						walkLog = 0;
+						Log(string.Format(System.Globalization.CultureInfo.InvariantCulture, "walking: car {0}, at x {1:0.00} z {2:0.00} ({3}).", carNow, head.X, head.Z,
+							map.Free(head.X, head.Z) ? "free" : "blocked"));
+					}
+					if (stage == 42 && train.CameraCar >= train.DriverCar + 2)
+					{
+						Check(true, "walked from the cab back into car " + train.CameraCar + " in " + t.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
+						Snapshot("walk-car" + train.CameraCar, true);
+						Next(43);
+					}
+					else if (stage == 42 && t > 40)
+					{
+						Check(false, "walking back stopped in car " + carNow + " at z " + head.Z.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ".");
+						Snapshot("walk-stuck", true);
+						Next(43);
+					}
+					return false;
+				}
+				case 43:
+					VrWalk.Sit(train, Program.Renderer.Camera);
+					Check(train.CameraCar == train.DriverCar, "sitting down goes back to the driver's car.");
+					global::TrainManager.Car.CarBase.VrTrainVisible = false;
+					buttonIndex = -1;
+					Next(VrDoorPanel.KeyedForDriver ? 44 : 50);
+					return false;
+				case 44:
+				case 45:
+				case 46:
+				case 47:
+				case 48:
+				case 49:
+					return DriverKeyStage(train, dt);
+				case 140:
+				case 141:
+				case 142:
+				case 143:
+					return SecondPanelStage(train, dt);
+				case 50:
+				case 51:
+				case 52:
+				case 53:
+				case 54:
+				case 55:
+				case 56:
+					return ButtonStage(train, dt);
+				case 60:
+				case 61:
+				case 62:
+				case 63:
+				case 64:
+				case 65:
+				case 66:
+				case 67:
+				case 68:
+				case 69:
+				case 70:
+				case 71:
+				case 72:
+				case 73:
+				case 74:
+				case 75:
+				case 150:
+				case 151:
+				case 152:
+				case 153:
+				case 154:
+					return ConductorStage(train, dt);
+				case 76:
+				case 77:
+				case 78:
+				case 79:
+					return CordStage(train, dt);
+				case 80:
+				case 81:
+				case 82:
+				case 83:
+				case 84:
+				case 85:
+				case 86:
+				case 87:
+					return WindowStage(train, dt);
+				default:
+					VrCabTouch.FakeTip = null;
+					Log("finished: " + (failures == 0 ? "all passed." : failures + " failure(s)."));
+					return true;
+			}
+			// the touch code runs in the VR frame; without a headset, run it here
+			VrCabTouch.Update(null, 1.0, true, dt);
+			return false;
+		}
+
+		private static int shot, shotFrames;
+		private static double walkLog;
+		private static int buttonIndex, clicksBefore, headlightsBefore;
+		private static VrCabButtons.Button button;
+		private static int frames;
+
+		/// <summary>Where the pictures are taken from: metres forward of the driver's eye (negative = back into the car),
+		/// on the car's centre line or at the driver's seat, yaw and pitch in radians.</summary>
+		private static readonly (string Name, bool Centre, double Forward, double Yaw, double Pitch, bool OneSpace)[] Shots =
+		{
+			("cab-forward-desktop", false, 0.0, 0.0, -0.15, false),
+			("cab-forward", false, 0.0, 0.0, -0.15, true),
+			("cab-back", false, 0.0, Math.PI, 0.0, true),
+			("car-forward", true, -4.0, 0.0, 0.0, true),
+			("car-back", true, -3.0, Math.PI, 0.0, true),
+			("car-side", true, -6.0, 0.5 * Math.PI, -0.1, true),
+			("car-end", true, -11.0, Math.PI, 0.0, true),
+		};
+
+		/// <summary>Times the one-space view drawn as the headset draws it (two eyes, the second reusing the first's face lists),
+		/// and the train's per-frame object update, and logs them with the draw calls and faces. Desktop resolution, so the
+		/// GPU time is low, but the CPU time and the draw calls are the headset's.</summary>
+		internal static void Perf(TrainBase train, string where)
+		{
+			PerfInner(train, where);
+		}
+
+		private static void PerfInner(TrainBase train, string where)
+		{
+			NewRenderer r = Program.Renderer;
+			int w = r.Screen.Width, h = r.Screen.Height;
+			double tu = Math.Tan(0.5 * r.Camera.VerticalViewingAngle), tr = tu * w / h;
+			const int Frames = 30;
+			long ticks = 0, gpuNs = 0, updateTicks = 0, worldTicks = 0;
+			int calls = 0, opaque, alpha, overlayOpaque, overlayAlpha;
+			Dictionary<int, int> byOwner = new Dictionary<int, int>();
+			int query = OpenTK.Graphics.OpenGL.GL.GenQuery();
+			try
+			{
+				r.VrTanLeft = -tr; r.VrTanRight = tr; r.VrTanUp = tu; r.VrTanDown = -tu;
+				r.VrEyeActive = true;
+				r.ReversedDepth = true;
+				r.VrOneSpace = true;
+				OpenTK.Graphics.OpenGL.GL.ClipControl(OpenTK.Graphics.OpenGL.ClipOrigin.LowerLeft, OpenTK.Graphics.OpenGL.ClipDepthMode.ZeroToOne);
+				OpenBveApi.Objects.AnimatedObject.VrCountStill = OpenBveApi.Objects.AnimatedObject.VrCountMoving = OpenBveApi.Objects.AnimatedObject.VrCountSkipped = 0;
+				for (int i = -3; i < Frames; i++)
+				{
+					if (i == 0) OpenBveApi.Objects.AnimatedObject.VrCountStill = OpenBveApi.Objects.AnimatedObject.VrCountMoving = OpenBveApi.Objects.AnimatedObject.VrCountSkipped = 0;
+					long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
+					ObjectManager.UpdateAnimatedWorldObjects(1.0 / 72.0, false);
+					long u0 = System.Diagnostics.Stopwatch.GetTimestamp();
+					for (int c = 0; c < train.Cars.Length; c++) train.Cars[c].UpdateObjects(1.0 / 72.0, false, true);
+					long u1 = System.Diagnostics.Stopwatch.GetTimestamp();
+					if (i >= 0) worldTicks += u0 - w0;
+					OpenTK.Graphics.OpenGL.GL.Finish();
+					if (i >= 0) OpenTK.Graphics.OpenGL.GL.BeginQuery(OpenTK.Graphics.OpenGL.QueryTarget.TimeElapsed, query);
+					long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+					for (int eye = 0; eye < 2; eye++)
+					{
+						r.VrReuseFaceLists = eye == 1;
+						r.RenderScene(0.0, 0.0);
+						if (i >= 0) calls += r.OpaqueDrawCalls + r.AlphaDrawCalls;
+					}
+					long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+					if (i >= 0)
+					{
+						OpenTK.Graphics.OpenGL.GL.EndQuery(OpenTK.Graphics.OpenGL.QueryTarget.TimeElapsed);
+						OpenTK.Graphics.OpenGL.GL.GetQueryObject(query, OpenTK.Graphics.OpenGL.GetQueryObjectParam.QueryResult, out long ns);
+						gpuNs += ns;
+						ticks += t1 - t0;
+						updateTicks += u1 - u0;
+					}
+				}
+				// whose faces they are: each car's body and cab, the rest is the route
+				Dictionary<ObjectState, int> owner = new Dictionary<ObjectState, int>();
+				for (int c = 0; c < train.Cars.Length; c++)
+				{
+					foreach (var section in train.Cars[c].CarSections)
+					{
+						foreach (var group in section.Value.Groups)
+						{
+							if (group?.Elements == null) continue;
+							foreach (AnimatedObject e in group.Elements)
+							{
+								if (e?.internalObject != null) owner[e.internalObject] = section.Key == CarSectionType.Interior ? 1000 + c : c;
+							}
+						}
+					}
+				}
+				byOwner.Clear();
+				{
+					// what was drawn (in view), by whose it is, and the busiest objects
+					Dictionary<int, int> drawnBy = new Dictionary<int, int>();
+					Dictionary<string, int> drawnObj = new Dictionary<string, int>();
+					int[] band = new int[6];
+					int under = 0;
+					foreach (var face in r.VrDrawnFaces())
+					{
+						int who = face.Object != null && owner.TryGetValue(face.Object, out int o) ? o : -1;
+						if (who < 0 && face.Object?.Prototype?.Mesh?.Vertices != null && face.Face.Vertices != null && face.Face.Vertices.Length > 0)
+						{
+							// where the face is: its first corner, in the world (the route's static objects are in world coordinates)
+							var vtx = face.Object.Prototype.Mesh.Vertices[face.Face.Vertices[0].Index].Coordinates;
+							Matrix4D mm = face.Object.ModelMatrix;
+							Vector3 wp = new Vector3(vtx.X * mm.Row0.X + vtx.Y * mm.Row1.X - vtx.Z * mm.Row2.X + mm.Row3.X, vtx.X * mm.Row0.Y + vtx.Y * mm.Row1.Y - vtx.Z * mm.Row2.Y + mm.Row3.Y, -(vtx.X * mm.Row0.Z + vtx.Y * mm.Row1.Z - vtx.Z * mm.Row2.Z + mm.Row3.Z));
+							double dist = (wp - r.Camera.AbsolutePosition).Norm();
+							band[dist < 25 ? 0 : dist < 50 ? 1 : dist < 100 ? 2 : dist < 200 ? 3 : dist < 400 ? 4 : 5]++;
+							foreach (var cc in train.Cars)
+							{
+								Vector3 pc = VrWalk.ToCar(cc, wp);
+								if (Math.Abs(pc.X) < 0.5 * cc.Width + 0.2 && pc.Y < 0.6 && Math.Abs(pc.Z) < 0.5 * cc.Length + 0.5) { under++; break; }
+							}
+						}
+						drawnBy.TryGetValue(who, out int n);
+						drawnBy[who] = n + 1;
+						string key = (who < 0 ? "route" : "car " + who) + ":" + (face.Object?.Prototype?.Mesh?.Materials != null && face.Object.Prototype.Mesh.Materials.Length > 0 && face.Object.Prototype.Mesh.Materials[0].DaytimeTexture != null ? System.IO.Path.GetFileName(face.Object.Prototype.Mesh.Materials[0].DaytimeTexture.Origin.ToString()) : "-");
+						drawnObj.TryGetValue(key, out int m);
+						drawnObj[key] = m + 1;
+					}
+					Log("PROFILE updates a frame from " + where + ": still " + OpenBveApi.Objects.AnimatedObject.VrCountStill / Frames + " (skipped " + OpenBveApi.Objects.AnimatedObject.VrCountSkipped / Frames + "), with functions " + OpenBveApi.Objects.AnimatedObject.VrCountMoving / Frames);
+					Log("PROFILE route faces drawn from " + where + " by distance (<25, <50, <100, <200, <400, more m): " + string.Join(", ", band) + "; under the train: " + under);
+					Log("PROFILE drawn from " + where + ": " + string.Join(", ", drawnBy.OrderBy(k => k.Key).Select(k => (k.Key < 0 ? "route" : "car " + k.Key) + " " + k.Value))
+						+ " | busiest: " + string.Join("; ", drawnObj.OrderByDescending(k => k.Value).Take(25).Select(k => k.Key + " x" + k.Value)));
+				}
+				lock (r.VisibleObjects.LockObject)
+				{
+					foreach (var list in new[] { r.VisibleObjects.OpaqueFaces, r.VisibleObjects.AlphaFaces, r.VisibleObjects.OverlayOpaqueFaces, r.VisibleObjects.OverlayAlphaFaces })
+					{
+						foreach (var face in list)
+						{
+							int who = face.Object != null && owner.TryGetValue(face.Object, out int o) ? o : -1;
+							byOwner.TryGetValue(who, out int n);
+							byOwner[who] = n + 1;
+						}
+					}
+					opaque = r.VisibleObjects.OpaqueFaces.Count;
+					alpha = r.VisibleObjects.AlphaFaces.Count;
+					overlayOpaque = r.VisibleObjects.OverlayOpaqueFaces.Count;
+					overlayAlpha = r.VisibleObjects.OverlayAlphaFaces.Count;
+				}
+			}
+			finally
+			{
+				OpenTK.Graphics.OpenGL.GL.ClipControl(OpenTK.Graphics.OpenGL.ClipOrigin.LowerLeft, OpenTK.Graphics.OpenGL.ClipDepthMode.NegativeOneToOne);
+				r.VrEyeActive = false;
+				r.ReversedDepth = false;
+				r.VrOneSpace = false;
+				r.VrReuseFaceLists = false;
+				r.ResetOpenGlState();
+				r.UpdateViewport(LibRender2.Viewports.ViewportChangeMode.NoChange);
+				OpenTK.Graphics.OpenGL.GL.DeleteQuery(query);
+			}
+			double ms = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+			Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+				"perf from {0}: {11} cars shown, both eyes {1:0.00} ms CPU, {2:0.00} ms GPU (at {3}x{4}), {5} draw calls; train update {6:0.00} ms, route objects {12:0.00} ms; faces: world {7} solid + {8} see-through, cab pass {9} + {10}.",
+				where, ticks * ms / Frames, gpuNs / 1e6 / Frames, w, h, calls / Frames, updateTicks * ms / Frames, opaque, alpha, overlayOpaque, overlayAlpha,
+				train.Cars.Count(c => global::TrainManager.Car.CarBase.VrNearCar < 0 || Math.Abs(c.Index - global::TrainManager.Car.CarBase.VrNearCar) <= global::TrainManager.Car.CarBase.VrCarReach), worldTicks * ms / Frames)
+				+ (r.VrNoCull ? "" : " Left out as outside the view: " + r.VrCulledFaces + " of " + (r.VrCulledFaces + r.VrKeptFaces) + " faces.")
+				+ " By whom: " + string.Join(", ", byOwner.OrderBy(k => k.Key).Select(k => (k.Key < 0 ? "route" : k.Key >= 1000 ? "cab " + (k.Key - 1000) : "car " + k.Key) + " " + k.Value)));
+		}
+
+		/// <summary>Draws one frame the way a VR eye is drawn (or the desktop way) into the window and saves it.</summary>
+		private static void Snapshot(string name, bool oneSpace)
+		{
+			NewRenderer r = Program.Renderer;
+			int w = r.Screen.Width, h = r.Screen.Height;
+			double tu = Math.Tan(0.5 * r.Camera.VerticalViewingAngle), tr = tu * w / h;
+			try
+			{
+				if (oneSpace)
+				{
+					r.VrTanLeft = -tr; r.VrTanRight = tr; r.VrTanUp = tu; r.VrTanDown = -tu;
+					r.VrEyeActive = true;
+					r.ReversedDepth = true;
+					r.VrOneSpace = true;
+					OpenTK.Graphics.OpenGL.GL.ClipControl(OpenTK.Graphics.OpenGL.ClipOrigin.LowerLeft, OpenTK.Graphics.OpenGL.ClipDepthMode.ZeroToOne);
+				}
+				r.RenderScene(0.0, 0.0);
+				if (VrHands.AnyVisible) VrHands.Draw(r); // a hand shown for a picture (the key in the hand)
+			}
+			finally
+			{
+				OpenTK.Graphics.OpenGL.GL.ClipControl(OpenTK.Graphics.OpenGL.ClipOrigin.LowerLeft, OpenTK.Graphics.OpenGL.ClipDepthMode.NegativeOneToOne);
+				r.VrEyeActive = false;
+				r.ReversedDepth = false;
+				r.VrOneSpace = false;
+				r.ResetOpenGlState();
+				r.UpdateViewport(LibRender2.Viewports.ViewportChangeMode.NoChange);
+			}
+			byte[] pixels = new byte[w * h * 4];
+			OpenTK.Graphics.OpenGL.GL.BindFramebuffer(OpenTK.Graphics.OpenGL.FramebufferTarget.ReadFramebuffer, 0);
+			OpenTK.Graphics.OpenGL.GL.ReadBuffer(OpenTK.Graphics.OpenGL.ReadBufferMode.Back);
+			OpenTK.Graphics.OpenGL.GL.ReadPixels(0, 0, w, h, OpenTK.Graphics.OpenGL.PixelFormat.Bgra, OpenTK.Graphics.OpenGL.PixelType.UnsignedByte, pixels);
+			using (var bitmap = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+			{
+				var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+				for (int y = 0; y < h; y++)
+				{
+					System.Runtime.InteropServices.Marshal.Copy(pixels, (h - 1 - y) * w * 4, data.Scan0 + y * data.Stride, w * 4);
+				}
+				bitmap.UnlockBits(data);
+				string folder = System.IO.Path.Combine(Program.FileSystem.SettingsFolder, "VrSelfTest");
+				System.IO.Directory.CreateDirectory(folder);
+				string file = System.IO.Path.Combine(folder, name + ".png");
+				bitmap.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+				Log("picture " + name + " saved (" + w + "x" + h + ", camera at " + Program.Renderer.Camera.AbsolutePosition + " looking " + Program.Renderer.Camera.AbsoluteDirection + ", yaw " + Program.Renderer.Camera.Alignment.Yaw.ToString("0.00") + ", mode " + Program.Renderer.Camera.CurrentMode + " " + Program.Renderer.Camera.CurrentRestriction + ").");
+			}
+		}
+
+		/// <summary>Pushes every vr.xml button with a fake fingertip: in through the face past the click, a wiggle round the
+		/// click point (no chatter), back out (lets go), then a brush in from the side (doesn't press).</summary>
+		private static bool ButtonStage(TrainBase train, double dt)
+		{
+			VrCabButtons.Update(null, true, dt);
+			frames++;
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			switch (stage)
+			{
+				case 50:
+					// next button: first a frame with the finger well away, so the button is placed
+					VrCabButtons.FakeTip = Program.Renderer.Camera.AbsolutePosition;
+					if (t == 0.0 || t < 0.1) return false;
+					buttonIndex++;
+					if (buttonIndex == 0)
+					{
+						Log(VrCabKit.Source == null ? "no vr.xml for this train: buttons not tested." : "vr.xml " + VrCabKit.Source + ": " + VrCabButtons.Buttons.Count + " button(s).");
+						// every button where its own cap is: two in one place means one took another's cap (2026-12-14: the
+						// R142's left panel used the right panel's caps of the same name, and answered on the other wall)
+						int together = 0;
+						foreach (VrCabButtons.Button a in VrCabButtons.Buttons)
+						{
+							foreach (VrCabButtons.Button c in VrCabButtons.Buttons)
+							{
+								if (ReferenceEquals(a, c) || !a.Placed || !c.Placed || a.Def.Control >= c.Def.Control) continue;
+								if ((a.Face - c.Face).Norm() < 0.01)
+								{
+									together++;
+									Log("buttons " + a.Def.Name + " (control " + a.Def.Control + ") and " + c.Def.Name + " (control " + c.Def.Control + ") are in the same place.");
+								}
+							}
+						}
+						Check(together == 0, "every button has a place of its own (" + together + " pair(s) together).");
+						// the door buttons' checks start from shut doors: a route can start with them open at its first station
+						if (DoorsOpen(train, 0) || DoorsOpen(train, 1))
+						{
+							Log("doors open at the start (" + (DoorsOpen(train, 0) ? "left" : "") + (DoorsOpen(train, 0) && DoorsOpen(train, 1) ? " and " : "") + (DoorsOpen(train, 1) ? "right" : "") + "): shut first, the train's own way.");
+							train.CloseDoors(true, true);
+						}
+					}
+					while (buttonIndex < VrCabButtons.Buttons.Count && VrCabButtons.Buttons[buttonIndex].Def.Car >= 0)
+					{
+						buttonIndex++; // the conductor's panel: tested in conductor mode
+					}
+					if (buttonIndex >= VrCabButtons.Buttons.Count)
+					{
+						VrCabButtons.FakeTip = null;
+						if (VrCabButtons.Buttons.Count > 0) ConsolePicture(train);
+						if (VrCabButtons.Buttons.Exists(x => x.Def.Lifted && x.Def.Door == VrDoorPanel.Action.None && x.Def.Car < 0)) PanelPicture(train, "panel");
+						Next(VrCord.Cords.Count > 0 ? 76 : 80);
+						return false;
+					}
+					button = VrCabButtons.Buttons[buttonIndex];
+					if (button.Def.Keyed && VrKey.LockIndex != button.Def.Lock && VrKey.InUse) VrKey.TestPut(button.Def.Lock); // its own panel's keyhole, at ON
+					if (!button.Placed)
+					{
+						Check(false, "button " + button.Def.Name + ": its cab part " + button.Def.Object + " wasn't found.");
+						Next(50);
+						return false;
+					}
+					clicksBefore = button.Clicks;
+					headlightsBefore = train.SafetySystems.Headlights?.CurrentState ?? -1;
+					VrCabButtons.FakeTip = button.Face - button.Push * 0.03;
+					Next(51);
+					return false;
+				case 51:
+				{
+					// in, half a millimetre a frame, to 4 mm past the bottom
+					double a = -0.03 + frames * 0.0005;
+					a = Math.Min(a, button.Def.Travel + 0.004);
+					VrCabButtons.FakeTip = button.Face + button.Push * a;
+					if (a >= button.Def.Travel + 0.004 && frames > (button.Def.Travel + 0.034) / 0.0005 + 20)
+					{
+						Check(button.Clicks == clicksBefore + 1, "button " + button.Def.Name + ": pushed in, clicked " + (button.Clicks - clicksBefore) + " time(s).");
+						Check(Math.Abs(OpenBveApi.FunctionScripting.VrVariables.Control[button.Def.Control] - 1.0) < 1e-6, "button " + button.Def.Name + ": vrcontrol[" + button.Def.Control + "] = " + OpenBveApi.FunctionScripting.VrVariables.Control[button.Def.Control].ToString("0.00", inv) + " at the bottom.");
+						double stop = VrCabButtons.HandStop[1].Norm();
+						Check(Math.Abs(stop - 0.004) < 0.0005, "button " + button.Def.Name + ": hand held back " + (stop * 1000).ToString("0.0", inv) + " mm at the bottom (finger 4 mm past it).");
+						if (button.Def.Command == OpenBveApi.Interface.Translations.Command.HornPrimary)
+						{
+							Check(HornSounding(train), "button " + button.Def.Name + ": the horn sounds while it's held in.");
+						}
+						if (button.Def.Command == OpenBveApi.Interface.Translations.Command.Headlights)
+						{
+							int now = train.SafetySystems.Headlights?.CurrentState ?? -1;
+							Check(now != headlightsBefore, "button " + button.Def.Name + ": headlights went from " + headlightsBefore + " to " + now + ".");
+						}
+						DoorPushed(train);
+						clicksBefore = button.Clicks;
+						Next(52);
+					}
+					return false;
+				}
+				case 52:
+				{
+					// wiggle round the click point: 60% +/- 25% of the travel... but above the re-arm point
+					double depth = 0.55 + 0.1 * Math.Sin(t * 40.0);
+					VrCabButtons.FakeTip = button.Face + button.Push * (depth * button.Def.Travel);
+					if (t > 0.6)
+					{
+						Check(button.Clicks == clicksBefore, "button " + button.Def.Name + ": a shaky finger round the click point doesn't click again.");
+						Next(53);
+					}
+					return false;
+				}
+				case 53:
+					VrCabButtons.FakeTip = button.Face - button.Push * 0.03;
+					if (t > 0.6)
+					{
+						Check(button.Holder < 0 && !button.CommandDown, "button " + button.Def.Name + ": finger out, let go.");
+						Check(button.Depth < 0.02 || button.Latched, "button " + button.Def.Name + ": sprang back out (depth " + button.Depth.ToString("0.00", inv) + ").");
+						if (button.Def.Command == OpenBveApi.Interface.Translations.Command.HornPrimary)
+						{
+							Check(!HornSounding(train), "button " + button.Def.Name + ": the horn stops when it's let go.");
+						}
+						clicksBefore = button.Clicks;
+						Next(54);
+					}
+					return false;
+				case 54:
+				{
+					// brush in from the side, halfway down the travel
+					Vector3 side = Vector3.Normalize(Vector3.Cross(button.Push, Math.Abs(button.Push.Y) < 0.9 ? Vector3.Down : Vector3.Right));
+					double r = Math.Max(0.0, button.Radius + 0.03 - frames * 0.0005);
+					VrCabButtons.FakeTip = button.Face + button.Push * (0.5 * button.Def.Travel) + side * r;
+					if (r <= 0.0)
+					{
+						Check(button.Clicks == clicksBefore && button.Holder < 0, "button " + button.Def.Name + ": a finger coming in from the side doesn't press it.");
+						if (button.Def.Command == OpenBveApi.Interface.Translations.Command.Headlights)
+						{
+							Next(55); // press it again, to leave the lights as they were
+						}
+						else if (button.Def.Door == VrDoorPanel.Action.CloseLeft || button.Def.Door == VrDoorPanel.Action.CloseRight)
+						{
+							Next(56); // see the doors shut
+						}
+						else
+						{
+							Next(50);
+						}
+					}
+					return false;
+				}
+				case 56:
+				{
+					// after a CLOSE: the warning runs out, the doors are told to shut, then they do and the zone lamp goes out
+					VrCabButtons.FakeTip = button.Face - button.Push * 0.03;
+					int side = button.Def.Door == VrDoorPanel.Action.CloseLeft ? 0 : 1;
+					double lamp = LampState(side == 0 ? "doorsleft" : "doorsright");
+					if (!VrDoorPanel.Closing(side) && !DoorsOpen(train, side) && lamp == 0.0 || t > 15.0)
+					{
+						Check(!VrDoorPanel.Closing(side) && !DoorsOpen(train, side), "doors: " + (side == 0 ? "left" : "right") + " side shut after the warning (" + VrDoorPanel.Closes + " close(s) so far).");
+						Check(lamp == 0.0, "doors: " + (side == 0 ? "left" : "right") + " ZONE LIGHT out once they're shut (" + lamp.ToString("0", inv) + ", " + t.ToString("0.0", inv) + " s after).");
+						Next(50);
+					}
+					return false;
+				}
+				case 55:
+				{
+					double a = Math.Min(-0.03 + frames * 0.001, button.Def.Travel);
+					VrCabButtons.FakeTip = a < button.Def.Travel - 1e-9 || t < 0.9 ? button.Face + button.Push * a : button.Face - button.Push * 0.03;
+					if (t > 1.3)
+					{
+						Check((train.SafetySystems.Headlights?.CurrentState ?? -1) == headlightsBefore, "button " + button.Def.Name + ": pushed again, headlights back to " + headlightsBefore + ".");
+						Next(50);
+					}
+					return false;
+				}
+			}
+			return false;
+		}
+
+		/// <summary>At the bottom of a door panel button's push: did the doors do as told, and the lamps follow?</summary>
+		private static void DoorPushed(TrainBase train)
+		{
+			VrDoorPanel.Action d = button.Def.Door;
+			if (d == VrDoorPanel.Action.None || d == VrDoorPanel.Action.PartialLeft || d == VrDoorPanel.Action.PartialRight)
+			{
+				return; // partial close: tested in conductor mode (stage 150)
+			}
+			int side = d == VrDoorPanel.Action.OpenLeft || d == VrDoorPanel.Action.CloseLeft ? 0 : 1;
+			string name = side == 0 ? "left" : "right";
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			if (d == VrDoorPanel.Action.OpenLeft || d == VrDoorPanel.Action.OpenRight)
+			{
+				Check(LampState("doorenable") == 1.0, "doors: DOOR ENABLE lit at a standstill (speed " + (train.CurrentSpeed * 3.6).ToString("0.0", inv) + " km/h, interlock " + train.SafetySystems.DoorInterlockState + ").");
+				Check(DoorsOpen(train, side), "doors: " + name + " OPEN opens the " + name + " doors (" + VrDoorPanel.Opens + " open(s), " + VrDoorPanel.Refused + " refused).");
+				Check(LampState(side == 0 ? "doorsleft" : "doorsright") == 1.0, "doors: " + name + " ZONE LIGHT lit while they're open.");
+				Check(!DoorsOpen(train, 1 - side), "doors: the " + (side == 0 ? "right" : "left") + " side stayed shut.");
+			}
+			else
+			{
+				Check(VrDoorPanel.Closing(side), "doors: " + name + " CLOSE starts the warning before they shut (warning sound " + (VrDoorPanel.WarningPlaying ? "playing" : "not playing") + ").");
+				Check(DoorsOpen(train, side), "doors: " + name + " doors still open during the warning.");
+				if (side == 0)
+				{
+					DoorPanelPicture(train);
+				}
+			}
+		}
+
+		private static double LampState(string light, bool conductor = false)
+		{
+			foreach (VrCabKit.LampDef l in VrCabKit.Lamps)
+			{
+				if (l.Light == light && (l.Car >= 0) == conductor) return OpenBveApi.FunctionScripting.VrVariables.State[l.Control];
+			}
+			return -1.0;
+		}
+
+		// ---- conductor mode (step 10b) ----
+
+		private static int pushPhase, openSide, buzzPresses;
+		/// <summary>Conductor mode: the panel whose keyhole the key goes in (the one on the open doors' wall).</summary>
+		private static int keyPanel;
+		private static double pushT, pushWait;
+		private static VrKey.FakeHand hand;
+		private static int stageStep;
+
+		/// <summary>A conductor's button: the one on the panel the key goes in, if that panel has one.</summary>
+		private static VrCabButtons.Button Twin(Func<VrCabKit.ButtonDef, bool> which) =>
+			VrCabButtons.Buttons.Find(b => b.Def.Car >= 0 && b.Def.Lock == keyPanel && which(b.Def)) ?? VrCabButtons.Buttons.Find(b => b.Def.Car >= 0 && which(b.Def));
+
+		/// <summary>Pushes a button with the fake fingertip: in past its bottom, held (`hold` seconds from the start of the
+		/// push), out. True when done.</summary>
+		private static bool Push(VrCabButtons.Button b, double dt, double hold = 0.3)
+		{
+			pushT += dt;
+			double a;
+			switch (pushPhase)
+			{
+				case 0:
+					a = -0.02;
+					if (pushT > 0.08) { pushPhase = 1; pushT = 0; }
+					break;
+				case 1:
+					a = Math.Min(-0.02 + pushT * 0.15, b.Def.Travel + 0.002);
+					if (a >= b.Def.Travel + 0.002 && pushT > hold) { pushPhase = 2; pushT = 0; }
+					break;
+				default:
+					a = -0.02;
+					if (pushT > 0.15)
+					{
+						pushPhase = 0;
+						pushT = 0;
+						VrCabButtons.FakeTip = b.Face + b.Push * a;
+						return true;
+					}
+					break;
+			}
+			VrCabButtons.FakeTip = b.Face + b.Push * a;
+			return false;
+		}
+
+		/// <summary>A fake right hand whose thumb and finger pinch at `at`, a key held there pointing along `forward`, its bow's
+		/// flat across `side` (the grip pose comes from the hand model's pinch, VrHands.GripForKeyPinch).</summary>
+		private static void HandAt(Vector3 at, Vector3 forward, Vector3 side, double grip)
+		{
+			VrHands.GripForKeyPinch(1, at, side, forward, 1.0, out Vector3 p, out Vector3 gx, out Vector3 gy, out Vector3 gz);
+			hand = new VrKey.FakeHand { Position = p, X = gx, Y = gy, Z = gz, Grip = grip };
+			VrKey.Fake = hand;
+		}
+
+		/// <summary>The hand holding the key square to the keyhole, turned by `angle` (radians), the tip `out` metres short of
+		/// the mouth.</summary>
+		private static void HandOnLock(Vector3 hole, Vector3 inward, Vector3 up, double angle, double outBy, double grip)
+		{
+			Vector3 y0 = Vector3.Cross(inward, up);
+			Vector3 side = y0 * Math.Cos(angle) - up * Math.Sin(angle);
+			Vector3 kx = up * Math.Cos(angle) + y0 * Math.Sin(angle), ky = Vector3.Cross(inward, kx);
+			Vector3 tip = hole - inward * outBy;
+			Vector3 hold = tip + kx * VrKey.HoldPoint.X + ky * VrKey.HoldPoint.Y + inward * VrKey.HoldPoint.Z;
+			HandAt(hold, inward, ky, grip);
+		}
+
+		/// <summary>A picture of the keyhole from close by: `back` metres out from it and `aside` to the side, looking at it.</summary>
+		private static void CloseUp(TrainBase train, string name, Vector3 hole, Vector3 inward, double back, double aside, int carIndex = -1)
+		{
+			if (carIndex < 0) carIndex = VrConductor.Car;
+			var cam = Program.Renderer.Camera;
+			LibRender2.Cameras.CameraAlignment was = cam.Alignment;
+			global::TrainManager.Car.CarBase car = train.Cars[carIndex];
+			Vector3 h = VrWalk.ToCar(car, hole), d = VrWalk.ToCar(car, hole + inward) - h;
+			Vector3 sideways = Vector3.Normalize(new Vector3(d.Z, 0, -d.X));
+			Vector3 eye = h - d * back + sideways * aside + new Vector3(0, 0.04, 0);
+			Vector3 look = h - eye;
+			double yaw = Math.Atan2(look.X, look.Z), pitch = Math.Atan2(look.Y, Math.Sqrt(look.X * look.X + look.Z * look.Z));
+			cam.Alignment = new LibRender2.Cameras.CameraAlignment(eye - VrWalk.AnchorOffset(train, carIndex), yaw, pitch, 0.0, 0.0, cam.Alignment.Zoom);
+			World.UpdateAbsoluteCamera(0.0);
+			// as VrConductor does at the post: put right the camera anchor's few centimetres
+			Vector3 landed = VrWalk.ToCar(car, cam.AbsolutePosition);
+			cam.Alignment.Position.X += eye.X - landed.X;
+			cam.Alignment.Position.Z += eye.Z - landed.Z;
+			World.UpdateAbsoluteCamera(0.0);
+			double off = Math.Acos(Math.Max(-1.0, Math.Min(1.0, Vector3.Dot(Vector3.Normalize(cam.AbsoluteDirection), Vector3.Normalize(hole - cam.AbsolutePosition)))));
+			Log(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}: the keyhole is {1:0.0} degrees off the middle of the picture.", name, off * 180 / Math.PI));
+			Program.TrainManager.UpdateTrainObjects(0.0, true);
+			VrCabButtons.Update(null, true, 0.0);
+			VrKey.Update(null, null, cam.AbsolutePosition, cam.AbsoluteSide, -cam.AbsoluteDirection, cam.AbsoluteUp, 1.0);
+			Snapshot(name, true);
+			cam.Alignment = was;
+			World.UpdateAbsoluteCamera(0.0);
+		}
+
+		/// <summary>The driver's door key (§17.17): the panel is dead without it; off the belt, into the keyhole, a quarter turn,
+		/// and it works (the button stage then pushes its buttons).</summary>
+		private static bool DriverKeyStage(TrainBase train, double dt)
+		{
+			var cam = Program.Renderer.Camera;
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			VrKey.Update(null, null, cam.AbsolutePosition, cam.AbsoluteSide, -cam.AbsoluteDirection, cam.AbsoluteUp, 1.0);
+			VrCabButtons.Update(null, true, dt);
+			if (VrCabButtons.FakeTip == null) VrCabButtons.FakeTip = cam.AbsolutePosition;
+			bool lockFound = VrDoorPanel.Keyhole(train, 0, out Vector3 hole, out Vector3 inward, out Vector3 up);
+			frames++;
+			switch (stage)
+			{
+				case 44:
+				{
+					if (frames == 1)
+					{
+						if (DoorsOpen(train, 0) || DoorsOpen(train, 1)) train.CloseDoors(true, true);
+						int keyed = VrCabButtons.Buttons.FindAll(b => b.Def.Car < 0 && b.Def.Keyed).Count;
+						Check(keyed > 0 && lockFound, "the door panel has a keyhole" + (lockFound ? string.Format(inv, " ({0:0.00} m from the eye)", (hole - cam.AbsolutePosition).Norm()) : " (not found)") + " and " + keyed + " button(s) that need the key.");
+						Check(VrKey.At == VrKey.Where.Belt && !VrKey.On, "the door key starts on the belt, the panel off.");
+						if (!lockFound) { Next(50); return false; }
+					}
+					if (t < 0.6) return false; // the doors shut
+					button = VrCabButtons.Buttons.Find(b => b.Def.Car < 0 && b.Def.Door == VrDoorPanel.Action.OpenLeft);
+					if (button == null || !button.Placed) { Check(false, "no left OPEN button."); Next(50); return false; }
+					if (Push(button, dt))
+					{
+						Check(!DoorsOpen(train, 0), "without the key, the driver's left OPEN does nothing (doors " + (DoorsOpen(train, 0) ? "open" : "shut") + ").");
+						Next(45);
+					}
+					return false;
+				}
+				case 45:
+					// take the key off the belt
+					VrCabButtons.FakeTip = cam.AbsolutePosition;
+					HandAt(VrKey.HoldAt, cam.AbsoluteDirection, cam.AbsoluteSide, t < 0.1 ? 0.0 : 1.0);
+					if (t > 0.3)
+					{
+						Check(VrKey.At == VrKey.Where.Hand && VrKey.Holder == 1, "gripping at the hip takes the door key (" + VrKey.At + ").");
+						Next(46);
+					}
+					return false;
+				case 46:
+					// to the keyhole, square, from 10 cm out
+					HandOnLock(hole, inward, up, 0.0, Math.Max(0.0, 0.10 - t * 0.1), 1.0);
+					if (VrKey.At == VrKey.Where.Lock || t > 1.5)
+					{
+						Check(VrKey.At == VrKey.Where.Lock, "the key slides into the door panel's keyhole (" + VrKey.At + ", tip " + ((VrKey.Position - hole).Norm() * 1000).ToString("0", inv) + " mm from the mouth).");
+						Next(47);
+					}
+					return false;
+				case 47:
+				{
+					// anticlockwise, a step and a bit: it snaps to CREW
+					double turned = -VrKey.OnTurn * Math.Min(1.0, t) * 100.0 / 90.0;
+					HandOnLock(hole, inward, up, turned, 0.0, 1.0);
+					if (frames == 1)
+					{
+						// ON is clockwise looking in: the game's camera puts "right" for a view along d at (d.Z, 0, -d.X)
+						Vector3 y0 = Vector3.Cross(inward, up), atOn = up * Math.Cos(VrKey.OnTurn) + y0 * Math.Sin(VrKey.OnTurn);
+						Vector3 right = Vector3.Normalize(new Vector3(inward.Z, 0.0, -inward.X));
+						Check(Vector3.Dot(atOn, right) > 0.5, "ON is a step clockwise, looking into the keyhole (the key's top goes to the right).");
+					}
+					if (frames == 20)
+					{
+						Check(VrKey.Setting == VrKey.Switch.Off && Math.Abs(VrKey.Turn) < 0.11, string.Format(inv, "a little turn (wrist {0:0} degrees) stays at OFF, the key giving {1:0} degrees.", turned * 180 / Math.PI, VrKey.Turn * 180 / Math.PI));
+					}
+					if (t > 1.3)
+					{
+						Check(VrKey.Setting == VrKey.Switch.Crew && Math.Abs(VrKey.Turn + VrKey.OnTurn) < 0.11 && VrKey.On, string.Format(inv, "turned anticlockwise past halfway, it snaps to CREW ({0:0} degrees) and the panel is on.", VrKey.Turn * 180 / Math.PI));
+						// the hand on the key in the lock, drawn as the headset would
+						if (VrHands.ShowHeldForPicture(1))
+						{
+							PanelPicture(train, "key-in-hand");
+							CloseUp(train, "key-in-hand-close", hole, inward, 0.22, 0.10, train.DriverCar);
+							CloseUp(train, "key-in-hand-side", hole, inward, 0.06, 0.22, train.DriverCar);
+							VrHands.HideForPicture(1);
+						}
+						else Check(false, "the hand on the key in the lock has no pose to draw.");
+						button = VrCabButtons.Buttons.Find(b => b.Def.Car < 0 && b.Def.Door == VrDoorPanel.Action.OpenLeft);
+						Next(49);
+					}
+					return false;
+				}
+				case 49:
+				{
+					// at CREW, OPEN opens only the cab car's doors; then shut them, and turn on round to ON (through OFF)
+					if (stageStep == 0)
+					{
+						HandOnLock(hole, inward, up, -VrKey.OnTurn, 0.0, 0.0); // let go: it stays at CREW
+						if (Push(button, dt))
+						{
+							int open = 0;
+							for (int i = 0; i < train.Cars.Length; i++) if (VrDoorPanel.CarDoorOpen(train, i, 0)) open++;
+							Check(VrDoorPanel.CarDoorOpen(train, train.DriverCar, 0) && open == 1, "at CREW, the left OPEN opens only the cab car's left doors (" + open + " car(s) open).");
+							Check(VrKey.Setting == VrKey.Switch.Crew && VrKey.Holder < 0, "let go, the key stays at CREW.");
+							train.CloseDoors(true, true);
+							stageStep = 1;
+							t = 0.0;
+						}
+						return false;
+					}
+					if (t < 1.5) return false; // the doors shut
+					double from = -VrKey.OnTurn, to = VrKey.OnTurn;
+					double turned = from + (to - from) * Math.Min(1.0, (t - 1.5) / 1.5) * 1.05;
+					HandOnLock(hole, inward, up, turned, 0.0, 1.0);
+					if (t > 3.3)
+					{
+						Check(VrKey.Setting == VrKey.Switch.On && Math.Abs(VrKey.Turn - VrKey.OnTurn) < 0.11 && VrKey.Switches >= 3,
+							string.Format(inv, "turned clockwise round through OFF, it snaps to ON ({0:0} degrees; {1} clicks so far).", VrKey.Turn * 180 / Math.PI, VrKey.Switches));
+						stageStep = 0;
+						Next(48);
+					}
+					return false;
+				}
+				default: // 48
+					HandOnLock(hole, inward, up, VrKey.OnTurn, 0.0, 0.0);
+					if (t < 0.3) return false;
+					Check(VrKey.At == VrKey.Where.Lock && VrKey.Holder < 0 && VrKey.On, "let go, the key stays in, turned, the door panel on.");
+					VrKey.Fake = null;
+					PanelPicture(train, "doorpanel-key");
+					buttonIndex = -1;
+					Next(VrDoorPanel.Locks.Count > 1 ? 140 : 50);
+					return false;
+			}
+		}
+
+		/// <summary>The second door panel (the other wall, §17.19): the key turned back to OFF and pulled out of the first
+		/// panel, carried over, into this one's keyhole, turned ON; this panel's left OPEN opens the left doors and the first
+		/// panel is off.</summary>
+		private static bool SecondPanelStage(TrainBase train, double dt)
+		{
+			var cam = Program.Renderer.Camera;
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			VrKey.Update(null, null, cam.AbsolutePosition, cam.AbsoluteSide, -cam.AbsoluteDirection, cam.AbsoluteUp, 1.0);
+			VrCabButtons.Update(null, true, dt);
+			if (VrCabButtons.FakeTip == null) VrCabButtons.FakeTip = cam.AbsolutePosition;
+			VrDoorPanel.Keyhole(train, 0, out Vector3 hole0, out Vector3 inward0, out Vector3 up0);
+			bool found = VrDoorPanel.Keyhole(train, 1, out Vector3 hole1, out Vector3 inward1, out Vector3 up1);
+			frames++;
+			switch (stage)
+			{
+				case 140:
+				{
+					if (frames == 1)
+					{
+						int keyed = VrCabButtons.Buttons.FindAll(b => b.Def.Car < 0 && b.Def.Keyed && b.Def.Lock == 1).Count;
+						Check(found && keyed > 0, string.Format(inv, "a second door panel, {0}: its keyhole {1} and {2} button(s) on it that need the key.",
+							VrDoorPanel.Locks[1].Name, found ? string.Format(inv, "{0:0.00} m from the first", (hole1 - hole0).Norm()) : "not found", keyed));
+						if (!found) { VrKey.Fake = null; Next(50); return false; }
+					}
+					// back to OFF, then out
+					double angle = VrKey.OnTurn * (1.0 - Math.Min(1.0, Math.Max(0.0, t - 0.2) / 0.8));
+					double outBy = t > 1.2 ? (t - 1.2) * 0.12 : 0.0;
+					HandOnLock(hole0, inward0, up0, angle, outBy, 1.0);
+					if (t > 1.9)
+					{
+						Check(VrKey.At == VrKey.Where.Hand && VrKey.LockIndex < 0, "turned back to OFF, the key comes out of the first panel (" + VrKey.At + ").");
+						Next(141);
+					}
+					return false;
+				}
+				case 141:
+				{
+					// carried over to the other wall, and in
+					double outBy = Math.Max(0.0, 0.06 - t * 0.06);
+					HandOnLock(hole1, inward1, up1, 0.0, outBy, 1.0);
+					if (VrKey.At == VrKey.Where.Lock || t > 2.0)
+					{
+						Check(VrKey.At == VrKey.Where.Lock && VrKey.LockIndex == 1, "the key goes into the second panel's keyhole (" + VrKey.At + ", keyhole " + VrKey.LockIndex + ").");
+						Next(142);
+					}
+					return false;
+				}
+				case 142:
+				{
+					HandOnLock(hole1, inward1, up1, VrKey.OnTurn * Math.Min(1.0, t) * 100.0 / 90.0, 0.0, 1.0);
+					if (t > 1.3)
+					{
+						Check(VrKey.OnAt(1) && !VrKey.OnAt(0), "turned ON there: the second panel is on, the first off.");
+						button = VrCabButtons.Buttons.Find(b => b.Def.Car < 0 && b.Def.Lock == 1 && b.Def.Keyed && b.Def.Door == VrDoorPanel.Action.OpenLeft);
+						if (button == null) { Check(false, "the second panel has no left OPEN."); VrKey.Fake = null; Next(50); return false; }
+						Next(143);
+					}
+					return false;
+				}
+				default: // 143
+				{
+					HandOnLock(hole1, inward1, up1, VrKey.OnTurn, 0.0, 0.0); // let go
+					if (VrHands.ShowHeldForPicture(1)) VrHands.HideForPicture(1);
+					if (Push(button, dt))
+					{
+						Check(DoorsOpen(train, 0), "the second panel's left OPEN opens the left doors (" + (DoorsOpen(train, 0) ? "open" : "shut") + ").");
+						VrKey.Fake = null;
+						CloseUp(train, "doorpanel2-close", hole1, inward1, 0.30, 0.0, train.DriverCar);
+						CloseUp(train, "doorpanel2-wide", hole1, inward1, 1.10, -0.25, train.DriverCar);
+						train.CloseDoors(true, true);
+						VrKey.TestPut(0); // back in the first panel, at ON, for the button checks
+						buttonIndex = -1;
+						Next(50);
+					}
+					return false;
+				}
+			}
+		}
+
+		private static bool ConductorStage(TrainBase train, double dt)
+		{
+			global::TrainManager.Car.CarBase.VrTrainVisible = true;
+			var cam = Program.Renderer.Camera;
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			VrKey.Update(null, null, cam.AbsolutePosition, cam.AbsoluteSide, -cam.AbsoluteDirection, cam.AbsoluteUp, 1.0);
+			bool placed = VrConductor.Update(train, cam, 1.0, true, dt);
+			VrCabButtons.Update(null, true, dt);
+			if (VrCabButtons.FakeTip == null) VrCabButtons.FakeTip = cam.AbsolutePosition;
+			bool lockFound = VrConductor.Keyhole(train, Math.Min(keyPanel, Math.Max(0, VrConductor.Panels.Count - 1)), out Vector3 hole, out Vector3 inward, out Vector3 up);
+			frames++;
+			switch (stage)
+			{
+				case 60:
+					if (frames == 1)
+					{
+						// as in the headset: no look-ahead turn (World.cs turns it off for the conductor in VR)
+						Program.Renderer.Camera.CurrentMode = OpenBveApi.Runtime.CameraViewMode.Interior;
+						int twins = VrCabButtons.Buttons.FindAll(b => b.Def.Car >= 0).Count, twinLamps = VrCabKit.Lamps.FindAll(l => l.Car >= 0).Count;
+						if (!VrConductor.Configured)
+						{
+							Log("this train's vr.xml has no conductor's panel: conductor mode can't be tested on it.");
+							Next(99);
+							return false;
+						}
+						Check(VrConductor.Active, "conductor mode on: panel in car " + VrConductor.Car + (VrConductor.Mirrored ? " (mirrored)" : "") + ", " + twins + " button(s), " + twinLamps + " lamp(s) there.");
+						Check(train.AI != null, "the AI drives the train.");
+						if (!VrConductor.Active) { Next(99); return false; }
+					}
+					if (placed)
+					{
+						Check(train.CameraCar == VrConductor.Car && !VrWalk.Seated, "standing at the post in car " + train.CameraCar + ".");
+						Next(61);
+					}
+					else if (t > 5.0)
+					{
+						Check(false, "never got to the post (keyhole " + (lockFound ? "found" : "not found") + ").");
+						Next(99);
+					}
+					return false;
+				case 61:
+					if (t < 0.6) return false;
+					Snapshot("conductor-post", true);
+					// what a frame costs at the post: every car shown (you look down the train), the near ones in full
+					VrRenderer.NearCars(true, cam.AbsolutePosition);
+					Perf(train, "the conductor's post");
+					// the route's own board at this stop: is it at the conductor's window, and does pointing at it count?
+					if (VrZebra.Boards != null && VrZebra.Boards.Count > 0)
+					{
+						Vector3 eyeW = cam.AbsolutePosition;
+						VrZebra.Reset();
+						VrZebra.Update(null, eyeW, 0.0);
+						RouteManager2.ConductorBoard here = VrZebra.Expected;
+						if (here == null)
+						{
+							Check(false, "the route has conductor's boards, but none within 25 m of the conductor's window at this stop.");
+						}
+						else
+						{
+							var carB = train.Cars[VrConductor.Car];
+							Vector3 eyeC = VrWalk.ToCar(carB, eyeW), boardC = VrWalk.ToCar(carB, here.Position);
+							double along = boardC.Z - eyeC.Z;
+							Check(Math.Abs(along) < 2.0, string.Format(inv, "this stop's conductor's board is at the window: {0:0.00} m along the car from your eye, {1:0.00} m out, {2:0.00} m up ({3}).", along, Math.Abs(boardC.X) - Math.Abs(eyeC.X), boardC.Y - eyeC.Y, System.IO.Path.GetFileName(here.File)));
+							View(train, VrConductor.Car, eyeC, boardC - eyeC, "conductor-board");
+							Vector3 outC = new Vector3(Math.Sign(boardC.X) * 1.45, eyeC.Y, eyeC.Z); // head out of the window
+							View(train, VrConductor.Car, outC, boardC - outC, "conductor-board-leaning-out");
+							// what a frame costs where the conductor looks: head out of the window down the train either way, and across
+							Vector3 frontC = VrWalk.ToCar(carB, train.Cars[0].FrontAxle.Follower.WorldPosition);
+							double ahead = Math.Sign(frontC.Z - eyeC.Z);
+							PerfView(train, VrConductor.Car, outC, new Vector3(0.05 * Math.Sign(boardC.X), -0.05, ahead), "head out, looking to the front");
+							PerfView(train, VrConductor.Car, outC, new Vector3(0.05 * Math.Sign(boardC.X), -0.05, -ahead), "head out, looking to the back");
+							PerfView(train, VrConductor.Car, eyeC, new Vector3(Math.Sign(boardC.X), -0.1, 0.0), "the post, looking across");
+							Vector3 platC = new Vector3(Math.Sign(boardC.X) * 6.0, eyeC.Y, eyeC.Z + 5.0); // on the platform, a little along
+							View(train, VrConductor.Car, platC, new Vector3(eyeC.X, eyeC.Y + 0.5, eyeC.Z) - platC, "conductor-board-from-platform");
+							VrZebra.Fake = new VrZebra.FakePoint { Eye = eyeW, Tip = eyeW + Vector3.Normalize(here.Position - eyeW) * 0.6 };
+							for (int k = 0; k < 20; k++) VrZebra.Update(null, eyeW, 0.02);
+							Check(VrZebra.Seen && VrZebra.Acknowledged == 1, "pointing at this stop's own board acknowledges it (" + VrZebra.Acknowledged + ").");
+							VrZebra.Fake = null;
+							VrZebra.Reset();
+						}
+					}
+					{
+						var carC = train.Cars[VrConductor.Car];
+						Vector3 at = VrWalk.ToCar(carC, cam.AbsolutePosition), want = cam.Alignment.Position + VrWalk.AnchorOffset(train, VrConductor.Car);
+						Vector3 dir = VrWalk.ToCar(carC, cam.AbsolutePosition + cam.AbsoluteDirection) - at;
+						Vector3 hc = VrWalk.ToCar(carC, hole);
+						Log(string.Format(inv, "camera at {0:0.000}, {1:0.000}, {2:0.000} in car {3} (asked {4:0.000}, {5:0.000}, {6:0.000}); looking {7:0.00}, {8:0.00}, {9:0.00}; keyhole at {10:0.000}, {11:0.000}, {12:0.000}; anchor {13}; car driver {14}.",
+							at.X, at.Y, at.Z, VrConductor.Car, want.X, want.Y, want.Z, dir.X, dir.Y, dir.Z, hc.X, hc.Y, hc.Z, VrWalk.AnchorOffset(train, VrConductor.Car), carC.Driver));
+					}
+					Check(lockFound, "keyhole found" + (lockFound ? string.Format(inv, ", {0:0.00} m in front of the eye", (hole - cam.AbsolutePosition).Norm()) : "") + ".");
+					Check(VrKey.At == VrKey.Where.Belt && !VrKey.On, "the key starts on the belt, the panel off.");
+					Check(LampState("doorenable", true) == 0.0, "the conductor's DOOR ENABLE is dark with the panel off.");
+					openSide = DoorsOpen(train, 0) ? 0 : DoorsOpen(train, 1) ? 1 : -1;
+					{
+						// the key goes in the panel on the open doors' wall (the left doors' when none are open)
+						VrDoorPanel.Action closeOpen = openSide == 1 ? VrDoorPanel.Action.CloseRight : VrDoorPanel.Action.CloseLeft;
+						var onWall = VrCabButtons.Buttons.Find(b => b.Def.Car >= 0 && b.Def.Door == closeOpen);
+						keyPanel = onWall != null ? Math.Max(0, onWall.Def.Lock) : 0;
+					}
+					Log("doors open at the start: " + (openSide == 0 ? "left" : openSide == 1 ? "right" : "none") + "; conductor state " + VrConductor.State + "; the key goes in " + (keyPanel < VrConductor.Panels.Count ? VrConductor.Panels[keyPanel].Name : "panel " + keyPanel) + ".");
+					Next(62);
+					return false;
+				case 62:
+				{
+					// the panel off: CLOSE (or OPEN) does nothing
+					int side = openSide >= 0 ? openSide : 0;
+					VrDoorPanel.Action want = openSide >= 0 ? (side == 0 ? VrDoorPanel.Action.CloseLeft : VrDoorPanel.Action.CloseRight) : VrDoorPanel.Action.OpenLeft;
+					button = Twin(d => d.Door == want);
+					if (button == null || !button.Placed) { Check(false, "no conductor's " + want + " button placed."); Next(99); return false; }
+					if (Push(button, dt))
+					{
+						Check(!VrDoorPanel.Closing(0) && !VrDoorPanel.Closing(1) && DoorsOpen(train, side) == (openSide >= 0), "with the panel off, the conductor's " + button.Def.Name + " (" + want + ") does nothing.");
+						Next(75);
+					}
+					return false;
+				}
+				case 75:
+					// the panel off: the BUZZER doesn't buzz either
+					button = Twin(d => d.Signal);
+					if (button == null) { Check(false, "no conductor's buzzer."); Next(99); return false; }
+					if (Push(button, dt, 1.0))
+					{
+						Check(VrConductor.Presses == 0, "with the key not turned, the conductor's BUZZER doesn't buzz (" + VrConductor.Presses + " buzz(es)).");
+						Next(63);
+					}
+					return false;
+				case 63:
+					// take the key off the belt
+					HandAt(VrKey.HoldAt, cam.AbsoluteDirection, cam.AbsoluteSide, t < 0.1 ? 0.0 : 1.0);
+					if (t > 0.3)
+					{
+						Check(VrKey.At == VrKey.Where.Hand && VrKey.Holder == 1, "gripping at the hip takes the key (" + VrKey.At + ").");
+						Next(64);
+					}
+					return false;
+				case 64:
+					// bring it to the keyhole, square, from 10 cm out
+					if (!lockFound) { Check(false, "no keyhole."); Next(99); return false; }
+					HandOnLock(hole, inward, up, 0.0, Math.Max(0.0, 0.10 - t * 0.1), 1.0);
+					if (frames == 20 && VrKey.At == VrKey.Where.Hand)
+					{
+						CloseUp(train, "conductor-key-hand", hole, inward, 0.30, 0.12);
+					}
+					if (VrKey.At == VrKey.Where.Lock || t > 1.5)
+					{
+						Check(VrKey.At == VrKey.Where.Lock && VrKey.Inserts == 1, "the key slides into the keyhole (" + VrKey.At + ", tip " + ((VrKey.Position - hole).Norm() * 1000).ToString("0", inv) + " mm from the mouth).");
+						Next(65);
+					}
+					return false;
+				case 65:
+					// a quarter turn of the wrist
+					HandOnLock(hole, inward, up, VrKey.OnTurn * Math.Min(1.0, t) * 100.0 / 90.0, 0.0, 1.0);
+					if (VrKey.Setting == VrKey.Switch.On || t > 2.0)
+					{
+						Check(VrKey.Setting == VrKey.Switch.On, "turning the key a quarter turn clockwise switches the panel on (turned " + (VrKey.Turn * 180 / Math.PI).ToString("0", inv) + " degrees).");
+						Next(66);
+					}
+					return false;
+				case 66:
+					HandOnLock(hole, inward, up, VrKey.OnTurn, 0.0, 0.0);
+					if (t < 0.3) return false;
+					Check(VrKey.At == VrKey.Where.Lock && VrKey.Holder < 0 && VrKey.On, "let go, the key stays in, turned, the panel on.");
+					VrKey.Fake = null;
+					Snapshot("conductor-key", true);
+					CloseUp(train, "conductor-key-close", hole, inward, 0.22, 0.10);
+					Check(LampState("doorenable", true) == 1.0, "the conductor's DOOR ENABLE lights with the panel on.");
+					Check(VrConductor.Panels.Count == 2, "the conductor's cab has a door panel on each wall (" + string.Join(", ", VrConductor.Panels.ConvertAll(p => p.Name)) + ").");
+					Check(train.Cars[train.DriverCar].CurrentCarSection != CarSectionType.Interior, "the driver's cab isn't shown in conductor mode (" + train.Cars[train.DriverCar].CurrentCarSection + ").");
+					if (openSide >= 0)
+					{
+						int lit = VrCabKit.Lamps.FindAll(l => l.Car >= 0 && l.Light.StartsWith("zone:" + openSide + ":") && OpenBveApi.FunctionScripting.VrVariables.State[l.Control] == 1.0).Count;
+						Check(lit >= 2, "the conductor's zone lamps for the open " + (openSide == 0 ? "left" : "right") + " side are lit (" + lit + ").");
+					}
+					Next(openSide >= 0 ? 68 : 67);
+					return false;
+				case 67:
+					// no doors open at the start: open the left ones first
+					button = Twin(d => d.Door == VrDoorPanel.Action.OpenLeft);
+					if (Push(button, dt))
+					{
+						openSide = DoorsOpen(train, 0) ? 0 : -1;
+						Check(openSide == 0, "the conductor opens the left doors (" + button.Def.Name + ").");
+						Next(openSide == 0 ? 68 : 99);
+					}
+					return false;
+				case 68:
+				{
+					// PARTIAL CLOSE on the keyed panel's column for the cars behind: one leaf of each doorway there
+					VrDoorPanel.Action want = openSide == 0 ? VrDoorPanel.Action.PartialLeft : VrDoorPanel.Action.PartialRight;
+					button = VrCabButtons.Buttons.Find(b => b.Def.Car >= 0 && b.Def.Lock == VrKey.LockIndex && b.Def.Door == want && b.Def.Half < 0);
+					if (button == null) { Check(false, "no conductor's " + want + " for the cars behind on the panel with the key."); Next(152); return false; }
+					if (Push(button, dt))
+					{
+						Next(150);
+					}
+					return false;
+				}
+				case 150:
+				{
+					// the leaves close at the train's own door speed (the R142's take about 3 s)
+					bool moving = false;
+					for (int i = VrConductor.Car + 1; i < train.Cars.Length; i++) if (train.Cars[i].VrLeaf[openSide] > 0.01) moving = true;
+					if (t < 0.5 || moving && t < 10.0) return false;
+					int behind = 0, ahead = 0, leaves = 0;
+					for (int i = 0; i < train.Cars.Length; i++)
+					{
+						var c = train.Cars[i];
+						bool shutLeaf = c.VrLeaf[openSide] >= 0.0 && c.VrLeaf[openSide] <= 0.01 && c.Doors[openSide].State > 0.9;
+						if (i > VrConductor.Car && shutLeaf) behind++;
+						if (i <= VrConductor.Car && c.VrLeaf[openSide] >= 0.0) ahead++;
+						if (c.VrLeaves != null) leaves = Math.Max(leaves, c.VrLeaves[openSide].Count);
+					}
+					int wantBehind = train.Cars.Length - 1 - VrConductor.Car;
+					Check(behind == wantBehind && ahead == 0 && leaves > 0, string.Format(inv, "PARTIAL CLOSE for the cars behind shuts one leaf of each doorway in {0} car(s) (want {1}) in {4:0.0} s, none ahead ({2}); {3} leaf part(s) a car.", behind, wantBehind, ahead, leaves, t));
+					Check(DoorsOpen(train, openSide), "the doors are still open (only one leaf shut).");
+					View(train, VrConductor.Car + 1, new Vector3(openSide == 0 ? -5.0 : 5.0, 2.0, 0.0), new Vector3(openSide == 0 ? 1.0 : -1.0, -0.12, 0.0), "partial-close");
+					Next(151);
+					return false;
+				}
+				case 151:
+				{
+					// OPEN on the same column opens those leaves again
+					VrDoorPanel.Action want = openSide == 0 ? VrDoorPanel.Action.OpenLeft : VrDoorPanel.Action.OpenRight;
+					button = VrCabButtons.Buttons.Find(b => b.Def.Car >= 0 && b.Def.Lock == VrKey.LockIndex && b.Def.Door == want && b.Def.Half < 0);
+					if (pushWait == 0.0)
+					{
+						if (button == null || Push(button, dt)) pushWait = 0.001;
+						return false;
+					}
+					pushWait += dt;
+					if (pushWait < 3.0) return false;
+					pushWait = 0.0;
+					int still = 0;
+					for (int i = 0; i < train.Cars.Length; i++) if (train.Cars[i].VrLeaf[openSide] >= 0.0) still++;
+					Check(still == 0, "OPEN opens the partly closed doors again (" + still + " car(s) still with a leaf held).");
+					Next(152);
+					return false;
+				}
+				case 152:
+				{
+					// CLOSE the cars behind (the keyed panel's column that way): those close, the cars ahead stay open
+					VrDoorPanel.Action want = openSide == 0 ? VrDoorPanel.Action.CloseLeft : VrDoorPanel.Action.CloseRight;
+					button = VrCabButtons.Buttons.Find(b => b.Def.Car >= 0 && b.Def.Lock == VrKey.LockIndex && b.Def.Door == want && b.Def.Half < 0);
+					if (button == null) { Check(false, "no conductor's " + want + " for the cars behind."); Next(99); return false; }
+					if (pushWait == 0.0)
+					{
+						if (Push(button, dt))
+						{
+							pushWait = 0.001;
+							Check(VrDoorPanel.Closing(openSide), "the conductor's " + button.Def.Name + " closes the doors of the cars behind (warning first).");
+						}
+						return false;
+					}
+					pushWait += dt;
+					if (VrDoorPanel.Closing(openSide) && pushWait < 15.0) return false;
+					pushWait = 0.0;
+					int shutBehind = 0, openAhead = 0;
+					for (int i = 0; i < train.Cars.Length; i++)
+					{
+						if (i > VrConductor.Car && !VrDoorPanel.CarDoorOpen(train, i, openSide)) shutBehind++;
+						if (i < VrConductor.Car && VrDoorPanel.CarDoorOpen(train, i, openSide)) openAhead++;
+					}
+					bool ownOpen = VrDoorPanel.CarDoorOpen(train, VrConductor.Car, openSide);
+					Check(shutBehind == train.Cars.Length - 1 - VrConductor.Car && openAhead == VrConductor.Car && ownOpen,
+						"the cars behind shut (" + shutBehind + "), those ahead (" + openAhead + ") and the conductor's own car stay open (" + ownOpen + ").");
+					Next(153);
+					return false;
+				}
+				case 153:
+				{
+					// the other column: the cars ahead, and the conductor's own car with them (the last half)
+					VrDoorPanel.Action want = openSide == 0 ? VrDoorPanel.Action.CloseLeft : VrDoorPanel.Action.CloseRight;
+					button = VrCabButtons.Buttons.Find(b => b.Def.Car >= 0 && b.Def.Lock == VrKey.LockIndex && b.Def.Door == want && b.Def.Half > 0);
+					if (button == null) { Check(false, "no conductor's " + want + " for the cars ahead."); Next(99); return false; }
+					if (Push(button, dt))
+					{
+						Check(VrDoorPanel.Closing(openSide), "the conductor's " + button.Def.Name + " closes the doors of the cars ahead.");
+						Next(69);
+					}
+					return false;
+				}
+				case 69:
+					// doors shut: the train waits for the conductor's signal; the T/O doesn't buzz first
+					if (VrConductor.State == VrConductor.Phase.Ready || t > 15.0)
+					{
+						Check(!DoorsOpen(train, openSide), "doors shut.");
+						int openCars = 0;
+						for (int i = 0; i < train.Cars.Length; i++) if (VrDoorPanel.CarDoorOpen(train, i, openSide)) openCars++;
+						Check(openCars == 0, "every car's doors shut (" + openCars + " still open).");
+						Check(VrConductor.State == VrConductor.Phase.Ready && VrConductor.OperatorBuzzes == 0,
+							"the T/O waits for the conductor's signal (" + VrConductor.State + ", " + VrConductor.OperatorBuzzes + " buzz(es) from the T/O, " + t.ToString("0.0", inv) + " s after the close).");
+						button = Twin(d => d.Signal);
+						if (button == null) { Check(false, "no conductor's buzzer."); Next(99); return false; }
+						buzzPresses = 0;
+						pushWait = 0.0;
+						Next(70);
+					}
+					return false;
+				case 70:
+					// a wrong signal: one buzz
+					if (buzzPresses < VrConductor.SignalCount - 1)
+					{
+						if (Push(button, dt, 0.25)) buzzPresses++;
+						return false;
+					}
+					pushWait += dt;
+					if (pushWait > 2.5)
+					{
+						pushWait = 0.0;
+						Check(VrConductor.WrongSignals == 1 && VrConductor.OperatorBuzzes == 0, "one buzz isn't the ready signal: the T/O doesn't answer (" + VrConductor.WrongSignals + " wrong, " + VrConductor.OperatorBuzzes + " T/O buzz(es)).");
+						Check(VrConductor.State == VrConductor.Phase.Ready && VrConductor.HoldsTrain(train) && Math.Abs(train.CurrentSpeed) < 0.1, "the train still waits.");
+						buzzPresses = 0;
+						Next(71);
+					}
+					return false;
+				case 71:
+					// the ready signal: two buzzes (short ones, as in the 4th headset test); the T/O answers two short, then the train may go
+					if (buzzPresses < VrConductor.SignalCount)
+					{
+						if (Push(button, dt, 0.25)) buzzPresses++;
+						return false;
+					}
+					if (VrConductor.State == VrConductor.Phase.Clear || VrConductor.State == VrConductor.Phase.Running || t > 10.0)
+					{
+						Check(VrConductor.ReadySignals == 1, "two short buzzes are the ready signal.");
+						Check(VrConductor.OperatorBuzzes == VrConductor.SignalCount && !VrConductor.HoldsTrain(train),
+							"the T/O answers with " + VrConductor.OperatorBuzzes + " short buzz(es): the train may go (" + VrConductor.State + ").");
+						Next(72);
+					}
+					return false;
+				case 72:
+					// the AI leaves (once the timetable lets it)
+					if (t > 5.0 && Math.Abs(train.CurrentSpeed) < 0.1 && train.Station >= 0 && train.StationDepartureTime > Program.CurrentRoute.SecondsSinceMidnight + 1.0 && pushWait == 0.0)
+					{
+						pushWait = 1.0;
+						Log("the timetable has the train leave in " + (train.StationDepartureTime - Program.CurrentRoute.SecondsSinceMidnight).ToString("0", inv) + " s: moving the clock on.");
+						Program.CurrentRoute.SecondsSinceMidnight = train.StationDepartureTime + 1.0;
+					}
+					if (Math.Abs(train.CurrentSpeed) > 0.5 || t > 90.0)
+					{
+						pushWait = 0.0;
+						Check(Math.Abs(train.CurrentSpeed) > 0.5, "the AI leaves the station (" + (train.CurrentSpeed * 3.6).ToString("0.0", inv) + " km/h, " + t.ToString("0", inv) + " s after the answer; station state " + train.StationState + ").");
+						Next(73);
+					}
+					return false;
+				case 73:
+				{
+					// turn the key back and take it out: grip it in the lock, turn back, pull
+					if (frames == 1)
+					{
+						HandOnLock(hole, inward, up, VrKey.OnTurn, 0.0, 0.0);
+						return false;
+					}
+					double angle = VrKey.OnTurn * (1.0 - Math.Min(1.0, Math.Max(0.0, t - 0.2) / 0.8));
+					double pull = Math.Max(0.0, t - 1.2) * 0.1;
+					HandOnLock(hole, inward, up, angle, pull, t < 2.2 ? 1.0 : 0.0);
+					if (t >= 1.15 && t - dt < 1.15)
+					{
+						Check(!VrKey.On && VrKey.At == VrKey.Where.Lock, "turned back straight: the panel is off (" + (VrKey.Turn * 180 / Math.PI).ToString("0", inv) + " degrees).");
+					}
+					if (t >= 2.0 && t - dt < 2.0)
+					{
+						Check(VrKey.At == VrKey.Where.Hand && VrKey.Removals == 1, "pulled straight back, the key comes out (" + VrKey.At + ").");
+					}
+					if (t > 2.5)
+					{
+						Check(VrKey.At == VrKey.Where.Belt, "let go, the key goes back on the belt.");
+						Check(LampState("doorenable", true) == 0.0, "the conductor's lamps are dark again.");
+						VrKey.Fake = null;
+						Next(80);
+					}
+					return false;
+				}
+			}
+			return false;
+		}
+
+		private static bool DoorsOpen(TrainBase train, int side)
+		{
+			foreach (global::TrainManager.Car.CarBase car in train.Cars)
+			{
+				if (car.Doors.Length > side && car.Doors[side].AnticipatedOpen) return true;
+			}
+			return false;
+		}
+
+		/// <summary>A picture of the door panel, from a step in front of it (the left CLOSE held in, the left doors open).</summary>
+		private static void DoorPanelPicture(TrainBase train) => PanelPicture(train, "doorpanel");
+
+		/// <summary>A picture of the buttons lifted out of a wall panel (pushed sideways), from a step in front of them,
+		/// looking the way they push.</summary>
+		private static void PanelPicture(TrainBase train, string name, int lockIndex = 0)
+		{
+			var cam = Program.Renderer.Camera;
+			LibRender2.Cameras.CameraAlignment was = cam.Alignment;
+			global::TrainManager.Car.CarBase car = train.Cars[train.DriverCar];
+			Vector3 middle = Vector3.Zero, push = Vector3.Zero;
+			int n = 0;
+			foreach (VrCabButtons.Button b in VrCabButtons.Buttons)
+			{
+				if (!b.Def.Lifted || !b.Placed || b.Def.Car >= 0) continue;
+				if (VrDoorPanel.Locks.Count > 1 && b.Def.Keyed && b.Def.Lock != lockIndex) continue; // another wall's panel
+				Vector3 p = VrWalk.ToCar(car, b.Face + b.Push) - VrWalk.ToCar(car, b.Face);
+				if (Math.Abs(p.Y) > 0.7) continue; // a button on a desk top
+				middle += VrWalk.ToCar(car, b.Face);
+				push += p;
+				n++;
+			}
+			if (n == 0) return;
+			middle /= n;
+			push = Vector3.Normalize(new Vector3(push.X, 0.0, push.Z));
+			Vector3 eye = middle - push * 0.55 + new Vector3(0.0, 0.05, 0.0) - car.Driver;
+			cam.Alignment = new LibRender2.Cameras.CameraAlignment(eye, Math.Atan2(push.X, push.Z), -0.12, 0.0, 0.0, cam.Alignment.Zoom);
+			World.UpdateAbsoluteCamera(0.0);
+			Program.TrainManager.UpdateTrainObjects(0.0, true);
+			VrCabButtons.Update(null, true, 0.0);
+			// the key is put in place after the train's update, as each VR frame does
+			if (VrKey.InUse) VrKey.Update(null, null, cam.AbsolutePosition, cam.AbsoluteSide, -cam.AbsoluteDirection, cam.AbsoluteUp, 1.0);
+			Snapshot(name, true);
+			cam.Alignment = was;
+			World.UpdateAbsoluteCamera(0.0);
+		}
+
+		/// <summary>Is the horn command held, as a key would hold it? (Logs whether the horn sound is playing too.)</summary>
+		private static bool HornSounding(TrainBase train)
+		{
+			bool held = false;
+			foreach (OpenBveApi.Interface.Control c in Interface.CurrentControls)
+			{
+				if (c.Command == OpenBveApi.Interface.Translations.Command.HornPrimary && c.Method == OpenBveApi.Interface.ControlMethod.Touch &&
+				    (c.DigitalState == OpenBveApi.Interface.DigitalControlState.Pressed || c.DigitalState == OpenBveApi.Interface.DigitalControlState.PressedAcknowledged))
+				{
+					held = true;
+				}
+			}
+			var horn = train.Cars[train.DriverCar].Horns;
+			Log("  (horn command " + (held ? "held" : "not held") + "; horn sound " + (horn.Length > 0 && Program.Sounds.IsPlaying(horn[0].Source) ? "playing" : "not playing") + ")");
+			return held;
+		}
+
+		/// <summary>A picture looking down at the last console button (not one lifted out of a panel).</summary>
+		private static void ConsolePicture(TrainBase train)
+		{
+			VrCabButtons.Button b = VrCabButtons.Buttons.FindLast(x => !x.Def.Lifted) ?? VrCabButtons.Buttons[VrCabButtons.Buttons.Count - 1];
+			var cam = Program.Renderer.Camera;
+			LibRender2.Cameras.CameraAlignment was = cam.Alignment;
+			Vector3 at = VrWalk.ToCar(train.Cars[train.DriverCar], b.Face);
+			Vector3 eye = at + new Vector3(0.0, 0.22, -0.28) - train.Cars[train.DriverCar].Driver;
+			cam.Alignment = new LibRender2.Cameras.CameraAlignment(eye, 0.0, -0.66, 0.0, 0.0, cam.Alignment.Zoom);
+			World.UpdateAbsoluteCamera(0.0);
+			Program.TrainManager.UpdateTrainObjects(0.0, true);
+			VrCabButtons.Update(null, true, 0.0);
+			Snapshot("buttons", true);
+			cam.Alignment = was;
+			World.UpdateAbsoluteCamera(0.0);
+		}
+
+		// ---- pull cords (step 12) ----
+
+		private static Vector3 cordStart;
+
+		/// <summary>A fake right hand gripping (or not) at `at` (world, this frame); then the cords' frame runs.</summary>
+		private static void CordHand(TrainBase train, Vector3 at, double grip, double dt)
+		{
+			VrCord.Fake = new VrKey.FakeHand { Position = VrWalk.ToCar(train.Cars[train.DriverCar], at), X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 0), Grip = grip };
+			VrCord.Update(null, null, dt);
+		}
+
+		/// <summary>The first cord: taken hold of, pulled down past where it stops (the horn blows), let go (it springs back
+		/// and the horn stops).</summary>
+		private static bool CordStage(TrainBase train, double dt)
+		{
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			VrCord.Cord c = VrCord.Cords[0];
+			bool placed = VrCord.Where(c, out Vector3 handle, out Vector3 down);
+			switch (stage)
+			{
+				case 76:
+					if (!placed) { if (t > 1.0) { Check(false, c.Name + " never placed."); Next(80); } return false; }
+					CordHand(train, handle, t < 0.1 ? 0.0 : 1.0, dt);
+					if (t > 0.25)
+					{
+						Check(c.Holder == 1, "gripping its handle takes hold of the " + c.Name + ".");
+						cordStart = VrWalk.ToCar(train.Cars[train.DriverCar], handle);
+						Next(77);
+					}
+					return false;
+				case 77:
+					// down, a little past where it stops
+					CordHand(train, VrWalk.FromCar(train.Cars[train.DriverCar], cordStart) + down * Math.Min(c.Travel + 0.02, t * 0.15), 1.0, dt);
+					if (t > 0.6)
+					{
+						double moved = Vector3.Dot(handle - VrWalk.FromCar(train.Cars[train.DriverCar], cordStart), down);
+						Check(Math.Abs(c.Pull - c.Travel) < 0.001 && Math.Abs(moved - c.Travel) < 0.003,
+							string.Format(inv, "pulled down, the {0} stops at {1:0.000} m (travel {2:0.000}); its handle moved {3:0.000} m.", c.Name, c.Pull, c.Travel, moved));
+						if (c.Command == OpenBveApi.Interface.Translations.Command.HornPrimary)
+						{
+							Check(HornSounding(train), "the horn blows while the " + c.Name + " is pulled down.");
+						}
+						// a picture of it pulled down, from the driver's seat side, a little below it
+						Vector3 at = VrWalk.ToCar(train.Cars[train.DriverCar], handle);
+						Vector3 eye = at + new Vector3(-0.35, -0.10, -0.45);
+						View(train, train.DriverCar, eye, at + new Vector3(0, 0.12, 0) - eye, "horncord");
+						Next(78);
+					}
+					return false;
+				case 78:
+					// let go: it springs back up
+					CordHand(train, VrWalk.FromCar(train.Cars[train.DriverCar], cordStart) + down * c.Travel, 0.0, dt);
+					if (t > 0.3)
+					{
+						Check(c.Holder < 0 && c.Pull < 1e-6, string.Format(inv, "let go, the {0} springs back up ({1:0.000} m down).", c.Name, c.Pull));
+						if (c.Command == OpenBveApi.Interface.Translations.Command.HornPrimary)
+						{
+							Check(!HornSounding(train), "the horn stops once it's back up.");
+						}
+						Check(c.Pulls == 1, "one pull, one blow (" + c.Pulls + ").");
+						VrCord.Fake = null;
+						VrCord.ReleaseAll();
+						Next(80);
+					}
+					return false;
+			}
+			return false;
+		}
+
+		// ---- cab side windows, leaning out, the conductor's board (step 10b) ----
+
+		private static List<VrWindow.Window> testWindows;
+		private static int windowIndex;
+		private static Vector3 windowStart;
+		private static double windowOpenAtGrab;
+		private static RouteManager2.ConductorBoard testBoard;
+
+		/// <summary>A fake right hand gripping (or not) at `at` (world, this frame), pointing forward; then the windows'
+		/// frame runs. The hand is handed over in the window's car's frame, so it rides with the train.</summary>
+		private static void WindowHand(TrainBase train, VrWindow.Window w, Vector3 at, double grip)
+		{
+			int ci = w.Car < 0 ? train.DriverCar : w.Car;
+			Vector3 local = VrWalk.ToCar(train.Cars[ci], at);
+			VrWindow.FakeCar = ci;
+			VrWindow.Fake = new VrKey.FakeHand { Position = local, X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 0), Grip = grip };
+			VrWindow.Update(null, null);
+		}
+
+		private static bool WindowStage(TrainBase train, double dt)
+		{
+			global::TrainManager.Car.CarBase.VrTrainVisible = true;
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			bool conductor = VrConductor.Active;
+			frames++;
+			VrWindow.Window w = testWindows != null && windowIndex < testWindows.Count ? testWindows[windowIndex] : null;
+			Vector3 handle = Vector3.Zero, down = Vector3.Zero, outward = Vector3.Zero;
+			bool placed = w != null && VrWindow.Where(train, w, out handle, out down, out outward);
+			switch (stage)
+			{
+				case 80:
+					testWindows = VrWindow.Windows.FindAll(x => conductor ? x.Car == VrConductor.Car : x.Car < 0);
+					windowIndex = 0;
+					Log((conductor ? "conductor's cab: " : "driver's cab: ") + testWindows.Count + " window(s) to pull down" + (VrCabKit.Source == null ? " (no vr.xml)" : "") + "; the route has " +
+					    (Program.CurrentRoute.ConductorBoards?.Count ?? 0) + " conductor's board(s).");
+					{
+						// where the route's nearest boards are, in the camera car's frame (x right, z forward)
+						var boards = Program.CurrentRoute.ConductorBoards;
+						var near = boards == null ? new List<RouteManager2.ConductorBoard>() : boards.FindAll(b => (b.Position - Program.Renderer.Camera.AbsolutePosition).Norm() < 400.0);
+						near.Sort((a, b) => (a.Position - Program.Renderer.Camera.AbsolutePosition).Norm().CompareTo((b.Position - Program.Renderer.Camera.AbsolutePosition).Norm()));
+						for (int i = 0; i < Math.Min(3, near.Count); i++)
+						{
+							Vector3 p = VrWalk.ToCar(train.Cars[train.CameraCar], near[i].Position), f = VrWalk.ToCar(train.Cars[train.CameraCar], near[i].Position + near[i].Facing) - p;
+							Log(string.Format(inv, "board {0}: x {1:0.00} y {2:0.00} z {3:0.0} in car {4}, facing x {5:0.0}; {6}.", i, p.X, p.Y, p.Z, train.CameraCar, f.X, near[i].File));
+						}
+					}
+					if (testWindows.Count == 0) { Next(99); return false; }
+					Next(81);
+					return false;
+				case 81:
+					// grab the top bar
+					if (!placed) { if (t > 1.0) { Check(false, "window " + w.Name + " never placed."); Next(99); } return false; }
+					WindowHand(train, w, handle, t < 0.1 ? 0.0 : 1.0);
+					if (t > 0.25)
+					{
+						Check(w.Holder == 1, "gripping the top bar takes hold of the " + w.Name + ".");
+						windowStart = Local(train, w, handle);
+						windowOpenAtGrab = w.Open;
+						Next(82);
+					}
+					return false;
+				case 82:
+					// pull it down, further than it goes
+					WindowHand(train, w, InWorld(train, w, windowStart) + down * Math.Min(0.9, t * 0.6), 1.0);
+					if (t > 1.7)
+					{
+						double moved = Vector3.Dot(handle - InWorld(train, w, windowStart), down);
+						Check(Math.Abs(w.Open - w.Travel) < 0.001 && Math.Abs(moved - (w.Travel - windowOpenAtGrab)) < 0.01,
+							string.Format(inv, "pulled down, it stops at the bottom: {0:0.000} m down (travel {1:0.000}), the sash moved {2:0.000} m (it started {3:0.000} m down).", w.Open, w.Travel, moved, windowOpenAtGrab));
+						Next(83);
+					}
+					return false;
+				case 83:
+					WindowHand(train, w, handle, 0.0);
+					if (t > 0.2)
+					{
+						Check(w.Holder < 0 && Math.Abs(w.Open - w.Travel) < 0.001, "let go, it stays down.");
+						windowIndex++;
+						Next(windowIndex < testWindows.Count ? 81 : 84);
+					}
+					return false;
+				case 84:
+				{
+					// lean out of the window on the platform side: a picture looking back along the train
+					VrWindow.Fake = null;
+					VrWindow.FakeCar = -1;
+					int side = train.Station >= 0 && Program.CurrentRoute.Stations[train.Station].OpenRightDoors && !Program.CurrentRoute.Stations[train.Station].OpenLeftDoors ? 1 : 0;
+					VrWindow.Window lean = testWindows.Find(x => x.Side == side) ?? testWindows[0];
+					if (!VrWindow.Where(train, lean, out Vector3 hd, out Vector3 dn, out Vector3 ow)) { Next(85); return false; }
+					int ci = lean.Car < 0 ? train.DriverCar : lean.Car;
+					var car = train.Cars[ci];
+					// the opening's middle: 40 cm below where the top bar is when shut (it is down now, by Open)
+					Vector3 opening = hd + dn * (0.40 - lean.Open);
+					Vector3 inCar = VrWalk.ToCar(car, opening), outC = VrWalk.ToCar(car, opening + ow) - inCar;
+					Vector3 inside = inCar - outC * 0.55 + new Vector3(0, 0.05, 0);
+					View(train, ci, inside, inCar - inside, conductor ? "conductor-window-down" : "window-down");
+					Vector3 head = inCar + outC * 0.28 + new Vector3(0, 0.02, 0);
+					double sideX = head.X;
+					View(train, ci, head, new Vector3(-outC.X * 0.12, -0.03, -1.0), conductor ? "conductor-lean-out" : "lean-out");
+					Check(Math.Abs(sideX) > car.Width * 0.5 - 0.02, string.Format(inv, "leaning out of the {0}: the head is {1:0.00} m from the car's middle (the car is {2:0.00} m wide).", lean.Name, Math.Abs(sideX), car.Width));
+					Next(85);
+					return false;
+				}
+				case 85:
+				{
+					// the conductor's board: point at one (a test board outside the window if the route has none here)
+					var cam = Program.Renderer.Camera;
+					Vector3 eye = cam.AbsolutePosition;
+					if (frames == 1)
+					{
+						VrWindow.Window lean = testWindows[0];
+						VrWindow.Where(train, lean, out Vector3 hd, out Vector3 dn, out Vector3 ow);
+						testBoard = new RouteManager2.ConductorBoard { Position = hd + dn * (0.4 - lean.Open) + ow * 2.2 + new Vector3(0, 0.3, 0), Facing = -ow, File = "(self-test board)" };
+						Program.CurrentRoute.ConductorBoards.Add(testBoard);
+						VrZebra.Reset();
+					}
+					Vector3 to = Vector3.Normalize(testBoard.Position - eye);
+					Vector3 across = Vector3.Normalize(Vector3.Cross(to, cam.AbsoluteUp));
+					// first aimed 20 degrees off, then at it
+					bool onIt = t >= 0.5;
+					Vector3 dir = onIt ? to : Vector3.Normalize(to * Math.Cos(0.35) + across * Math.Sin(0.35));
+					VrZebra.Fake = new VrZebra.FakePoint { Eye = eye, Tip = eye + dir * 0.6 };
+					VrZebra.Update(null, eye, dt);
+					if (t >= 0.45 && t - dt < 0.45)
+					{
+						Check(VrZebra.Acknowledged == 0, "pointing 20 degrees off the conductor's board doesn't count.");
+					}
+					if (t > 1.0)
+					{
+						Check(VrZebra.Acknowledged == 1, "pointing at the conductor's board acknowledges it (" + VrZebra.Acknowledged + ").");
+						Program.CurrentRoute.ConductorBoards.Remove(testBoard);
+						VrZebra.Fake = null;
+						windowIndex = 0;
+						Next(86);
+					}
+					return false;
+				}
+				case 86:
+					// push the window back up
+					if (!placed) { Next(99); return false; }
+					if (frames == 1) windowStart = Local(train, w, handle);
+					WindowHand(train, w, t < 0.1 ? handle : InWorld(train, w, windowStart) - down * Math.Min(0.9, (t - 0.1) * 0.6), t < 0.1 ? 0.0 : 1.0);
+					if (t > 1.8)
+					{
+						Check(w.Open < 0.001, "pushed up, the " + w.Name + " shuts (" + (w.Open * 1000).ToString("0", inv) + " mm down).");
+						Next(87);
+					}
+					return false;
+				case 87:
+					WindowHand(train, w, handle, 0.0);
+					if (t > 0.2)
+					{
+						VrWindow.Fake = null;
+						VrWindow.FakeCar = -1;
+						VrWindow.ReleaseAll();
+						Next(99);
+					}
+					return false;
+			}
+			return false;
+		}
+
+		private static Vector3 Local(TrainBase train, VrWindow.Window w, Vector3 world) => VrWalk.ToCar(train.Cars[w.Car < 0 ? train.DriverCar : w.Car], world);
+		private static Vector3 InWorld(TrainBase train, VrWindow.Window w, Vector3 local) => VrWalk.FromCar(train.Cars[w.Car < 0 ? train.DriverCar : w.Car], local);
+
+		/// <summary>A picture from `eye` looking along `look` (both in car `ci`'s frame).</summary>
+		/// <summary>Perf (as Perf) with the camera at `eye` looking `look`, in car ci's frame; the camera put back after.</summary>
+		private static void PerfView(TrainBase train, int ci, Vector3 eye, Vector3 look, string where)
+		{
+			var cam = Program.Renderer.Camera;
+			LibRender2.Cameras.CameraAlignment was = cam.Alignment;
+			int wasCar = train.CameraCar;
+			train.CameraCar = ci;
+			var car = train.Cars[ci];
+			double yaw = Math.Atan2(look.X, look.Z), pitch = Math.Atan2(look.Y, Math.Sqrt(look.X * look.X + look.Z * look.Z));
+			cam.Alignment = new LibRender2.Cameras.CameraAlignment(eye - VrWalk.AnchorOffset(train, ci), yaw, pitch, 0.0, 0.0, cam.Alignment.Zoom);
+			World.UpdateAbsoluteCamera(0.0);
+			Vector3 landed = VrWalk.ToCar(car, cam.AbsolutePosition);
+			cam.Alignment.Position.X += eye.X - landed.X;
+			cam.Alignment.Position.Z += eye.Z - landed.Z;
+			World.UpdateAbsoluteCamera(0.0);
+			VrRenderer.NearCars(true, cam.AbsolutePosition);
+			Perf(train, where);
+			Snapshot("perf-" + where.Replace(' ', '-').Replace(",", "").Replace("'", ""), true);
+			cam.Alignment = was;
+			train.CameraCar = wasCar;
+			World.UpdateAbsoluteCamera(0.0);
+		}
+
+		private static void View(TrainBase train, int ci, Vector3 eye, Vector3 look, string name)
+		{
+			var cam = Program.Renderer.Camera;
+			LibRender2.Cameras.CameraAlignment was = cam.Alignment;
+			int wasCar = train.CameraCar;
+			Program.Renderer.Camera.CurrentMode = OpenBveApi.Runtime.CameraViewMode.Interior;
+			train.CameraCar = ci;
+			var car = train.Cars[ci];
+			double yaw = Math.Atan2(look.X, look.Z), pitch = Math.Atan2(look.Y, Math.Sqrt(look.X * look.X + look.Z * look.Z));
+			cam.Alignment = new LibRender2.Cameras.CameraAlignment(eye - VrWalk.AnchorOffset(train, ci), yaw, pitch, 0.0, 0.0, cam.Alignment.Zoom);
+			World.UpdateAbsoluteCamera(0.0);
+			Vector3 landed = VrWalk.ToCar(car, cam.AbsolutePosition);
+			cam.Alignment.Position.X += eye.X - landed.X;
+			cam.Alignment.Position.Z += eye.Z - landed.Z;
+			World.UpdateAbsoluteCamera(0.0);
+			Program.TrainManager.UpdateTrainObjects(0.0, true);
+			VrCabButtons.Update(null, true, 0.0);
+			Snapshot(name, true);
+			cam.Alignment = was;
+			train.CameraCar = wasCar;
+			World.UpdateAbsoluteCamera(0.0);
+		}
+
+		private static void Next(int s)
+		{
+			stage = s;
+			t = 0;
+			frames = 0;
+		}
+
+		private static int Screen(TrainBase train) =>
+			train.Cars[train.DriverCar].CarSections.TryGetValue(CarSectionType.Interior, out CarSection cab) ? cab.CurrentAdditionalGroup : -99;
+
+		/// <summary>Checks every zone on the screen on show, then picks one that jumps to another screen.</summary>
+		private static bool PickZone(TrainBase train)
+		{
+			if (train == null || !train.Cars[train.DriverCar].CarSections.TryGetValue(CarSectionType.Interior, out CarSection cab) || cab.Groups == null)
+			{
+				Log("no cab: touch not tested.");
+				return false;
+			}
+			int add = cab.CurrentAdditionalGroup + 1;
+			TouchElement[] zones = add >= 0 && add < cab.Groups.Length ? cab.Groups[add].TouchElements : null;
+			int total = 0;
+			foreach (ElementsGroup g in cab.Groups) total += g?.TouchElements?.Length ?? 0;
+			Log("cab has " + cab.Groups.Length + " screens/groups, " + total + " touch zones; screen on show " + cab.CurrentAdditionalGroup + " has " + (zones?.Length ?? 0) + ".");
+			if (zones == null || zones.Length == 0)
+			{
+				return false;
+			}
+			screenBefore = cab.CurrentAdditionalGroup;
+			int hit = 0, own = 0;
+			foreach (TouchElement z in zones)
+			{
+				Vector3 c = Centre(z);
+				if (VrCabTouch.Inside(z, c, 0) >= 0) hit++;
+				// at its own middle, no other zone is nearer
+				TouchElement best = null;
+				double bestDistance = double.MaxValue;
+				foreach (TouchElement other in zones)
+				{
+					double d = VrCabTouch.Inside(other, c, 0);
+					if (d >= 0 && d < bestDistance) { bestDistance = d; best = other; }
+				}
+				if (best == z) own++;
+				if (zone == null && z.JumpScreenIndex != screenBefore) zone = z;
+			}
+			Check(hit == zones.Length, hit + " of " + zones.Length + " zones hit at their middle.");
+			Check(own == zones.Length, own + " of " + zones.Length + " zones are the nearest at their own middle.");
+			Vector3 first = Centre(zones[0]);
+			Log(string.Format(System.Globalization.CultureInfo.InvariantCulture, "zone 0 middle at {0:0.000}, {1:0.000}, {2:0.000}; camera at {3:0.000}, {4:0.000}, {5:0.000}.",
+				first.X, first.Y, first.Z, Program.Renderer.Camera.AbsolutePosition.X, Program.Renderer.Camera.AbsolutePosition.Y, Program.Renderer.Camera.AbsolutePosition.Z));
+			if (zone == null)
+			{
+				Log("no zone on this screen jumps elsewhere: press test skipped.");
+				return false;
+			}
+			centre = Centre(zone);
+			far = centre + (Program.Renderer.Camera.AbsolutePosition - centre) * 0.5;
+			Log("pressing zone " + Array.IndexOf(zones, zone) + " (jumps to screen " + zone.JumpScreenIndex + ").");
+			return true;
+		}
+
+		private static Matrix4D M(TouchElement z) => z.Element.internalObject.Rotate * z.Element.internalObject.Translation;
+		private static Vector3 Centre(TouchElement z) => VrCabTouch.ModelToWorld(M(z), Vector3.Zero);
+
+		/// <summary>A point just past the zone's widest edge, level with the screen.</summary>
+		private static Vector3 SideOf(TouchElement z)
+		{
+			VertexTemplate[] v = z.Element.internalObject.Prototype.Mesh.Vertices;
+			double sx = 0;
+			foreach (VertexTemplate p in v) sx = Math.Max(sx, Math.Abs(p.Coordinates.X));
+			return VrCabTouch.ModelToWorld(M(z), new Vector3(sx + 0.02, 0, 0));
+		}
+
+		/// <summary>A point 6 cm out from the zone towards the driver's head.</summary>
+		private static Vector3 FrontOf(TouchElement z)
+		{
+			Vector3 c = Centre(z);
+			return c + Vector3.Normalize(Program.Renderer.Camera.AbsolutePosition - c) * 0.06;
+		}
+	}
+}

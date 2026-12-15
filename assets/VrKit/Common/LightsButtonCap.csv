@@ -1,0 +1,5 @@
+; OpenBVE VR kit: lights push button, cap unlit (30 mm across, top 14 mm above y = 0)
+CreateMeshBuilder
+Cylinder, 24, 0.015, 0.015, 0.012
+Translate, 0, 0.008, 0
+SetColor, 150, 105, 30

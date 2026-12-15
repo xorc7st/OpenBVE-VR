@@ -1,0 +1,256 @@
+// OpenBVE VR: cab side windows you pull down and push up by hand (step 10b, DESIGN §17.14).
+//
+// vr.xml <Window part travel control conductor>: `part` is the driver's cab's drop sash (on the R142, 3D  cab/Window.b3d,
+// the right-hand window, which the train moves by its plugin's state 102). In VR the windows are ours:
+//   - the driver's cab's own sash, taken over (its height now follows vrstate[control]);
+//   - a mirror image of it in the cab's left-hand window opening (the R142's left cab wall has the opening painted
+//     see-through, but no sash);
+//   - with a conductor's panel (vr.xml <Conductor>, VrConductor): both again in the conductor's car's cab, on part
+//     `conductor` (turned round if that car runs reversed).
+// Grip the sash's top bar and move your hand down or up: the sash follows, up to `travel` metres down, and stays where you
+// let go. A tick in the hand every 5 cm and a firmer one at each end. With a window down you can lean out of it: the
+// headset is never stopped, and the car's outside is drawn in VR (D17), so you see along the train.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Xml;
+using OpenBveApi.FunctionScripting;
+using OpenBveApi.Math;
+using OpenBveApi.Objects;
+using OpenBveVr;
+using TrainManager.Trains;
+using Vector3 = OpenBveApi.Math.Vector3;
+
+namespace OpenBve.Graphics
+{
+	internal static class VrWindow
+	{
+		internal sealed class Window
+		{
+			internal string Name;
+			/// <summary>-1: the driver's cab; else that car (the conductor's).</summary>
+			internal int Car;
+			internal AnimatedObject Part;
+			/// <summary>vrstate[Control] is how far down it is (metres).</summary>
+			internal int Control;
+			internal double Travel;
+			/// <summary>How far down it is now (metres, 0 = shut).</summary>
+			internal double Open;
+			/// <summary>The middle of the sash's top bar, on its inside face, and its outward side, in the part's coordinates
+			/// (shut).</summary>
+			internal Vector3 Handle, Outward;
+			/// <summary>The hand holding it, or -1; and where the hand and the sash were when it took hold.</summary>
+			internal int Holder = -1;
+			internal Vector3 GrabAt;
+			internal double GrabOpen;
+			internal int LastTick;
+			/// <summary>Which side of the train it is on (0 left, 1 right), worked out once placed; -1 until then.</summary>
+			internal int Side = -1;
+		}
+
+		internal static readonly List<Window> Windows = new List<Window>();
+		internal static int Grabs;
+
+		/// <summary>Self-test: a fake right hand (no headset).</summary>
+		internal static VrKey.FakeHand? Fake;
+
+		private const double GrabReach = 0.09, LetGoReach = 0.25, Tick = 0.05;
+		private const double GripOn = 0.6, GripOff = 0.35;
+		private static readonly bool[] gripping = new bool[2];
+
+		internal static void Reset()
+		{
+			Windows.Clear();
+			Grabs = 0;
+			gripping[0] = gripping[1] = false;
+		}
+
+		/// <summary>vr.xml &lt;Window&gt;. After &lt;Conductor&gt; (it needs to know the conductor's car).</summary>
+		internal static void Configure(TrainBase train, XmlElement e)
+		{
+			string file = e.GetAttribute("part");
+			double travel = VrCabKit.Num(e, "travel", 0.6);
+			int control = (int)VrCabKit.Num(e, "control", 30);
+			AnimatedObject own = VrCabButtons.FindPart(train, -1, file, -1);
+			if (own?.States == null || own.States.Length == 0)
+			{
+				Program.FileSystem.AppendToLogFile("VR: window " + file + " isn't in the driver's cab; no windows.");
+				return;
+			}
+			// the driver's cab's own sash: where the train had it, from its own animation
+			double was = 0.0;
+			if (own.TranslateZFunction != null)
+			{
+				was = Math.Max(0.0, Math.Min(travel, own.TranslateZFunction.LastResult * own.TranslateZDirection.Norm()));
+			}
+			Add(train, own, -1, control, travel, was, "driver's cab window");
+			// the other side: the cab's own sash there (other=), or a mirror image of this one
+			AnimatedObject other = e.HasAttribute("other") ? VrCabButtons.FindPart(train, -1, e.GetAttribute("other"), -1) : null;
+			if (other?.States != null && other.States.Length > 0)
+			{
+				double otherWas = other.TranslateZFunction == null ? 0.0 : Math.Max(0.0, Math.Min(travel, other.TranslateZFunction.LastResult * other.TranslateZDirection.Norm()));
+				Add(train, other, -1, control + 1, travel, otherWas, "driver's cab window (other side)");
+			}
+			else
+			{
+				if (e.HasAttribute("other")) Program.FileSystem.AppendToLogFile("VR: window " + e.GetAttribute("other") + " isn't in the driver's cab; mirroring " + file + " instead.");
+				Add(train, VrCabLift.CopyWhole(train, file, -1, null, true, false, "driver's cab window (other side)"), -1, control + 1, travel, 0.0, "driver's cab window (other side)");
+			}
+			if (VrConductor.Configured)
+			{
+				string onto = e.HasAttribute("conductor") ? e.GetAttribute("conductor") : file;
+				int car = VrConductor.Car;
+				List<AnimatedObject> parts = new List<AnimatedObject>();
+				AnimatedObject a = VrCabLift.CopyWhole(train, file, car, onto, false, VrConductor.Mirrored, "conductor's cab window");
+				AnimatedObject b = VrCabLift.CopyWhole(train, file, car, onto, true, VrConductor.Mirrored, "conductor's cab window (other side)");
+				if (a != null) parts.Add(a);
+				if (b != null) parts.Add(b);
+				VrCabKit.AddTo(train, car, parts);
+				Add(train, a, car, control + 2, travel, 0.0, "conductor's cab window");
+				Add(train, b, car, control + 3, travel, 0.0, "conductor's cab window (other side)");
+			}
+			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: {0} window(s) to pull down by hand ({1:0.00} m travel); the driver's own was {2:0.00} m down.",
+				Windows.Count, travel, was));
+		}
+
+		private static void Add(TrainBase train, AnimatedObject part, int car, int control, double travel, double open, string name)
+		{
+			if (part == null) return;
+			if (part.StateFiles == null || part.StateFiles.Length == 0 || !part.StateFiles[0].StartsWith("vr-copy:", StringComparison.Ordinal))
+			{
+				// the train's own part: added already, only its animation changes
+			}
+			else if (car < 0)
+			{
+				VrCabKit.AddTo(train, -1, new List<AnimatedObject> { part });
+			}
+			part.TranslateZFunction = new FunctionScript(Program.CurrentHost, "vrstate[" + control.ToString(CultureInfo.InvariantCulture) + "]", true);
+			part.TranslateZDirection = new Vector3(0.0, -1.0, 0.0);
+			VrVariables.State[control] = open;
+			// its top bar's middle, on the inside (the face nearer the car's middle)
+			StaticObject s = part.States[0].Prototype;
+			Vector3 lo = s.Mesh.Vertices[0].Coordinates, hi = lo;
+			foreach (VertexTemplate v in s.Mesh.Vertices)
+			{
+				Vector3 c = v.Coordinates;
+				lo = new Vector3(Math.Min(lo.X, c.X), Math.Min(lo.Y, c.Y), Math.Min(lo.Z, c.Z));
+				hi = new Vector3(Math.Max(hi.X, c.X), Math.Max(hi.Y, c.Y), Math.Max(hi.Z, c.Z));
+			}
+			bool outsideIsPlus = Math.Abs(hi.X) > Math.Abs(lo.X);
+			Windows.Add(new Window
+			{
+				Name = name,
+				Car = car,
+				Part = part,
+				Control = control,
+				Travel = travel,
+				Open = open,
+				Handle = new Vector3(outsideIsPlus ? lo.X : hi.X, hi.Y - 0.025, 0.5 * (lo.Z + hi.Z)),
+				Outward = new Vector3(outsideIsPlus ? 1.0 : -1.0, 0.0, 0.0)
+			});
+		}
+
+		/// <summary>Where a window's top bar is now in the world, which way is down and which way is out. False until placed.</summary>
+		internal static bool Where(TrainBase train, Window w, out Vector3 handle, out Vector3 down, out Vector3 outward)
+		{
+			handle = down = outward = Vector3.Zero;
+			ObjectState s = w.Part?.internalObject;
+			if (s == null) return false;
+			Matrix4D m = s.Rotate * s.Translation;
+			if (m.Row3.X == 0.0 && m.Row3.Y == 0.0 && m.Row3.Z == 0.0) return false;
+			handle = VrCabTouch.ModelToWorld(m, w.Handle);
+			down = Vector3.Normalize(VrCabTouch.ModelToWorld(m, w.Handle - new Vector3(0, 1, 0)) - handle);
+			outward = Vector3.Normalize(VrCabTouch.ModelToWorld(m, w.Handle + w.Outward) - handle);
+			if (w.Side < 0 && train != null)
+			{
+				int car = w.Car < 0 ? train.DriverCar : w.Car;
+				w.Side = VrWalk.ToCar(train.Cars[car], handle + outward).X > VrWalk.ToCar(train.Cars[car], handle).X ? 1 : 0;
+				w.Name += w.Side == 1 ? ", the train's right" : ", the train's left";
+			}
+			return true;
+		}
+
+		/// <summary>Once a frame, after the train's objects have moved.</summary>
+		/// <summary>Self-test: the fake hand is given in this car's frame (it rides with the train), or the world if -1.</summary>
+		internal static int FakeCar = -1;
+
+		internal static void Update(VrInput input, VrHands.GripToWorld gripToWorld)
+		{
+			TrainBase train = TrainManager.PlayerTrain;
+			if (Windows.Count == 0 || train == null) return;
+			bool[] valid = new bool[2], rising = new bool[2];
+			Vector3[] hold = new Vector3[2];
+			for (int h = 0; h < 2; h++)
+			{
+				double grip;
+				if (Fake != null)
+				{
+					if (h == 0) continue;
+					hold[h] = Fake.Value.Position - Fake.Value.Z * VrKey.HandReach;
+					if (FakeCar >= 0 && FakeCar < train.Cars.Length) hold[h] = VrWalk.FromCar(train.Cars[FakeCar], hold[h]);
+					grip = Fake.Value.Grip;
+				}
+				else
+				{
+					VrHandState s = input != null && input.Ready ? input.Hand(h) : default(VrHandState);
+					if (!s.PoseValid || gripToWorld == null) { gripping[h] = false; continue; }
+					gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out hold[h], out _, out _, out Vector3 gz);
+					hold[h] -= gz * VrKey.HandReach;
+					grip = s.Grip;
+				}
+				valid[h] = true;
+				bool was = gripping[h];
+				gripping[h] = was ? grip > GripOff : grip > GripOn;
+				rising[h] = gripping[h] && !was;
+			}
+			foreach (Window w in Windows)
+			{
+				if (!Where(train, w, out Vector3 handle, out Vector3 down, out _)) continue;
+				int h = w.Holder;
+				if (h >= 0)
+				{
+					// where the hand wants it, and how far the hand has strayed from the sash (sideways, or past an end)
+					double want = w.GrabOpen + Vector3.Dot(hold[h] - w.GrabAt, down);
+					double open = Math.Max(0.0, Math.Min(w.Travel, want));
+					Vector3 off = hold[h] - handle;
+					Vector3 across = off - down * Vector3.Dot(off, down);
+					if (!valid[h] || !gripping[h] || across.Norm() > LetGoReach || Math.Abs(want - open) > LetGoReach)
+					{
+						w.Holder = -1;
+						Log(w.Name + " let go, " + (w.Open * 100).ToString("0", CultureInfo.InvariantCulture) + " cm down.");
+						continue;
+					}
+					int tick = (int)Math.Floor(open / Tick);
+					bool end = (open <= 0.0 || open >= w.Travel) && open != w.Open;
+					if (end) input?.Vibrate(h, 0.7f, 0.025);
+					else if (tick != w.LastTick) input?.Vibrate(h, 0.25f, 0.01);
+					w.LastTick = tick;
+					w.Open = open;
+					VrVariables.State[w.Control] = open;
+					continue;
+				}
+				for (int g = 0; g < 2; g++)
+				{
+					if (!valid[g] || !rising[g] || (hold[g] - handle).Norm() > GrabReach) continue;
+					if (Windows.Exists(o => o.Holder == g)) continue;
+					w.Holder = g;
+					w.GrabAt = hold[g];
+					w.GrabOpen = w.Open;
+					w.LastTick = (int)Math.Floor(w.Open / Tick);
+					Grabs++;
+					input?.Vibrate(g, 0.4f, 0.015);
+					Log((g == 0 ? "left" : "right") + " hand takes hold of the " + w.Name + ".");
+					break;
+				}
+			}
+		}
+
+		/// <summary>Lets go of every window (leaving the game, the self-test).</summary>
+		internal static void ReleaseAll()
+		{
+			foreach (Window w in Windows) w.Holder = -1;
+		}
+
+		private static void Log(string what) => Program.FileSystem.AppendToLogFile("VR: " + what);
+	}
+}

@@ -193,6 +193,7 @@ namespace RouteViewer
             List<FaceState> opaqueFaces, alphaFaces;
             lock (VisibleObjects.LockObject)
             {
+                VisibleObjects.Purge();
                 opaqueFaces = VisibleObjects.OpaqueFaces.ToList();
                 alphaFaces = VisibleObjects.GetSortedPolygons();
             }

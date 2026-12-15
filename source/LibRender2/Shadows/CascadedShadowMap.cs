@@ -132,7 +132,7 @@ namespace LibRender2.ShadowMapping
         /// <summary>Unbinds shadow FBO.</summary>
         public void Unbind()
         {
-            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, FrameBufferObject.DefaultFramebuffer);
         }
 
         /// <summary>

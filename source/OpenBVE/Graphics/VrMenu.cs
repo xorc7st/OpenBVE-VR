@@ -1,0 +1,987 @@
+// OpenBVE VR: the start menu in the headset (DESIGN §17.20).
+//
+// OpenBve.exe /vr=1 with no /route or /train (or with /vrmenu=1): before anything loads, the headset shows a panel in
+// front of you with the trains, the routes and driver or conductor. Point at it with either controller (a laser from
+// the hand) and pull the trigger to choose; the thumbstick scrolls the list you point at; Start loads the game (the panel
+// then says what is loading, with a bar, until the cab appears); Quit closes the game. Either grip puts the panel back in
+// front of you. Your last choices (and the folders the lists come from) are kept in UserData\Settings\vrmenu.cfg.
+//
+// The panel is a picture drawn with System.Drawing (crisp text, redrawn only when something changes) and shown as one
+// textured quad in each eye, with a small shader of its own; the game's renderer isn't set up yet. GL state the game's
+// renderer caches (the program, texture, vertex array) is put back after each frame.
+//
+// The lists: trains are the folders of the train folder with a train.dat or train.xml (marked VR when the game has a
+// kit for them, Data\VrKit\<folder>); routes are the .csv and .rw files of the route folder and its subfolders.
+// Conductor mode needs a kit with a conductor's panel (<Conductor> in its vr.xml): on other trains it can't be picked.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Threading;
+using OpenBveVr;
+using GameWindow = OpenTK.GameWindow;
+using OpenTK.Graphics.OpenGL;
+using GdiPixelFormat = System.Drawing.Imaging.PixelFormat;
+using GlPixelFormat = OpenTK.Graphics.OpenGL.PixelFormat;
+
+namespace OpenBve.Graphics
+{
+	internal static class VrMenu
+	{
+		/// <summary>Set at start-up when /vr=1 is given without a route or a train (or with /vrmenu=1).</summary>
+		internal static bool Pending;
+		/// <summary>The menu ran: the headset session is already up, and the loading screen goes to the headset too.</summary>
+		internal static bool Used;
+		/// <summary>/vrmenupreview=file: write the panel's picture there and quit (to check the layout without a headset).</summary>
+		internal static string PreviewFile;
+
+		private sealed class Entry
+		{
+			internal string Name, Path;
+			internal bool Kit, Conductor;
+		}
+
+		private static readonly List<Entry> trains = new List<Entry>(), routes = new List<Entry>();
+		private static int train = -1, route = -1, trainTop, routeTop;
+		private static bool conductor;
+		private static string trainFolder = "", routeFolder = "";
+
+		// the panel: a picture W x H pixels, PanelWidth x PanelHeight metres
+		private const int W = 1800, H = 1000;
+		private const double PanelWidth = 1.8, PanelHeight = 1.0, PanelDistance = 1.5;
+		private const int Rows = 14, RowHeight = 52, ListTop = 160;
+		private static readonly Rectangle TrainList = new Rectangle(40, ListTop, 556, Rows * RowHeight);
+		private static readonly Rectangle RouteList = new Rectangle(680, ListTop, 636, Rows * RowHeight);
+		private static readonly Rectangle DriverButton = new Rectangle(1400, 160, 360, 80);
+		private static readonly Rectangle ConductorButton = new Rectangle(1400, 260, 360, 80);
+		private static readonly Rectangle StartButton = new Rectangle(1400, 770, 360, 110);
+		private static readonly Rectangle QuitButton = new Rectangle(1400, 900, 360, 60);
+
+		private enum Hit { None, Train, Route, TrainUp, TrainDown, RouteUp, RouteDown, Driver, Conductor, Start, Quit }
+
+		private static VrSession session;
+		private static Bitmap picture;
+		private static bool dirty = true;
+		private static int texture, program, vao, vbo;
+		private static int uMvp, uColor, uTextured;
+		private static bool placed;
+		// the panel's middle, its right and its facing (towards you), in the play space (x right, y up, z back)
+		private static double[] centre = new double[3], right = new double[3], facing = new double[3];
+		private static readonly bool[] armed = { true, true }, gripArmed = { true, true };
+		private static int activeHand = 1;
+		private static Hit hover = Hit.None;
+		private static int hoverIndex = -1;
+		private static double scrollWait;
+		private static string loadingText = "";
+
+		private static string SettingsPath => Path.Combine(Program.FileSystem.SettingsFolder, "vrmenu.cfg");
+
+		private static void Log(string message) => Program.FileSystem.AppendToLogFile("VR menu: " + message);
+
+		// ---- start-up ----
+
+		/// <summary>Shows the menu until you start or quit. True: a train and a route are chosen (MainLoop.currentResult is
+		/// set); false with quit: close the game; false without: no headset, carry on with the desktop's own menu.</summary>
+		internal static bool Run(GameWindow window, Action pumpEvents, out bool quit)
+		{
+			quit = false;
+			LoadChoices();
+			ListTrains();
+			ListRoutes();
+			session = VrRenderer.StartForMenu();
+			if (session == null)
+			{
+				Log("no headset: the desktop menu instead.");
+				return false;
+			}
+			Used = true;
+			window.VSync = OpenTK.VSyncMode.Off;
+			Log(trains.Count + " train(s) in " + trainFolder + ", " + routes.Count + " route(s) in " + routeFolder + ".");
+			bool start = false;
+			int frame = 0;
+			while (true)
+			{
+				pumpEvents();
+				if (window.IsExiting)
+				{
+					quit = true;
+					break;
+				}
+				session.PollEvents();
+				if (session.Ended)
+				{
+					quit = true;
+					break;
+				}
+				if (!session.IsRunning)
+				{
+					Thread.Sleep(10);
+					continue;
+				}
+				if (!session.BeginFrame())
+				{
+					session.EndFrame(false);
+					continue;
+				}
+				Hit clicked = Interact(out int index);
+				if (clicked == Hit.Start && train >= 0 && route >= 0)
+				{
+					start = true;
+				}
+				else if (clicked == Hit.Quit)
+				{
+					quit = true;
+				}
+				Draw(window, ++frame % 3 == 0, -1.0);
+				session.EndFrame(true);
+				if (start || quit) break;
+			}
+			if (!start)
+			{
+				Log("quit.");
+				return false;
+			}
+			Entry t = trains[train], r = routes[route];
+			SaveChoices();
+			MainLoop.currentResult.RouteFile = r.Path;
+			MainLoop.currentResult.RouteEncoding = OpenBveApi.TextEncoding.GetSystemEncodingFromFile(r.Path);
+			MainLoop.currentResult.TrainFolder = t.Path;
+			MainLoop.currentResult.TrainEncoding = OpenBveApi.TextEncoding.GetSystemEncodingFromFile(t.Path, "train.txt");
+			bool asConductor = conductor && t.Conductor;
+			VrConductor.Requested = asConductor;
+			MainLoop.currentResult.AIDriver = asConductor;
+			Game.InitialAIDriver = asConductor;
+			loadingText = t.Name + "  on  " + r.Name;
+			dirty = true;
+			Log("start: " + t.Name + " on " + r.Name + ", " + (asConductor ? "conductor" : "driver") + ".");
+			return true;
+		}
+
+		/// <summary>One headset frame while the game loads: the panel says what is loading, with a bar.</summary>
+		internal static void LoadingFrame(GameWindow window, double progress)
+		{
+			if (!Used || session == null) return;
+			session.PollEvents();
+			if (session.Ended || !session.IsRunning) return;
+			if (!session.BeginFrame())
+			{
+				session.EndFrame(false);
+				return;
+			}
+			Draw(window, false, Math.Max(0.0, Math.Min(1.0, progress)));
+			session.EndFrame(true);
+		}
+
+		/// <summary>The game's first frame in the headset: let the menu's GL things go.</summary>
+		internal static void Finished()
+		{
+			if (!Used) return;
+			if (texture != 0) GL.DeleteTexture(texture);
+			if (vbo != 0) GL.DeleteBuffer(vbo);
+			if (vao != 0) GL.DeleteVertexArray(vao);
+			if (program != 0) GL.DeleteProgram(program);
+			texture = vbo = vao = program = 0;
+			picture?.Dispose();
+			picture = null;
+			Used = false;
+		}
+
+		// ---- the lists and the choices ----
+
+		private static void LoadChoices()
+		{
+			string lastTrain = "", lastRoute = "", role = "";
+			try
+			{
+				if (File.Exists(SettingsPath))
+				{
+					foreach (string line in File.ReadAllLines(SettingsPath))
+					{
+						int eq = line.IndexOf('=');
+						if (eq <= 0 || line.TrimStart().StartsWith(";")) continue;
+						string key = line.Substring(0, eq).Trim().ToLowerInvariant(), value = line.Substring(eq + 1).Trim();
+						switch (key)
+						{
+							case "trainfolder": trainFolder = value; break;
+							case "routefolder": routeFolder = value; break;
+							case "train": lastTrain = value; break;
+							case "route": lastRoute = value; break;
+							case "role": role = value; break;
+						}
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				Log("could not read vrmenu.cfg: " + ex.Message);
+			}
+			// folders not set: the ones of the last /train and /route, or OpenBVE's own
+			if (string.IsNullOrEmpty(trainFolder) || !Directory.Exists(trainFolder))
+			{
+				trainFolder = !string.IsNullOrEmpty(lastTrain) && Directory.Exists(lastTrain) ? Path.GetDirectoryName(lastTrain.TrimEnd('\\', '/')) : Program.FileSystem.InitialTrainFolder;
+			}
+			if (string.IsNullOrEmpty(routeFolder) || !Directory.Exists(routeFolder))
+			{
+				routeFolder = !string.IsNullOrEmpty(lastRoute) && File.Exists(lastRoute) ? Path.GetDirectoryName(lastRoute) : Program.FileSystem.InitialRouteFolder;
+			}
+			chosenTrain = lastTrain;
+			chosenRoute = lastRoute;
+			conductor = string.Equals(role, "conductor", StringComparison.OrdinalIgnoreCase);
+		}
+
+		private static string chosenTrain = "", chosenRoute = "";
+
+		/// <summary>Remembers a game started from the command line (/train, /route, /vrrole), for the menu next time.</summary>
+		internal static void RememberCommandLine(string trainPath, string routePath, bool asConductor)
+		{
+			if (string.IsNullOrEmpty(trainPath) || string.IsNullOrEmpty(routePath)) return;
+			try
+			{
+				LoadChoices();
+				trainFolder = Path.GetDirectoryName(trainPath.TrimEnd('\\', '/'));
+				routeFolder = FolderOfRoute(routePath);
+				chosenTrain = trainPath;
+				chosenRoute = routePath;
+				conductor = asConductor;
+				Write();
+			}
+			catch (Exception ex)
+			{
+				Log("could not remember the train and route: " + ex.Message);
+			}
+		}
+
+		/// <summary>The route folder for a route file: its own folder, or its parent if it's in a subfolder of a
+		/// "Route" folder (OpenBVE's usual layout).</summary>
+		private static string FolderOfRoute(string routePath)
+		{
+			string folder = Path.GetDirectoryName(routePath);
+			string parent = Path.GetDirectoryName(folder ?? "");
+			if (!string.IsNullOrEmpty(parent) && string.Equals(Path.GetFileName(parent), "Route", StringComparison.OrdinalIgnoreCase)) return parent;
+			return folder;
+		}
+
+		private static void SaveChoices()
+		{
+			chosenTrain = train >= 0 ? trains[train].Path : chosenTrain;
+			chosenRoute = route >= 0 ? routes[route].Path : chosenRoute;
+			Write();
+		}
+
+		private static void Write()
+		{
+			try
+			{
+				File.WriteAllText(SettingsPath,
+					"; OpenBVE VR start menu: where the lists come from, and the last choices\r\n" +
+					"trainFolder=" + trainFolder + "\r\nrouteFolder=" + routeFolder + "\r\ntrain=" + chosenTrain + "\r\nroute=" + chosenRoute +
+					"\r\nrole=" + (conductor ? "conductor" : "driver") + "\r\n");
+			}
+			catch (Exception ex)
+			{
+				Log("could not save vrmenu.cfg: " + ex.Message);
+			}
+		}
+
+		private static void ListTrains()
+		{
+			trains.Clear();
+			if (string.IsNullOrEmpty(trainFolder) || !Directory.Exists(trainFolder)) return;
+			string kits = Path.Combine(Program.FileSystem.DataFolder, "VrKit");
+			foreach (string dir in Directory.GetDirectories(trainFolder))
+			{
+				if (!File.Exists(Path.Combine(dir, "train.dat")) && !File.Exists(Path.Combine(dir, "train.xml"))) continue;
+				string name = Path.GetFileName(dir);
+				string kit = Path.Combine(Path.Combine(kits, name), "vr.xml");
+				bool hasKit = File.Exists(kit) || File.Exists(Path.Combine(dir, "vr.xml"));
+				bool hasConductor = false;
+				try
+				{
+					string xml = File.Exists(kit) ? kit : Path.Combine(dir, "vr.xml");
+					hasConductor = File.Exists(xml) && File.ReadAllText(xml).Contains("<Conductor");
+				}
+				catch
+				{
+					// leave it off
+				}
+				trains.Add(new Entry { Name = name, Path = dir, Kit = hasKit, Conductor = hasConductor });
+			}
+			// trains made for VR first, then by name
+			trains.Sort((a, b) => a.Kit != b.Kit ? (a.Kit ? -1 : 1) : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+			train = trains.FindIndex(e => SamePath(e.Path, chosenTrain));
+			if (train < 0 && trains.Count > 0) train = 0;
+			trainTop = Math.Max(0, Math.Min(train - Rows / 2, trains.Count - Rows));
+		}
+
+		private static void ListRoutes()
+		{
+			routes.Clear();
+			if (string.IsNullOrEmpty(routeFolder) || !Directory.Exists(routeFolder)) return;
+			AddRoutes(routeFolder, "");
+			foreach (string dir in Directory.GetDirectories(routeFolder))
+			{
+				AddRoutes(dir, Path.GetFileName(dir) + " / ");
+			}
+			routes.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+			route = routes.FindIndex(e => SamePath(e.Path, chosenRoute));
+			if (route < 0 && routes.Count > 0) route = 0;
+			routeTop = Math.Max(0, Math.Min(route - Rows / 2, routes.Count - Rows));
+		}
+
+		private static void AddRoutes(string folder, string prefix)
+		{
+			foreach (string file in Directory.GetFiles(folder))
+			{
+				string ext = Path.GetExtension(file).ToLowerInvariant();
+				if (ext != ".csv" && ext != ".rw") continue;
+				routes.Add(new Entry { Name = prefix + Path.GetFileNameWithoutExtension(file), Path = file });
+			}
+		}
+
+		private static bool SamePath(string a, string b) =>
+			!string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) &&
+			string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+		// ---- pointing and choosing ----
+
+		/// <summary>Reads the controllers: where each points on the panel, the trigger, the stick, the grip. Returns what
+		/// was clicked this frame.</summary>
+		private static Hit Interact(out int index)
+		{
+			index = -1;
+			VrInput input = session.Input;
+			session.GetEyePose(0, out double lx, out double ly, out double lz, out double qx, out double qy, out double qz, out double qw);
+			session.GetEyePose(1, out double rx, out double ry, out double rz, out _, out _, out _, out _);
+			double[] head = { 0.5 * (lx + rx), 0.5 * (ly + ry), 0.5 * (lz + rz) };
+			if (!placed)
+			{
+				Place(head, qx, qy, qz, qw);
+			}
+			hover = Hit.None;
+			hoverIndex = -1;
+			if (input == null || !input.Ready) return Hit.None;
+			Hit clicked = Hit.None;
+			double dt = 1.0 / 72.0;
+			for (int h = 0; h < 2; h++)
+			{
+				VrHandState s = input.Hand(h);
+				if (!s.PoseValid) continue;
+				// either grip: the panel back in front of you
+				if (s.Grip > 0.8 && gripArmed[h])
+				{
+					gripArmed[h] = false;
+					Place(head, qx, qy, qz, qw);
+				}
+				else if (s.Grip < 0.4)
+				{
+					gripArmed[h] = true;
+				}
+				if (s.Trigger > 0.75 && armed[h]) activeHand = h;
+				if (!Ray(s, out double[] o, out double[] d, out double px, out double py)) continue;
+				if (h != activeHand && !(s.Trigger > 0.75)) continue;
+				Hit at = HitTest(px, py, out int i);
+				hover = at;
+				hoverIndex = i;
+				// the trigger chooses (once each pull)
+				if (s.Trigger > 0.75 && armed[h])
+				{
+					armed[h] = false;
+					clicked = at;
+					index = i;
+					input.Vibrate(h, 0.5f, 0.02);
+					Choose(at, i);
+				}
+				// the stick scrolls the list pointed at
+				double sy = Math.Abs(s.StickY) > 0.5 ? s.StickY : 0.0;
+				if (sy != 0.0)
+				{
+					scrollWait -= dt;
+					if (scrollWait <= 0.0)
+					{
+						scrollWait = 0.12;
+						int step = sy > 0 ? -1 : 1;
+						if (at == Hit.Train || at == Hit.TrainUp || at == Hit.TrainDown) Scroll(ref trainTop, trains.Count, step);
+						else if (at == Hit.Route || at == Hit.RouteUp || at == Hit.RouteDown) Scroll(ref routeTop, routes.Count, step);
+					}
+				}
+				else
+				{
+					scrollWait = 0.0;
+				}
+			}
+			for (int h = 0; h < 2; h++)
+			{
+				if (input.Hand(h).Trigger < 0.4) armed[h] = true;
+			}
+			return clicked;
+		}
+
+		private static void Choose(Hit at, int i)
+		{
+			switch (at)
+			{
+				case Hit.Train:
+					train = i;
+					if (!trains[i].Conductor) conductor = false;
+					break;
+				case Hit.Route:
+					route = i;
+					break;
+				case Hit.TrainUp: Scroll(ref trainTop, trains.Count, -Rows + 1); break;
+				case Hit.TrainDown: Scroll(ref trainTop, trains.Count, Rows - 1); break;
+				case Hit.RouteUp: Scroll(ref routeTop, routes.Count, -Rows + 1); break;
+				case Hit.RouteDown: Scroll(ref routeTop, routes.Count, Rows - 1); break;
+				case Hit.Driver:
+					conductor = false;
+					break;
+				case Hit.Conductor:
+					if (train >= 0 && trains[train].Conductor) conductor = true;
+					break;
+				default:
+					return;
+			}
+			dirty = true;
+		}
+
+		private static void Scroll(ref int top, int count, int step)
+		{
+			int was = top;
+			top = Math.Max(0, Math.Min(Math.Max(0, count - Rows), top + step));
+			if (top != was) dirty = true;
+		}
+
+		private static Hit HitTest(double px, double py, out int index)
+		{
+			index = -1;
+			int x = (int)px, y = (int)py;
+			if (Inside(TrainList, x, y))
+			{
+				int i = trainTop + (y - TrainList.Top) / RowHeight;
+				if (i < trains.Count) { index = i; return Hit.Train; }
+				return Hit.None;
+			}
+			if (Inside(RouteList, x, y))
+			{
+				int i = routeTop + (y - RouteList.Top) / RowHeight;
+				if (i < routes.Count) { index = i; return Hit.Route; }
+				return Hit.None;
+			}
+			if (Inside(UpArrow(TrainList), x, y)) return Hit.TrainUp;
+			if (Inside(DownArrow(TrainList), x, y)) return Hit.TrainDown;
+			if (Inside(UpArrow(RouteList), x, y)) return Hit.RouteUp;
+			if (Inside(DownArrow(RouteList), x, y)) return Hit.RouteDown;
+			if (Inside(DriverButton, x, y)) return Hit.Driver;
+			if (Inside(ConductorButton, x, y)) return Hit.Conductor;
+			if (Inside(StartButton, x, y)) return Hit.Start;
+			if (Inside(QuitButton, x, y)) return Hit.Quit;
+			return Hit.None;
+		}
+
+		private static bool Inside(Rectangle r, int x, int y) => x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
+		private static Rectangle UpArrow(Rectangle list) => new Rectangle(list.Right + 6, list.Top, 38, 60);
+		private static Rectangle DownArrow(Rectangle list) => new Rectangle(list.Right + 6, list.Bottom - 60, 38, 60);
+
+		/// <summary>The rectangle (picture pixels) of what's pointed at, for the highlight.</summary>
+		private static Rectangle HoverRect()
+		{
+			switch (hover)
+			{
+				case Hit.Train: return new Rectangle(TrainList.Left, TrainList.Top + (hoverIndex - trainTop) * RowHeight, TrainList.Width, RowHeight);
+				case Hit.Route: return new Rectangle(RouteList.Left, RouteList.Top + (hoverIndex - routeTop) * RowHeight, RouteList.Width, RowHeight);
+				case Hit.TrainUp: return UpArrow(TrainList);
+				case Hit.TrainDown: return DownArrow(TrainList);
+				case Hit.RouteUp: return UpArrow(RouteList);
+				case Hit.RouteDown: return DownArrow(RouteList);
+				case Hit.Driver: return DriverButton;
+				case Hit.Conductor: return ConductorButton;
+				case Hit.Start: return StartButton;
+				case Hit.Quit: return QuitButton;
+				default: return Rectangle.Empty;
+			}
+		}
+
+		/// <summary>Puts the panel PanelDistance in front of the head, level, facing it.</summary>
+		private static void Place(double[] head, double qx, double qy, double qz, double qw)
+		{
+			Rotate(qx, qy, qz, qw, 0, 0, -1, out double fx, out _, out double fz);
+			double len = Math.Sqrt(fx * fx + fz * fz);
+			if (len < 1e-6) { fx = 0; fz = -1; len = 1; }
+			fx /= len; fz /= len;
+			centre = new[] { head[0] + fx * PanelDistance, head[1] - 0.15, head[2] + fz * PanelDistance };
+			facing = new[] { -fx, 0.0, -fz };
+			right = new[] { -fz, 0.0, fx }; // forward (fx, fz) turned a quarter to the right (x right, z back)
+			placed = true;
+		}
+
+		/// <summary>The hand's laser: from the controller, straight ahead of the fist; where it meets the panel (picture
+		/// pixels), if it does.</summary>
+		private static bool Ray(VrHandState s, out double[] origin, out double[] dir, out double px, out double py)
+		{
+			double dx, dy, dz;
+			if (s.AimValid)
+			{
+				// the runtime's pointing pose: the ray Meta's own menus use (the grip's own forward runs along the
+				// handle, tipped well down from where you point)
+				origin = new[] { s.Ax, s.Ay, s.Az };
+				Rotate(s.AQx, s.AQy, s.AQz, s.AQw, 0, 0, -1, out dx, out dy, out dz);
+			}
+			else
+			{
+				origin = new[] { s.Px, s.Py, s.Pz };
+				Rotate(s.Qx, s.Qy, s.Qz, s.Qw, 0, -0.64, -0.77, out dx, out dy, out dz);
+			}
+			dir = new[] { dx, dy, dz };
+			px = py = -1;
+			double denom = dx * facing[0] + dy * facing[1] + dz * facing[2];
+			if (denom > -1e-6) return false; // pointing away from the panel's face
+			double t = ((centre[0] - origin[0]) * facing[0] + (centre[1] - origin[1]) * facing[1] + (centre[2] - origin[2]) * facing[2]) / denom;
+			if (t <= 0) return false;
+			double hx = origin[0] + dx * t - centre[0], hy = origin[1] + dy * t - centre[1], hz = origin[2] + dz * t - centre[2];
+			double u = (hx * right[0] + hz * right[2]) / PanelWidth + 0.5;
+			double v = 0.5 - hy / PanelHeight;
+			if (u < 0 || u > 1 || v < 0 || v > 1) return false;
+			px = u * W;
+			py = v * H;
+			return true;
+		}
+
+		// ---- the picture ----
+
+		private static readonly Color Back = Color.FromArgb(255, 24, 28, 36), Panel = Color.FromArgb(255, 36, 42, 54), Line = Color.FromArgb(255, 70, 80, 98);
+		private static readonly Color Text = Color.FromArgb(255, 232, 236, 242), Dim = Color.FromArgb(255, 140, 150, 166), Accent = Color.FromArgb(255, 70, 150, 255);
+		private static readonly Color Go = Color.FromArgb(255, 40, 160, 90), Stop = Color.FromArgb(255, 150, 60, 60);
+
+		private static void Redraw()
+		{
+			if (picture == null) picture = new Bitmap(W, H, GdiPixelFormat.Format32bppArgb);
+			using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(picture))
+			{
+				g.SmoothingMode = SmoothingMode.AntiAlias;
+				g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+				g.Clear(Back);
+				using (Font title = new Font("Segoe UI", 34, FontStyle.Bold, GraphicsUnit.Pixel))
+				using (Font head = new Font("Segoe UI", 28, FontStyle.Bold, GraphicsUnit.Pixel))
+				using (Font row = new Font("Segoe UI", 24, FontStyle.Regular, GraphicsUnit.Pixel))
+				using (Font small = new Font("Segoe UI", 19, FontStyle.Regular, GraphicsUnit.Pixel))
+				using (Font big = new Font("Segoe UI", 44, FontStyle.Bold, GraphicsUnit.Pixel))
+				{
+					if (loadingText.Length > 0)
+					{
+						Centred(g, "Loading", title, Dim, new Rectangle(0, 330, W, 60));
+						Centred(g, loadingText, head, Text, new Rectangle(60, 400, W - 120, 60));
+						Centred(g, "The cab appears when it's ready.", small, Dim, new Rectangle(0, 600, W, 40));
+						return;
+					}
+					g.DrawString("OpenBVE VR", title, Brush(Text), 40, 34);
+					g.DrawString("Point with a controller and pull the trigger to choose.  Stick: scroll.  Grip: panel in front of you.", small, Brush(Dim), 330, 46);
+					g.DrawString("Train", head, Brush(Text), TrainList.Left, 112);
+					g.DrawString("Route", head, Brush(Text), RouteList.Left, 112);
+					g.DrawString("Mode", head, Brush(Text), DriverButton.Left, 112);
+					DrawList(g, trains, TrainList, trainTop, train, row, small, true);
+					DrawList(g, routes, RouteList, routeTop, route, row, small, false);
+					Folder(g, trainFolder, TrainList, small);
+					Folder(g, routeFolder, RouteList, small);
+
+					bool canConductor = train >= 0 && trains[train].Conductor;
+					Button(g, DriverButton, "Driver", head, !conductor, true);
+					Button(g, ConductorButton, "Conductor", head, conductor, canConductor);
+					string about = conductor
+						? "You work the doors from the conductor's cab in the middle of the train. The AI drives."
+						: "You drive from the cab: the handle, the doors, the horn.";
+					if (!canConductor && train >= 0) about += "\r\n\r\nConductor mode: this train has no conductor's panel yet.";
+					if (train >= 0 && !trains[train].Kit) about += "\r\n\r\nThis train has no VR kit: its cab's buttons won't work by hand.";
+					g.DrawString(about, small, Brush(Dim), new RectangleF(DriverButton.Left, 360, DriverButton.Width, 380));
+
+					bool ready = train >= 0 && route >= 0;
+					Fill(g, StartButton, ready ? Go : Line, 14);
+					Centred(g, "Start", big, ready ? Color.White : Dim, StartButton);
+					Fill(g, QuitButton, Panel, 10);
+					g.DrawPath(new Pen(Stop, 2), Round(QuitButton, 10));
+					Centred(g, "Quit", head, Dim, QuitButton);
+				}
+			}
+		}
+
+		private static void DrawList(System.Drawing.Graphics g, List<Entry> list, Rectangle box, int top, int chosen, Font font, Font small, bool tags)
+		{
+			Fill(g, new Rectangle(box.Left - 6, box.Top - 6, box.Width + 12, box.Height + 12), Panel, 10);
+			if (list.Count == 0)
+			{
+				g.DrawString("(nothing found: set the folder in UserData\\Settings\\vrmenu.cfg)", small, Brush(Dim), new RectangleF(box.Left + 10, box.Top + 10, box.Width - 20, 200));
+			}
+			StringFormat clip = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+			for (int r = 0; r < Rows && top + r < list.Count; r++)
+			{
+				Entry e = list[top + r];
+				Rectangle cell = new Rectangle(box.Left, box.Top + r * RowHeight, box.Width, RowHeight);
+				if (top + r == chosen) Fill(g, Rectangle.Inflate(cell, -2, -3), Accent, 8);
+				int tagWidth = 0;
+				if (tags && (e.Kit || e.Conductor))
+				{
+					string tag = e.Conductor ? "VR + conductor" : "VR";
+					SizeF sz = g.MeasureString(tag, small);
+					tagWidth = (int)sz.Width + 16;
+					Rectangle t = new Rectangle(cell.Right - tagWidth - 6, cell.Top + 12, tagWidth, RowHeight - 24);
+					Fill(g, t, top + r == chosen ? Color.FromArgb(255, 30, 90, 190) : Line, 6);
+					Centred(g, tag, small, Text, t);
+					tagWidth += 10;
+				}
+				g.DrawString(e.Name, font, Brush(top + r == chosen ? Color.White : Text), new RectangleF(cell.Left + 12, cell.Top, cell.Width - 24 - tagWidth, cell.Height), clip);
+			}
+			// the arrows and where in the list you are
+			Rectangle up = UpArrow(box), down = DownArrow(box);
+			bool more = list.Count > Rows;
+			Arrow(g, up, true, more && top > 0);
+			Arrow(g, down, false, more && top + Rows < list.Count);
+			if (more)
+			{
+				int trackTop = up.Bottom + 6, trackHeight = down.Top - 6 - trackTop;
+				int barHeight = Math.Max(30, trackHeight * Rows / list.Count);
+				int barTop = trackTop + (trackHeight - barHeight) * top / Math.Max(1, list.Count - Rows);
+				Fill(g, new Rectangle(up.Left + 12, barTop, up.Width - 24, barHeight), Line, 6);
+			}
+		}
+
+		private static void Folder(System.Drawing.Graphics g, string folder, Rectangle box, Font small)
+		{
+			StringFormat clip = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisPath };
+			g.DrawString(folder ?? "", small, Brush(Dim), new RectangleF(box.Left, box.Bottom + 14, box.Width + 44, 30), clip);
+		}
+
+		private static void Button(System.Drawing.Graphics g, Rectangle r, string label, Font font, bool on, bool enabled)
+		{
+			Fill(g, r, on ? Accent : Panel, 12);
+			if (!on) g.DrawPath(new Pen(Line, 2), Round(r, 12));
+			Centred(g, label, font, enabled ? (on ? Color.White : Text) : Line, r);
+		}
+
+		private static void Arrow(System.Drawing.Graphics g, Rectangle r, bool up, bool enabled)
+		{
+			Fill(g, r, Panel, 8);
+			int cx = r.Left + r.Width / 2, cy = r.Top + r.Height / 2;
+			Point[] tri = up
+				? new[] { new Point(cx - 12, cy + 7), new Point(cx + 12, cy + 7), new Point(cx, cy - 9) }
+				: new[] { new Point(cx - 12, cy - 7), new Point(cx + 12, cy - 7), new Point(cx, cy + 9) };
+			g.FillPolygon(Brush(enabled ? Text : Line), tri);
+		}
+
+		private static void Fill(System.Drawing.Graphics g, Rectangle r, Color c, int radius)
+		{
+			using (GraphicsPath p = Round(r, radius)) g.FillPath(Brush(c), p);
+		}
+
+		private static GraphicsPath Round(Rectangle r, int radius)
+		{
+			GraphicsPath p = new GraphicsPath();
+			int d = radius * 2;
+			p.AddArc(r.Left, r.Top, d, d, 180, 90);
+			p.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+			p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+			p.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+			p.CloseFigure();
+			return p;
+		}
+
+		private static void Centred(System.Drawing.Graphics g, string s, Font f, Color c, Rectangle r)
+		{
+			StringFormat fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+			g.DrawString(s, f, Brush(c), r, fmt);
+		}
+
+		private static readonly Dictionary<int, SolidBrush> brushes = new Dictionary<int, SolidBrush>();
+
+		private static SolidBrush Brush(Color c)
+		{
+			if (!brushes.TryGetValue(c.ToArgb(), out SolidBrush b))
+			{
+				b = new SolidBrush(c);
+				brushes[c.ToArgb()] = b;
+			}
+			return b;
+		}
+
+		/// <summary>/vrmenupreview: the panel's picture to a file, as the menu would first show it.</summary>
+		internal static void WritePreview()
+		{
+			LoadChoices();
+			ListTrains();
+			ListRoutes();
+			hover = Hit.None;
+			Redraw();
+			picture.Save(PreviewFile, System.Drawing.Imaging.ImageFormat.Png);
+			Log("preview written to " + PreviewFile + " (" + trains.Count + " train(s), " + routes.Count + " route(s)).");
+		}
+
+		// ---- drawing in the headset ----
+
+		private static void Draw(GameWindow window, bool mirror, double loading)
+		{
+			// what the game's renderer may have bound, to put back
+			int oldProgram = GL.GetInteger(GetPName.CurrentProgram);
+			int oldTexture = GL.GetInteger(GetPName.TextureBinding2D);
+			int oldVao = GL.GetInteger(GetPName.VertexArrayBinding);
+			int oldBuffer = GL.GetInteger(GetPName.ArrayBufferBinding);
+			bool oldBlend = GL.IsEnabled(EnableCap.Blend), oldDepth = GL.IsEnabled(EnableCap.DepthTest), oldCull = GL.IsEnabled(EnableCap.CullFace);
+			try
+			{
+				Setup();
+				if (dirty)
+				{
+					Redraw();
+					Upload();
+					dirty = false;
+				}
+				GL.UseProgram(program);
+				GL.BindVertexArray(vao);
+				GL.ActiveTexture(TextureUnit.Texture0);
+				GL.Disable(EnableCap.CullFace);
+				GL.Enable(EnableCap.DepthTest);
+				GL.DepthFunc(DepthFunction.Lequal);
+				GL.DepthMask(true);
+				GL.Enable(EnableCap.Blend);
+				GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+				VrInput input = session.Input;
+				for (int eye = 0; eye < 2; eye++)
+				{
+					session.BindEye(eye);
+					GL.ClearColor(0.05f, 0.06f, 0.08f, 1f);
+					GL.ClearDepth(1.0);
+					GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+					session.GetEyePose(eye, out double ex, out double ey, out double ez, out double qx, out double qy, out double qz, out double qw);
+					session.GetEyeFov(eye, out double tl, out double tr, out double tu, out double td);
+					double[] viewProj = Multiply(Projection(tl, tr, tu, td, 0.05, 100.0), View(ex, ey, ez, qx, qy, qz, qw));
+					// the floor: a dim square under you, so the room isn't a void
+					Quad(viewProj, Model(new[] { -3.0, -1.6, 3.0 }, new[] { 6.0, 0, 0 }, new[] { 0, 0, -6.0 }), false, 0.10f, 0.12f, 0.15f, 1f);
+					// the panel
+					double[] corner = { centre[0] - right[0] * PanelWidth / 2, centre[1] - PanelHeight / 2, centre[2] - right[2] * PanelWidth / 2 };
+					double[] across = { right[0] * PanelWidth, 0, right[2] * PanelWidth }, upward = { 0, PanelHeight, 0 };
+					GL.BindTexture(TextureTarget.Texture2D, texture);
+					Quad(viewProj, Model(corner, across, upward), true, 1f, 1f, 1f, 1f);
+					if (loading >= 0.0)
+					{
+						// the bar
+						Overlay(viewProj, new Rectangle(300, 500, W - 600, 40), 0.25f, 0.28f, 0.34f, 1f, 0.001);
+						Overlay(viewProj, new Rectangle(300, 500, (int)((W - 600) * loading), 40), 0.27f, 0.59f, 1f, 1f, 0.002);
+					}
+					else
+					{
+						Rectangle hr = HoverRect();
+						if (hr != Rectangle.Empty) Overlay(viewProj, hr, 1f, 1f, 1f, 0.16f, 0.002);
+						// the lasers
+						for (int h = 0; input != null && input.Ready && h < 2; h++)
+						{
+							VrHandState s = input.Hand(h);
+							if (!s.PoseValid) continue;
+							bool hits = Ray(s, out double[] o, out double[] d, out double px, out double py);
+							double length = 2.5;
+							if (hits)
+							{
+								double t = ((centre[0] - o[0]) * facing[0] + (centre[1] - o[1]) * facing[1] + (centre[2] - o[2]) * facing[2]) /
+								           (d[0] * facing[0] + d[1] * facing[1] + d[2] * facing[2]);
+								length = t;
+							}
+							bool active = h == activeHand;
+							Laser(viewProj, o, d, length, ex, ey, ez, active ? 0.35f : 0.6f, active ? 0.75f : 0.6f, 1f, active ? 0.85f : 0.35f);
+							if (hits && active)
+							{
+								// a dot where it lands
+								double[] at = { o[0] + d[0] * length + facing[0] * 0.003, o[1] + d[1] * length + facing[1] * 0.003, o[2] + d[2] * length + facing[2] * 0.003 };
+								double dot = 0.014;
+								Quad(viewProj, Model(new[] { at[0] - right[0] * dot / 2, at[1] - dot / 2, at[2] - right[2] * dot / 2 }, new[] { right[0] * dot, 0, right[2] * dot }, new[] { 0, dot, 0 }),
+									false, 1f, 1f, 1f, 1f);
+							}
+						}
+					}
+					session.ReleaseEye(eye, eye == 0 && mirror ? window.Width : 0, window.Height);
+				}
+			}
+			finally
+			{
+				GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+				GL.UseProgram(oldProgram);
+				GL.BindTexture(TextureTarget.Texture2D, oldTexture);
+				GL.BindVertexArray(oldVao);
+				GL.BindBuffer(BufferTarget.ArrayBuffer, oldBuffer);
+				if (oldBlend) GL.Enable(EnableCap.Blend); else GL.Disable(EnableCap.Blend);
+				if (oldDepth) GL.Enable(EnableCap.DepthTest); else GL.Disable(EnableCap.DepthTest);
+				if (oldCull) GL.Enable(EnableCap.CullFace); else GL.Disable(EnableCap.CullFace);
+				GL.Viewport(0, 0, window.Width, window.Height);
+			}
+			if (mirror) window.SwapBuffers();
+		}
+
+		private static void Setup()
+		{
+			if (program != 0) return;
+			const string vs = "#version 330 core\nlayout(location=0) in vec2 corner;\nuniform mat4 mvp;\nout vec2 uv;\n" +
+			                  "void main(){ uv = vec2(corner.x, 1.0 - corner.y); gl_Position = mvp * vec4(corner, 0.0, 1.0); }\n";
+			const string fs = "#version 330 core\nin vec2 uv;\nuniform sampler2D picture;\nuniform vec4 color;\nuniform int textured;\nout vec4 fragColor;\n" +
+			                  "void main(){ fragColor = textured != 0 ? texture(picture, uv) * color : color; }\n";
+			program = GL.CreateProgram();
+			int v = Compile(ShaderType.VertexShader, vs), f = Compile(ShaderType.FragmentShader, fs);
+			GL.AttachShader(program, v);
+			GL.AttachShader(program, f);
+			GL.LinkProgram(program);
+			GL.GetProgram(program, GetProgramParameterName.LinkStatus, out int linked);
+			if (linked == 0) Log("shader link failed: " + GL.GetProgramInfoLog(program));
+			GL.DeleteShader(v);
+			GL.DeleteShader(f);
+			uMvp = GL.GetUniformLocation(program, "mvp");
+			uColor = GL.GetUniformLocation(program, "color");
+			uTextured = GL.GetUniformLocation(program, "textured");
+			GL.UseProgram(program);
+			GL.Uniform1(GL.GetUniformLocation(program, "picture"), 0);
+			// a unit square: two triangles
+			float[] square = { 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1 };
+			vao = GL.GenVertexArray();
+			vbo = GL.GenBuffer();
+			GL.BindVertexArray(vao);
+			GL.BindBuffer(BufferTarget.ArrayBuffer, vbo);
+			GL.BufferData(BufferTarget.ArrayBuffer, square.Length * sizeof(float), square, BufferUsageHint.StaticDraw);
+			GL.EnableVertexAttribArray(0);
+			GL.VertexAttribPointer(0, 2, VertexAttribPointerType.Float, false, 2 * sizeof(float), 0);
+			texture = GL.GenTexture();
+			GL.BindTexture(TextureTarget.Texture2D, texture);
+			GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
+			GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+			GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+			GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+			GL.TexParameter(TextureTarget.Texture2D, (TextureParameterName)0x84FE, 8.0f); // anisotropic filtering
+		}
+
+		private static int Compile(ShaderType type, string source)
+		{
+			int s = GL.CreateShader(type);
+			GL.ShaderSource(s, source);
+			GL.CompileShader(s);
+			GL.GetShader(s, ShaderParameter.CompileStatus, out int ok);
+			if (ok == 0) Log(type + " compile failed: " + GL.GetShaderInfoLog(s));
+			return s;
+		}
+
+		private static void Upload()
+		{
+			System.Drawing.Imaging.BitmapData data = picture.LockBits(new Rectangle(0, 0, W, H), System.Drawing.Imaging.ImageLockMode.ReadOnly, GdiPixelFormat.Format32bppArgb);
+			try
+			{
+				GL.BindTexture(TextureTarget.Texture2D, texture);
+				GL.PixelStore(PixelStoreParameter.UnpackAlignment, 4);
+				GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, W, H, 0, GlPixelFormat.Bgra, PixelType.UnsignedByte, data.Scan0);
+				GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+			}
+			finally
+			{
+				picture.UnlockBits(data);
+			}
+		}
+
+		/// <summary>A unit square drawn with model matrix `model` (row-major) through `viewProj`.</summary>
+		private static void Quad(double[] viewProj, double[] model, bool textured, float r, float g, float b, float a)
+		{
+			double[] m = Multiply(viewProj, model);
+			float[] f = new float[16];
+			for (int i = 0; i < 16; i++) f[i] = (float)m[i];
+			GL.UniformMatrix4(uMvp, 1, true, f);
+			GL.Uniform4(uColor, r, g, b, a);
+			GL.Uniform1(uTextured, textured ? 1 : 0);
+			GL.DrawArrays(PrimitiveType.Triangles, 0, 6);
+		}
+
+		/// <summary>A flat colour over part of the panel (picture pixels), lifted `lift` metres off it.</summary>
+		private static void Overlay(double[] viewProj, Rectangle r, float red, float green, float blue, float alpha, double lift)
+		{
+			double u0 = r.Left / (double)W - 0.5, u1 = r.Right / (double)W - 0.5;
+			double v0 = 0.5 - r.Bottom / (double)H, v1 = 0.5 - r.Top / (double)H; // up from the middle
+			double[] corner =
+			{
+				centre[0] + right[0] * u0 * PanelWidth + facing[0] * lift,
+				centre[1] + v0 * PanelHeight,
+				centre[2] + right[2] * u0 * PanelWidth + facing[2] * lift
+			};
+			Quad(viewProj, Model(corner, new[] { right[0] * (u1 - u0) * PanelWidth, 0, right[2] * (u1 - u0) * PanelWidth }, new[] { 0, (v1 - v0) * PanelHeight, 0 }),
+				false, red, green, blue, alpha);
+		}
+
+		/// <summary>A thin strip from the hand along the ray, turned to face the eye.</summary>
+		private static void Laser(double[] viewProj, double[] o, double[] d, double length, double ex, double ey, double ez, float r, float g, float b, float a)
+		{
+			double[] toEye = { ex - o[0], ey - o[1], ez - o[2] };
+			double[] side = Cross(d, toEye);
+			double n = Math.Sqrt(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
+			if (n < 1e-9) return;
+			double w = 0.0025;
+			for (int i = 0; i < 3; i++) side[i] *= w / n;
+			double[] corner = { o[0] - side[0] / 2, o[1] - side[1] / 2, o[2] - side[2] / 2 };
+			Quad(viewProj, Model(corner, new[] { d[0] * length, d[1] * length, d[2] * length }, side), false, r, g, b, a);
+		}
+
+		// ---- small matrix helpers (row-major 4x4, the play space: x right, y up, z back) ----
+
+		/// <summary>The matrix taking the unit square's (x, y) to corner + x * across + y * upward.</summary>
+		private static double[] Model(double[] corner, double[] across, double[] upward)
+		{
+			return new[]
+			{
+				across[0], upward[0], 0, corner[0],
+				across[1], upward[1], 0, corner[1],
+				across[2], upward[2], 0, corner[2],
+				0, 0, 0, 1
+			};
+		}
+
+		private static double[] View(double px, double py, double pz, double qx, double qy, double qz, double qw)
+		{
+			// the eye's axes in the play space; the view is their transpose, then minus the position
+			Rotate(qx, qy, qz, qw, 1, 0, 0, out double xx, out double xy, out double xz);
+			Rotate(qx, qy, qz, qw, 0, 1, 0, out double yx, out double yy, out double yz);
+			Rotate(qx, qy, qz, qw, 0, 0, 1, out double zx, out double zy, out double zz);
+			return new[]
+			{
+				xx, xy, xz, -(xx * px + xy * py + xz * pz),
+				yx, yy, yz, -(yx * px + yy * py + yz * pz),
+				zx, zy, zz, -(zx * px + zy * py + zz * pz),
+				0, 0, 0, 1
+			};
+		}
+
+		private static double[] Projection(double tanLeft, double tanRight, double tanUp, double tanDown, double near, double far)
+		{
+			double w = tanRight - tanLeft, h = tanUp - tanDown;
+			return new[]
+			{
+				2 / w, 0, (tanRight + tanLeft) / w, 0,
+				0, 2 / h, (tanUp + tanDown) / h, 0,
+				0, 0, -(far + near) / (far - near), -2 * far * near / (far - near),
+				0, 0, -1, 0
+			};
+		}
+
+		private static double[] Multiply(double[] a, double[] b)
+		{
+			double[] m = new double[16];
+			for (int r = 0; r < 4; r++)
+			for (int c = 0; c < 4; c++)
+			{
+				double s = 0;
+				for (int k = 0; k < 4; k++) s += a[r * 4 + k] * b[k * 4 + c];
+				m[r * 4 + c] = s;
+			}
+			return m;
+		}
+
+		private static double[] Cross(double[] a, double[] b) => new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+
+		private static void Rotate(double x, double y, double z, double w, double vx, double vy, double vz, out double rx, out double ry, out double rz)
+		{
+			double tx = 2.0 * (y * vz - z * vy);
+			double ty = 2.0 * (z * vx - x * vz);
+			double tz = 2.0 * (x * vy - y * vx);
+			rx = vx + w * tx + (y * tz - z * ty);
+			ry = vy + w * ty + (z * tx - x * tz);
+			rz = vz + w * tz + (x * ty - y * tx);
+		}
+	}
+}

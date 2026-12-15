@@ -179,6 +179,8 @@ namespace TrainManager.Trains
 			Assembly assembly;
 			try
 			{
+				// Let the plugin's own helper assemblies (in the train folder) be found
+				PluginAssemblyResolver.AddPluginFolder(pluginFile);
 				assembly = Assembly.LoadFile(pluginFile);
 			}
 			catch (BadImageFormatException)

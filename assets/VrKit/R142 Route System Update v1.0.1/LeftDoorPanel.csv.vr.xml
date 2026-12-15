@@ -1,0 +1,16 @@
+<!-- R142 left door panel (made from the photo MDC.png by vr-dev/tools/panel_from_photo/build.py) -->
+<Attach object="LeftDoorPanel.csv" position="0,0,0" />
+<Lamp control="60" name="left ZONE LIGHT" from="LeftDoorPanel.csv" at="-1.191,2.772,7.0303" radius="0.0137" push="-1,0,0" light="doorsleft" color="255,50,35" />
+<Lamp control="61" name="DOOR ENABLE" from="LeftDoorPanel.csv" at="-1.191,2.7724,7.0876" radius="0.0137" push="-1,0,0" light="doorenable" color="255,50,35" />
+<Lamp control="62" name="right ZONE LIGHT" from="LeftDoorPanel.csv" at="-1.191,2.7735,7.1459" radius="0.0137" push="-1,0,0" light="doorsright" color="255,50,35" />
+<DoorPanel name="left door panel" keyhole="-1.189,2.66,7.0872" keypart="LeftDoorPanel.csv" keyin="-1,0,0" keyreach="0.20" />
+<Button control="50" name="left OPEN" from="LeftDoorPanel.csv" at="-1.1915,2.5951,7.0301" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:OpenLeft" />
+<Button control="51" name="left CLOSE" from="LeftDoorPanel.csv" at="-1.1915,2.5527,7.0301" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:CloseLeft" />
+<Button control="52" name="right OPEN" from="LeftDoorPanel.csv" at="-1.1915,2.5962,7.1455" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:OpenRight" />
+<Button control="53" name="right CLOSE" from="LeftDoorPanel.csv" at="-1.1915,2.5541,7.1452" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:CloseRight" />
+<Button control="54" name="BUZZER" from="LeftDoorPanel.csv" at="-1.1915,2.5951,7.087" radius="0.0123" push="-1,0,0" travel="0.0040" action="Command:HornSecondary" mode="hold" />
+<Button control="55" name="left PARTIAL CLOSE" from="LeftDoorPanel.csv" at="-1.1915,2.73,7.0303" radius="0.0119" push="-1,0,0" travel="0.0040" action="None" />
+<Button control="56" name="right PARTIAL CLOSE" from="LeftDoorPanel.csv" at="-1.1915,2.7311,7.145" radius="0.0123" push="-1,0,0" travel="0.0040" action="None" />
+<Button control="57" name="SHUTTLE" from="LeftDoorPanel.csv" at="-1.1915,2.7287,7.087" radius="0.0108" push="-1,0,0" travel="0.0040" action="None" />
+<Button control="58" name="DEZONING" from="LeftDoorPanel.csv" at="-1.1915,2.6596,7.1465" radius="0.0112" push="-1,0,0" travel="0.0040" action="None" />
+<Button control="59" name="LOCAL RECYCLE" from="LeftDoorPanel.csv" at="-1.1915,2.5531,7.087" radius="0.0123" push="-1,0,0" travel="0.0040" action="None" />

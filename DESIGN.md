@@ -1,0 +1,221 @@
+# OpenBVE VR — design and hand-off
+
+**Start here if you (or your coding agent) are picking this project up.** This page is the short version: what the
+project is, how it's put together, what's done, what's next, and the tricks learned the hard way. The full
+step-by-step working log, with every decision and measurement, is [docs/DESIGN-LOG.md](docs/DESIGN-LOG.md). The code
+refers to its sections as `DESIGN §n`.
+
+Last updated 2026-12-15.
+
+---
+
+## 1. What it is
+
+OpenBVE VR is [OpenBVE](https://github.com/leezer3/OpenBVE) (the open-source train simulator) played in a VR headset,
+aimed at NYC Subway trains with 3D cabs. It is built and tested on a **Meta Quest 2 as a PC-VR headset** (Link, Air Link
+or Virtual Desktop) through **OpenXR**, at a target of a **locked 72 fps**.
+
+In the headset you:
+- **drive with your hands**: grip the cab's handles. NTT cars have one combined handle; SMEE cars have a master
+  controller plus a brake handle, used with both hands;
+- **press real buttons** that move in and click, and **touch the TOD** (the cab screen) with your finger;
+- **walk through the train**, sit down in the driver's seat and get up again;
+- **work the doors** from 3D door panels with a **door key** on your belt;
+- or play **conductor mode**: the AI drives, and you stand at the conductor's post in car 5. You work the doors, give
+  the ready signal, lean out of the window and point at the zebra boards;
+- pick the train, the route and the mode from a **start menu inside the headset**.
+
+Without a headset, or with `/vr` off, it is plain OpenBVE.
+
+## 2. Ground rules (keep these)
+
+These came from the project owner and shaped everything:
+
+1. **Never edit a train's files.** Everything VR-specific about a train lives in a *kit*:
+   `assets/VrKit/<exact train folder name>/vr.xml` (plus any models). The build copies it to `bin_release/Data/VrKit/`.
+   A train author can also ship a `vr.xml` in the train's own folder, and that is used first (D22).
+2. **Never change a train's power and brake behaviour.** Example: the R68's `train.dat` says two handles. The VR layer
+   maps its one physical handle onto the sim's notches; it does not "fix" the train (log §20).
+3. **Keep changes to OpenBVE small and findable.** New code goes in `source/OpenBveVr/` (the OpenXR layer) and
+   `source/OpenBVE/Graphics/Vr*.cs` (everything else). Mark every edit to an existing OpenBVE file with an
+   `OpenBVE VR` comment (most have one; a few early hooks don't). The full list is `git diff` against the repo's first
+   commit, which is upstream OpenBVE unchanged.
+4. **The headset is optional.** If OpenXR isn't there or fails, the game carries on in the desktop window.
+5. **Decisions D1–D22** are in the table at the top of the log (§0). Notable ones:
+   - D18: NTT handle forward = power, back = brake.
+   - D19/D20: deadman behaviour.
+   - D21: hold the left stick click to sit or stand.
+6. **Penalties stay log-only for now.** A missed zebra board is only logged; it may later count against the player.
+
+## 3. How it's built
+
+```
+source/OpenBveVr/          OpenXR layer, knows nothing about trains
+  OpenXr.cs                hand-written P/Invoke binding (64-bit), only what's needed
+  VrSession.cs             instance, session, swapchains, frame loop, eye poses
+  VrInput.cs               Touch controllers via OpenXR actions (grip/aim pose, buttons, sticks, haptics)
+  GlbSkinnedMesh.cs        loads the hand model (.glb)
+  native/openxr_loader.dll Khronos loader (Apache-2.0)
+
+source/OpenBVE/Graphics/   the game side
+  VrRenderer.cs            per-eye drawing, mirror, snap turn, walking speed and player size, settings (vr.cfg), stats
+  VrHands.cs               hands posed from the controllers
+  VrCabHandle.cs           finds the cab's handles by scanning its animations; driving by gripping them
+  VrCabKit.cs              reads vr.xml (the per-train kit)
+  VrCabButtons.cs          pushable buttons and their clicks
+  VrCabLift.cs             lifts a button cap or lamp lens out of a big cab model so it can move
+  VrCabTouch.cs, VrTod.cs  touching the TOD; the R142's TOD fitted onto other NTT trains
+  VrDoorPanel.cs, VrKey.cs door panels, announcements and chimes; the door key (belt, hips, either hand)
+  VrConductor.cs           conductor mode (AI drives; post in car 5; buzzer signals)
+  VrWindow.cs, VrZebra.cs  side windows you pull down; pointing at the conductor's boards
+  VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
+  VrCord.cs                pull-cord horn (R32)
+  VrMenu.cs                the start menu in the headset
+  VrSelfTest.cs            desktop self-test with fake hands (see §5)
+
+assets/VrKit/              per-train kits (vr.xml), shared parts (key, buttons, click sounds)
+assets/VrHands/            hand model (MIT)
+vr-dev/tools/              Blender/Python tools: the key, click sounds, panel_from_photo
+.claude/skills/            agent skill: make a clickable 3D panel from a picture
+```
+
+**Frame loop.** `GameWindow.OnRenderFrame` calls `VrRenderer.TryRenderFrame`, which:
+1. waits for the headset;
+2. updates input, hands, handles, buttons and walking;
+3. draws OpenBVE's scene once per eye into the OpenXR swapchain;
+4. mirrors the left eye to the window now and then.
+
+The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
+
+**Changes inside upstream OpenBVE** are listed in [Readme.md](Readme.md#what-vr-adds-to-openbve). The biggest are:
+- `TrainManager/Car/CarBase.cs`: every car's body shows around the cab, far cars are cheaper, each car has its own
+  doors, and partial close works;
+- `NewRenderer.cs`: the cab is drawn in the same space as the scenery, not as an overlay;
+- `GameWindow.cs`: the VR frame loop and the start menu.
+
+## 4. Status
+
+| Area | State |
+|---|---|
+| Stereo, 72 fps, hands, handles (NTT + SMEE), TOD touch, buttons, door panels, walking/sitting | built and tested in the headset |
+| Conductor mode, windows, zebra boards, the door key | built and tested in the headset |
+| Start menu in the headset | tested once in the headset; works |
+| Latest batch (log §17.21): the menu laser uses the aim pose, two conductor's panels, each column works its half of the train, partial close, conductor mode hides the driver's cab, frame-rate work at the post | built and self-tested, **waiting for a headset retest** |
+
+Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
+2025 Kawasaki R142A by Apex, Kawasaki R211A 2025, R32 Phase I/II (three folders), and the R62a Lenox set. Kits are
+matched by **exact train folder name**.
+
+Test routes: copies of Lexington Ave (4) and the A to Coney Island with zebra boards at car 5's window, named
+`… VR.csv`. Routes aren't in this repo; the board positions are in log §17.14 and §17.21.
+
+**Known issues**
+- R211A self-test: walking back stops in car 0 (z −8.16). Its cab model blocks the walk map at the back wall.
+- The R142A, Apex and R211A have only one door panel (no left-wall panel yet). The panel-from-photo tool can make them.
+- Conductor mode only exists on the R142 so far (it needs a `<Conductor>` block in the kit).
+
+## 5. Working on it: build, test, look
+
+**Build** (Windows, Visual Studio 2022 or its Build Tools, .NET Framework 4.8 targeting pack):
+```
+MSBuild.exe OpenBVE.sln -p:Configuration=Release "-p:Platform=Any CPU" -m -v:minimal -nologo
+```
+The output goes to `bin_release/`, and `assets/**` is copied to `bin_release/Data/`. Search the build output for
+`error CS`.
+
+**Self-test without a headset.** This is the most useful tool here. It runs the game on the desktop with fake hands,
+grips the handles, presses every button, walks the train, works the doors and the key, and checks the zebra board:
+```
+OpenBve.exe /vrselftest=1 /route=<route.csv> /train=<train folder> [/vrrole=conductor]
+```
+It quits by itself (a few minutes). It writes:
+- `VR self-test: ok …` / `FAIL …` lines to `bin_release/UserData/Settings/log.txt`;
+- pictures to `UserData/Settings/VrSelfTest/`.
+
+`vr-dev/tools/selftest.sh` wraps this. Run **one train at a time**. After any change, run at least the R142 in both
+roles, plus one SMEE train (an R32).
+
+**Other switches:**
+- `/vr=1`: use the headset.
+- `/vrrole=conductor`: conductor mode.
+- `/vrmenu=1`: show the start menu even when a route and train are given.
+- `/vrmenupreview=out.png`: draw the start menu to a picture and quit, to check its layout with no headset.
+- `/vrmsaa=N`: anti-aliasing samples.
+- `/vrmirror=N`: mirror every Nth frame to the window.
+- `/vrstats=0|1`: the stats overlay.
+
+**Reading a headset run.** The log (`UserData/Settings/log.txt`) gets these lines every 10 s:
+- `VR stats (10 s): fps, missed frames, CPU/GPU ms, draw calls`;
+- `VR average loop (ms): simulation, before eyes, wait for headset, left eye, right eye, mirror…`.
+
+Every `VR:` line is an event: doors, the key, buttons, the conductor, boards. Ask the tester to play, then read the
+log. At 72 Hz the budget is 13.9 ms.
+
+## 6. Tricks and tips (learned the hard way)
+
+**Rendering and OpenGL**
+- OpenBVE's renderer **caches GL state**: the current shader (`Renderer.CurrentShader`), the last bound texture, the
+  VAO and the uniforms (`Shader.cs` skips values that haven't changed). Anything that draws its own GL must **save
+  and restore** the program, texture, VAO and buffer around it, or the next OpenBVE draw silently uses the wrong
+  state. `VrMenu.Draw` shows how.
+- Depth is reversed (1 near, 0 far, float depth, clip control 0..1) so distant scenery doesn't flicker. Keep that in
+  mind for any new depth test.
+- The cab is no longer a separate overlay pass. It shares the scenery's depth (D17), which is why the car body's own
+  copy of the cab is **cut away where it overlaps the 3D cab** (`VrOneBody`). Otherwise you get z-fighting.
+
+**Frame rate**
+- The cost is **animated objects, not triangles**. The R142 has about 2,000 animated parts per car (strip-map dots,
+  signs, lights) at about 0.35 µs each. Only the car you're in, and the next one when you're near its end, keep their
+  small parts (`CarBase.VrDetailReach`). Measure with `VR average loop`, not with guesses.
+- Only cars within `NearCarReach` of you are updated (`CarBase.VrNearCar` / `VrCarReach`). **Anything that needs a
+  far car's position must force an update.** Conductor mode does this until you reach the post
+  (`VrConductor.PostPending`); without it you were never moved to car 5.
+- Hiding many objects: use the batched hide in `ObjectLibrary` (one pass a frame), not one list scan per object.
+
+**Cabs and kits**
+- **Lifted parts are found by name.** A button cap lifted out of a cab model becomes the part
+  `"vr-lift:" + name + "#" + control`. Two panels with the same button names once shared caps, so the left panel's
+  buttons were dead. The self-test check "every button has a place of its own" catches this.
+- To make a flat, painted panel into a clickable 3D one, use `vr-dev/tools/panel_from_photo/` and the skill in
+  `.claude/skills/panel-from-photo/`. The R142's left door panel was made this way from its `MDC.png`.
+- `vr.xml` reference: the comment block at the top of `VrCabKit.cs` lists every element (Attach, Button, Lamp, Doors,
+  DoorPanel, Conductor, Window, Tod, Cord, …). The R142's `vr.xml` is the most complete example.
+- The R142's own plugin (`BVEC_ATS.dll`) loads helper DLLs from its own folder. That needs
+  `PluginAssemblyResolver.cs`, because OpenBVE's `Assembly.LoadFile` doesn't look there.
+- Coordinates: OpenXR play space is x right, y up, **z back**. An OpenBVE car frame is x right, y up, **z forward**,
+  with its origin midway between the axles. `VrWalk.ToCar` / `FromCar` convert.
+
+**Doors**
+- The R142's door animations use `leftdoors`/`rightdoors`, which normally mean *any* car's doors. Partial close and
+  per-half doors need each car to follow **its own** doors (`CarBase.VrOwnDoors`).
+- The CLOSE sequence on the R142 is the "stand clear" announcement, then the chime, then the doors, 6.8 s in all.
+  Each kit names its own announcement file.
+
+**Conductor mode and zebra boards**
+- On the R142 the conductor's post is in car 5 (index 4, a reversed A car, so its panel is mirrored and its door sides
+  are swapped), 77.42 m behind the train's front.
+- Zebra boards are found by **file name**: a CSV/RW free object whose file contains `conductorsboard`,
+  `conductor board` or `zebra`, placed on rail 0. Place the board's *middle* at the stop marker minus the post's
+  distance back.
+- The AI leaves 6 s after the doors shut even without the buzzer signal. Otherwise a tester who pulled the key could
+  hold the train forever.
+- When editing a CSV route: a line with no distance carries on at the previous line's distance. Make sure every
+  inserted line is followed by one that starts with its own distance.
+
+**Testing habits**
+- Self-test after every change, one train at a time. Add a check for every bug fixed (see `VrSelfTest.cs` stages).
+- Get the player's feedback before switching them into a mode or a test. Ask what felt wrong, then launch.
+- The tester's hardware for the numbers above: RTX 3060 Ti, 16 GB RAM, Quest 2 over Link.
+
+## 7. What's next
+
+In rough order (log §17.1 has the full step table):
+1. **Headset retest of the §17.21 batch**: the menu laser, both conductor panels, half-train doors, partial close,
+   frame rate at the post.
+2. **Left-wall door panels** for the R142A, Apex and R211A (panel-from-photo), and conductor's panels for them.
+3. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
+4. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn is done).
+5. **Step 15**: OPTO (one-person operation).
+6. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
+
+Open questions for the owner are in log §21 (SMEE brake positions, deadman type, TOD functions, B Division lines).

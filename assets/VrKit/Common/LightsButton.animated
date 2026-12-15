@@ -1,0 +1,9 @@
+; OpenBVE VR kit: lights push button. Control 2: vrcontrol[2] is how far the cap is pushed in (0-1),
+; vrstate[2] lights the cap. Origin: the middle of the button's base.
+[Object]
+States = LightsButtonBezel.csv
+
+[Object]
+States = LightsButtonCap.csv, LightsButtonCapLit.csv
+StateFunction = vrstate[2]
+TranslateYFunction = -0.004 * vrcontrol[2]

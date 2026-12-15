@@ -305,6 +305,15 @@ namespace CsvRwRouteParser
 					break;
 				case StructureTarget.FreeObjects:
 					Data.Structure.FreeObjects.Add(pending.Index1, obj, pending.TypeName);
+					// OpenBVE VR: remember which free objects are conductor's boards (zebra boards)
+					if (RouteManager2.ConductorBoard.IsBoardFile(pending.Path))
+					{
+						FreeObj.Boards[pending.Index1] = pending.Path;
+					}
+					else
+					{
+						FreeObj.Boards.Remove(pending.Index1);
+					}
 					break;
 				case StructureTarget.WeatherObjects:
 					Data.Structure.WeatherObjects.Add(pending.Index1, obj, pending.TypeName);

@@ -17,6 +17,11 @@ using TrainManager.Trains;
 namespace OpenBve {
 	internal static class FunctionScripts {
 		// execute function script
+		/// <summary>OpenBVE VR: the car whose own doors leftdoors / rightdoors mean now (its body is being updated), or -1
+		/// for the whole train as usual.</summary>
+		private static int VrOwnCar(TrainBase Train, int CarIndex) =>
+			global::TrainManager.Car.CarBase.VrDoorsCar >= 0 && global::TrainManager.Car.CarBase.VrDoorsCar == CarIndex && CarIndex < Train.Cars.Length ? CarIndex : -1;
+
 		internal static void ExecuteFunctionScript(FunctionScript Function, TrainBase Train, int CarIndex, Vector3 Position, double TrackPosition, int SectionIndex, bool IsPartOfTrain, double TimeElapsed, int CurrentState) {
 			int s = 0, c = 0;
 			for (int i = 0; i < Function.InstructionSet.Length; i++) {
@@ -730,7 +735,10 @@ namespace OpenBve {
 					case Instructions.LeftDoors:
 						if (Train != null) {
 							double a = 0.0;
-							for (int j = 0; j < Train.Cars.Length; j++) {
+							// OpenBVE VR: a partial-close leaf, or this car's own doors (CarBase.VrOwnDoors)
+							if (global::TrainManager.Car.CarBase.VrLeafSide == 0) { Function.Stack[s] = global::TrainManager.Car.CarBase.VrLeafValue; s++; break; }
+							int vrOwn = VrOwnCar(Train, CarIndex);
+							for (int j = vrOwn >= 0 ? vrOwn : 0; j < (vrOwn >= 0 ? vrOwn + 1 : Train.Cars.Length); j++) {
 								for (int k = 0; k < Train.Cars[j].Doors.Length; k++) {
 									if (Train.Cars[j].Doors[k].Direction == -1 & Train.Cars[j].Doors[k].State > a) {
 										a = Train.Cars[j].Doors[k].State;
@@ -762,7 +770,10 @@ namespace OpenBve {
 					case Instructions.RightDoors:
 						if (Train != null) {
 							double a = 0.0;
-							for (int j = 0; j < Train.Cars.Length; j++) {
+							// OpenBVE VR: a partial-close leaf, or this car's own doors (CarBase.VrOwnDoors)
+							if (global::TrainManager.Car.CarBase.VrLeafSide == 1) { Function.Stack[s] = global::TrainManager.Car.CarBase.VrLeafValue; s++; break; }
+							int vrOwn = VrOwnCar(Train, CarIndex);
+							for (int j = vrOwn >= 0 ? vrOwn : 0; j < (vrOwn >= 0 ? vrOwn + 1 : Train.Cars.Length); j++) {
 								for (int k = 0; k < Train.Cars[j].Doors.Length; k++) {
 									if (Train.Cars[j].Doors[k].Direction == 1 & Train.Cars[j].Doors[k].State > a) {
 										a = Train.Cars[j].Doors[k].State;
@@ -794,7 +805,9 @@ namespace OpenBve {
 					case Instructions.LeftDoorsTarget:
 						if (Train != null) {
 							bool q = false;
-							for (int j = 0; j < Train.Cars.Length; j++) {
+							if (global::TrainManager.Car.CarBase.VrLeafSide == 0) { Function.Stack[s] = global::TrainManager.Car.CarBase.VrLeafOpen ? 1.0 : 0.0; s++; break; }
+							int vrOwn = VrOwnCar(Train, CarIndex);
+							for (int j = vrOwn >= 0 ? vrOwn : 0; j < (vrOwn >= 0 ? vrOwn + 1 : Train.Cars.Length); j++) {
 								if (Train.Cars[j].Doors[0].AnticipatedOpen) {
 									q = true;
 									break;
@@ -826,7 +839,9 @@ namespace OpenBve {
 					case Instructions.RightDoorsTarget:
 						if (Train != null) {
 							bool q = false;
-							for (int j = 0; j < Train.Cars.Length; j++) {
+							if (global::TrainManager.Car.CarBase.VrLeafSide == 1) { Function.Stack[s] = global::TrainManager.Car.CarBase.VrLeafOpen ? 1.0 : 0.0; s++; break; }
+							int vrOwn = VrOwnCar(Train, CarIndex);
+							for (int j = vrOwn >= 0 ? vrOwn : 0; j < (vrOwn >= 0 ? vrOwn + 1 : Train.Cars.Length); j++) {
 								if (Train.Cars[j].Doors[1].AnticipatedOpen) {
 									q = true;
 									break;
@@ -1227,6 +1242,12 @@ namespace OpenBve {
 							Function.Stack[s] = 0.0;
 						}
 						s++; break;
+					case Instructions.VrControl:
+						Function.Stack[s - 1] = OpenBveApi.FunctionScripting.VrVariables.Get(OpenBveApi.FunctionScripting.VrVariables.Control, Function.Stack[s - 1]);
+						break;
+					case Instructions.VrState:
+						Function.Stack[s - 1] = OpenBveApi.FunctionScripting.VrVariables.Get(OpenBveApi.FunctionScripting.VrVariables.State, Function.Stack[s - 1]);
+						break;
 					case Instructions.SafetyPluginState:
 						if (Train == null || Train.Plugin == null) {
 							Function.Stack[s - 1] = 0.0;

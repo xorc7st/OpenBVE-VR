@@ -56,6 +56,47 @@ namespace OpenBve
 						case "/height":
 							NumberFormats.TryParseIntVb6(value, out Result.Height);
 							break;
+						case "/vr":
+							// OpenBVE VR: draw into the headset (OpenXR). Falls back to the desktop if there is none.
+							Graphics.VrRenderer.Requested = value.ToLowerInvariant() == "true" || value == "1";
+							// Sharper textures in the headset (the TOD's small text): trilinear + 16x anisotropic + a small mip bias.
+							LibRender2.Textures.TextureManager.VrAnisotropy = Graphics.VrRenderer.Requested ? 16 : 0;
+							break;
+						case "/vrrole":
+							// OpenBVE VR: conductor = the AI drives and you work the doors from car 5 (step 10b, DESIGN §17.13)
+							if (value.ToLowerInvariant() == "conductor")
+							{
+								Graphics.VrConductor.Requested = true;
+								Result.AIDriver = true;
+							}
+							break;
+						case "/vrmenu":
+							// OpenBVE VR: the start menu in the headset even with /route and /train (DESIGN §17.20)
+							Graphics.VrMenu.Pending = value.ToLowerInvariant() == "true" || value == "1";
+							break;
+						case "/vrmenupreview":
+							// OpenBVE VR: write the start menu's panel to a picture and quit (no headset needed)
+							Graphics.VrMenu.PreviewFile = value;
+							break;
+						case "/vrselftest":
+							// OpenBVE VR: run the hand-driving and touch self-test on the desktop, log it and quit.
+							Graphics.VrSelfTest.Requested = value.ToLowerInvariant() == "true" || value == "1";
+							break;
+						case "/vrmsaa":
+							if (NumberFormats.TryParseIntVb6(value, out int vrMsaa))
+							{
+								Graphics.VrRenderer.RequestedMsaa = vrMsaa;
+							}
+							break;
+						case "/vrmirror":
+							if (NumberFormats.TryParseIntVb6(value, out int vrMirror) && vrMirror >= 0)
+							{
+								Graphics.VrRenderer.MirrorEvery = vrMirror;
+							}
+							break;
+						case "/vrstats":
+							Graphics.VrRenderer.ShowStats = !(value.ToLowerInvariant() == "false" || value == "0");
+							break;
 						case "/glmenu":
 							if (value.ToLowerInvariant() == "true" || value.ToLowerInvariant() == "1")
 							{

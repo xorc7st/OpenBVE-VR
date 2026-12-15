@@ -1,0 +1,6 @@
+; OpenBVE VR kit: lights push button, cap lit
+CreateMeshBuilder
+Cylinder, 24, 0.015, 0.015, 0.012
+Translate, 0, 0.008, 0
+SetColor, 255, 200, 70
+SetEmissiveColor, 255, 170, 40

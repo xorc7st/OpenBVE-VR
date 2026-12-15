@@ -40,6 +40,7 @@ namespace CsvRwRouteParser {
 		internal void ParseRoute(string fileName, System.Text.Encoding Encoding, string trainPath, string objectPath, string soundPath, bool PreviewOnly)
 		{
 			CurrentRoute = Plugin.CurrentRoute;
+			FreeObj.Boards.Clear();
 			/*
 			 * Store paths for later use
 			 */

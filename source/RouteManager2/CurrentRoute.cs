@@ -87,6 +87,9 @@ namespace RouteManager2
 
 		public List<BufferStop> BufferTrackPositions = new List<BufferStop>();
 
+		/// <summary>OpenBVE VR: the conductor's indication boards ("zebra boards") the route places.</summary>
+		public List<ConductorBoard> ConductorBoards = new List<ConductorBoard>();
+
 		/// <summary>The current in game time, expressed as the number of seconds since midnight on the first day</summary>
 		public double SecondsSinceMidnight;
 

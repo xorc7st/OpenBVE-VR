@@ -54,6 +54,7 @@
   <ItemGroup>
     <Compile Include="Climate\Atmosphere.cs" />
     <Compile Include="CurrentRoute.cs" />
+    <Compile Include="ConductorBoard.cs" />
     <Compile Include="Climate\Fog.cs" />
     <Compile Include="Events\BackgroundChange.cs" />
     <Compile Include="Events\BrightnessChange.cs" />

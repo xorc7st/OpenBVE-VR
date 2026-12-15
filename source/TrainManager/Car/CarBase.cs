@@ -706,6 +706,169 @@ namespace TrainManager.Car
 			UpdateObjects(0.0, true, false);
 		}
 
+		/// <summary>OpenBVE VR: also show and move every car's body (exterior section, which holds its passenger
+		/// interior) while the cab view is on, so the cab and the cars are one space. Set by the VR renderer each frame.</summary>
+		public static bool VrTrainVisible;
+		/// <summary>OpenBVE VR: with VrTrainVisible, only the cars within VrCarReach of this one show (and are moved); -1 all.</summary>
+		public static int VrNearCar = -1;
+		public static int VrCarReach = int.MaxValue;
+		/// <summary>OpenBVE VR: of the cars shown, those further than this from VrNearCar show only their body: the small
+		/// parts inside it (strip maps, signs, lights: a couple of thousand on an R142 car, each updated every frame) are left
+		/// out. From inside you can't see them in a car that far away; it's the train update's biggest cost.</summary>
+		public static int VrDetailReach = int.MaxValue;
+		/// <summary>OpenBVE VR: one more car with its small parts (the next one, when you're near that end of yours), or -1.</summary>
+		public static int VrDetailExtra = -1;
+
+		/// <summary>OpenBVE VR: each car's own doors drive its door animations (leftdoors, rightdoors and their Target
+		/// forms mean this car's doors, not the train's), so half the train can be open and the rest shut, and it shows.
+		/// The car whose body is being updated, or -1.</summary>
+		public static bool VrOwnDoors;
+		public static int VrDoorsCar = -1;
+		/// <summary>OpenBVE VR: partial close (one leaf of each doorway shut). While a leaf of side VrLeafSide is updated,
+		/// that side's doors read VrLeafValue and its target VrLeafOpen; -1 when none.</summary>
+		public static int VrLeafSide = -1;
+		public static double VrLeafValue;
+		public static bool VrLeafOpen;
+		/// <summary>The partial-close leaves of this car, per side (0 left, 1 right), found once (VrDoorPanel); and their own
+		/// state per side (negative: they follow the doors) and whether they are opening.</summary>
+		public HashSet<AnimatedObject>[] VrLeaves;
+		public readonly double[] VrLeaf = { -1.0, -1.0 };
+		public readonly bool[] VrLeafOpening = new bool[2];
+
+		private bool vrExteriorShown;
+
+		/// <summary>OpenBVE VR: is this a part inside the car body, left out of a car that far from you? Small parts (strip
+		/// maps, signs, lights: VrDetail 1) are left out of all but the car you're in (and the next one, near its end);
+		/// the furniture (seats, poles, partitions: VrDetail 3) of all but it and its neighbours (detail 0): from outside,
+		/// you see into a far car only at a slant through its windows; its floor, ceiling and walls stay (DESIGN §17.21).
+		/// Hides it the first time. Never a part that moves (doors) or one on the outside: the door lights on the car's sides,
+		/// its numbers, what's on the roof or underneath stay.</summary>
+		private bool LeaveOut(AnimatedObject e, int detail)
+		{
+			if (e.VrDetail == 0)
+			{
+				e.VrDetail = 2;
+				ObjectState st = null;
+				if (e.States != null)
+				{
+					foreach (ObjectState o in e.States)
+					{
+						if (o?.Prototype?.Mesh?.Vertices != null && o.Prototype.Mesh.Vertices.Length > 0)
+						{
+							st = o;
+							break;
+						}
+					}
+				}
+				if (st != null && e.TranslateXFunction == null && e.TranslateYFunction == null && e.TranslateZFunction == null && e.TrackFollowerFunction == null)
+				{
+					Vector3 min = new Vector3(double.MaxValue, double.MaxValue, double.MaxValue), max = new Vector3(double.MinValue, double.MinValue, double.MinValue);
+					foreach (VertexTemplate v in st.Prototype.Mesh.Vertices)
+					{
+						Vector3 q = v.Coordinates;
+						min = new Vector3(Math.Min(min.X, q.X), Math.Min(min.Y, q.Y), Math.Min(min.Z, q.Z));
+						max = new Vector3(Math.Max(max.X, q.X), Math.Max(max.Y, q.Y), Math.Max(max.Z, q.Z));
+					}
+					Vector3 offset = new Vector3(st.Translation.Row3.X, st.Translation.Row3.Y, st.Translation.Row3.Z);
+					min += offset;
+					max += offset;
+					// its surface: a strip map's hundreds of lit dots spread over the car add up to little; seats, walls,
+					// the ceiling (what you'd see through the windows) to a lot
+					// Its surface, and whether any of it faces out of the car's side: a door light or a number on the side
+					// faces out; a strip map or a sign on the inside wall faces in.
+					double area = 0.0, half = 0.5 * (Width > 0.5 ? Width : 2.6), top = Height > 1.0 ? Height : 3.6;
+					bool facesOut = false;
+					VertexTemplate[] vs = st.Prototype.Mesh.Vertices;
+					foreach (MeshFace f in st.Prototype.Mesh.Faces)
+					{
+						if (f.Vertices == null || f.Vertices.Length < 3) continue;
+						Vector3 a = vs[f.Vertices[0].Index].Coordinates;
+						for (int t = 1; t + 1 < f.Vertices.Length; t++)
+						{
+							Vector3 u = vs[f.Vertices[t].Index].Coordinates - a, w = vs[f.Vertices[t + 1].Index].Coordinates - a;
+							area += 0.5 * Vector3.Cross(u, w).Norm();
+						}
+						double fx = a.X + offset.X, nx = f.Vertices[0].Normal.X;
+						if (Math.Abs(fx) > half - 0.2 && nx * Math.Sign(fx) > 0.5) facesOut = true;
+					}
+					bool inside = min.X > -(half + 0.06) && max.X < half + 0.06 && min.Y > 0.9 && max.Y < top - 0.05;
+					// signs and lights (they switch: a state function) whatever their size; other small parts
+					if (inside && !facesOut && (e.StateFunction != null || area < 0.6))
+					{
+						e.VrDetail = 1;
+					}
+					else if (inside && !facesOut && max.X - min.X < 0.75 * 2.0 * half && max.Z - min.Z < 0.6 * (Length > 1.0 ? Length : 18.0))
+					{
+						// furniture: not the floor, the ceiling or a wall lining (they span the car)
+						e.VrDetail = 3;
+					}
+
+				}
+
+			}
+			if (!(e.VrDetail == 1 && detail < 2 || e.VrDetail == 3 && detail < 1))
+			{
+				return false;
+			}
+			if (!e.VrDetailHidden)
+			{
+				e.VrDetailHidden = true;
+				TrainManagerBase.currentHost.HideObject(e.internalObject);
+			}
+			return true;
+		}
+
+		/// <summary>Moves and animates one section's objects (the always-shown group and the current additional group).</summary>
+		private void UpdateSection(CarSection section, Vector3 p, Vector3 d, Vector3 s, byte dnb, double TimeElapsed, bool ForceUpdate, bool EnableDamping, int detail = 2)
+		{
+			if (section.Groups.Length > 0)
+			{
+				for (int i = 0; i < section.Groups[0].Elements.Length; i++)
+				{
+					if (detail < 2 && LeaveOut(section.Groups[0].Elements[i], detail)) continue;
+					UpdateCarSectionElement(section, 0, i, p, d, s, CurrentlyVisible, TimeElapsed, ForceUpdate, EnableDamping);
+
+					// brightness change
+					if (section.Groups[0].Elements[i].internalObject != null)
+					{
+						section.Groups[0].Elements[i].internalObject.DaytimeNighttimeBlend = dnb;
+					}
+				}
+			}
+
+			int add = section.CurrentAdditionalGroup + 1;
+			if (add < section.Groups.Length)
+			{
+				for (int i = 0; i < section.Groups[add].Elements.Length; i++)
+				{
+					if (detail < 2 && LeaveOut(section.Groups[add].Elements[i], detail)) continue;
+					UpdateCarSectionElement(section, add, i, p, d, s, CurrentlyVisible, TimeElapsed, ForceUpdate, EnableDamping);
+
+					// brightness change
+					if (section.Groups[add].Elements[i].internalObject != null)
+					{
+						section.Groups[add].Elements[i].internalObject.DaytimeNighttimeBlend = dnb;
+					}
+				}
+
+				if (section.Groups[add].TouchElements != null)
+				{
+					for (int i = 0; i < section.Groups[add].TouchElements.Length; i++)
+					{
+						UpdateCarSectionTouchElement(section, add, i, p, d, s, false, TimeElapsed, ForceUpdate, EnableDamping);
+					}
+				}
+			}
+			if (section.Groups[0].Keyframes != null)
+			{
+				section.Groups[0].Keyframes.Update(TrackPosition, p, d, Up, s, TimeElapsed);
+			}
+			if (section.CurrentAdditionalGroup + 1 < section.Groups.Length)
+			{
+				section.Groups[section.CurrentAdditionalGroup + 1].Keyframes?.Update(TrackPosition, p, d, Up, s, TimeElapsed);
+			}
+		}
+
 		/// <summary>Updates the currently displayed objects for this car</summary>
 		/// <param name="TimeElapsed">The time elapsed</param>
 		/// <param name="ForceUpdate">Whether this is a forced update</param>
@@ -742,49 +905,33 @@ namespace TrainManager.Car
 			// update current section
 			if (CarSections.TryGetValue(CurrentCarSection, out CarSection currentCarSection))
 			{
-				if (currentCarSection.Groups.Length > 0)
+				UpdateSection(currentCarSection, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping);
+			}
+			// OpenBVE VR: the car body (with its passenger interior) also shows in the cab view, so the cab and the train
+			// are one space to walk through (DESIGN §10.1, D17).
+			if (VrTrainVisible && (VrNearCar < 0 || Math.Abs(Index - VrNearCar) <= VrCarReach) && CurrentCarSection != CarSectionType.Exterior && CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior))
+			{
+				VrDoorsCar = VrOwnDoors ? Index : -1;
+				int far = VrNearCar < 0 ? 0 : Math.Abs(Index - VrNearCar);
+				int detail = VrNearCar < 0 || far <= VrDetailReach || Index == VrDetailExtra ? 2 : far <= VrDetailReach + 1 ? 1 : 0;
+				UpdateSection(exterior, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping, detail);
+				VrDoorsCar = -1;
+				vrExteriorShown = true;
+			}
+			else if (vrExteriorShown)
+			{
+				vrExteriorShown = false;
+				if (CurrentCarSection != CarSectionType.Exterior && CarSections.TryGetValue(CarSectionType.Exterior, out CarSection hide))
 				{
-					for (int i = 0; i < currentCarSection.Groups[0].Elements.Length; i++)
+					foreach (ElementsGroup g in hide.Groups)
 					{
-						UpdateCarSectionElement(currentCarSection, 0, i, p, d, s, CurrentlyVisible, TimeElapsed, ForceUpdate, EnableDamping);
-
-						// brightness change
-						if (currentCarSection.Groups[0].Elements[i].internalObject != null)
+						if (g?.Elements == null) continue;
+						foreach (AnimatedObject e in g.Elements) TrainManagerBase.currentHost.HideObject(e.internalObject);
+						if (g.Keyframes != null)
 						{
-							currentCarSection.Groups[0].Elements[i].internalObject.DaytimeNighttimeBlend = dnb;
+							foreach (ObjectState o in g.Keyframes.Objects) TrainManagerBase.currentHost.HideObject(o);
 						}
 					}
-				}
-
-				int add = currentCarSection.CurrentAdditionalGroup + 1;
-				if (add < currentCarSection.Groups.Length)
-				{
-					for (int i = 0; i < currentCarSection.Groups[add].Elements.Length; i++)
-					{
-						UpdateCarSectionElement(currentCarSection, add, i, p, d, s, CurrentlyVisible, TimeElapsed, ForceUpdate, EnableDamping);
-
-						// brightness change
-						if (currentCarSection.Groups[add].Elements[i].internalObject != null)
-						{
-							currentCarSection.Groups[add].Elements[i].internalObject.DaytimeNighttimeBlend = dnb;
-						}
-					}
-
-					if (currentCarSection.Groups[add].TouchElements != null)
-					{
-						for (int i = 0; i < currentCarSection.Groups[add].TouchElements.Length; i++)
-						{
-							UpdateCarSectionTouchElement(currentCarSection, add, i, p, d, s, false, TimeElapsed, ForceUpdate, EnableDamping);
-						}
-					}
-				}
-				if (currentCarSection.Groups[0].Keyframes != null)
-				{
-					currentCarSection.Groups[0].Keyframes.Update(TrackPosition, p, d, Up, s, TimeElapsed);
-				}
-				if (currentCarSection.CurrentAdditionalGroup + 1 < currentCarSection.Groups.Length)
-				{
-					currentCarSection.Groups[currentCarSection.CurrentAdditionalGroup + 1].Keyframes?.Update(TrackPosition, p, d, Up, s, TimeElapsed);
 				}
 			}
 			//Update camera restriction
@@ -853,11 +1000,26 @@ namespace TrainManager.Car
 				updatefunctions = true;
 			}
 
+			if (VrLeaves != null && VrDoorsCar == Index)
+			{
+				AnimatedObject element = CarSection.Groups[GroupIndex].Elements[ElementIndex];
+				for (int side = 0; side < 2; side++)
+				{
+					if (VrLeaf[side] >= 0.0 && VrLeaves[side] != null && VrLeaves[side].Contains(element))
+					{
+						VrLeafSide = side;
+						VrLeafValue = VrLeaf[side];
+						VrLeafOpen = VrLeafOpening[side];
+					}
+				}
+			}
 			CarSection.Groups[GroupIndex].Elements[ElementIndex].Update(baseTrain, Index, FrontAxle.Follower.TrackPosition - FrontAxle.Position, p, Direction, Up, Side, updatefunctions, Show, timeDelta, EnableDamping, false, CarSection.Type == ObjectType.Overlay ? TrainManagerBase.Renderer.Camera : null);
+			VrLeafSide = -1;
 			if (CarSection.Groups[GroupIndex].Elements[ElementIndex].UpdateVAO)
 			{
 				VAOExtensions.CreateOrUpdateVAO(CarSection.Groups[GroupIndex].Elements[ElementIndex].internalObject.Prototype.Mesh, true, TrainManagerBase.Renderer.DefaultShader.VertexLayout, TrainManagerBase.Renderer);
 			}
+
 		}
 
 		private void UpdateCarSectionTouchElement(CarSection CarSection, int GroupIndex, int ElementIndex, Vector3 Position, Vector3 Direction, Vector3 Side, bool Show, double TimeElapsed, bool ForceUpdate, bool EnableDamping)

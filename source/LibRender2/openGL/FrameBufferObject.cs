@@ -8,6 +8,10 @@ namespace LibRender2
 	{
 		public static List<FrameBufferObject> Disposable = new List<FrameBufferObject>();
 
+		/// <summary>The framebuffer that the scene is being drawn into: 0 for the window, or a VR eye's framebuffer.</summary>
+		/// <remarks>Passes that draw into their own framebuffer (shadows, touch picking) return to this one when they finish.</remarks>
+		public static int DefaultFramebuffer;
+
 		private readonly int handle;
 		private readonly Dictionary<int, I2dPixelArray> colorBuffers;
 		private I2dPixelArray depthBuffer;
@@ -112,7 +116,7 @@ namespace LibRender2
 
 		public void UnBind()
 		{
-			GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+			GL.BindFramebuffer(FramebufferTarget.Framebuffer, DefaultFramebuffer);
 		}
 
 		public void BindBuffer(TargetBuffer Target, int Number = 0)

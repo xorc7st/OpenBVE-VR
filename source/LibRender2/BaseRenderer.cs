@@ -613,6 +613,10 @@ namespace LibRender2
 		/// <summary>
 		/// Performs a reset of OpenGL to the default state
 		/// </summary>
+		/// <summary>OpenBVE VR: depth runs from 1 at the near plane to 0 at the far plane (with clip control 0..1 and a float
+		/// depth buffer), so a near plane of a few centimetres still leaves the far scenery sharp. Nearer = greater.</summary>
+		public bool ReversedDepth;
+
 		public virtual void ResetOpenGlState()
 		{
 			GL.Enable(EnableCap.CullFace);
@@ -620,7 +624,7 @@ namespace LibRender2
 			SetBlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
 			UnsetBlendFunc();
 			GL.Enable(EnableCap.DepthTest);
-			GL.DepthFunc(DepthFunction.Lequal);
+			GL.DepthFunc(ReversedDepth ? DepthFunction.Gequal : DepthFunction.Lequal);
 			GL.Disable(EnableCap.DepthClamp);
 			GL.DepthMask(true);
 			SetAlphaFunc(AlphaFunction.Greater, 0.9f);
@@ -645,11 +649,15 @@ namespace LibRender2
 		{
 			switch (Mode)
 			{
+				// OpenBVE VR: nothing pushed yet (the window resized or moved while the headset's start menu is up, before
+				// loading): keep the current matrix
 				case MatrixMode.Modelview:
+					if (viewMatrixList.Count == 0) break;
 					CurrentViewMatrix = viewMatrixList.Last();
 					viewMatrixList.RemoveAt(viewMatrixList.Count - 1);
 					break;
 				case MatrixMode.Projection:
+					if (projectionMatrixList.Count == 0) break;
 					CurrentProjectionMatrix = projectionMatrixList.Last();
 					projectionMatrixList.RemoveAt(projectionMatrixList.Count - 1);
 					break;
@@ -1018,6 +1026,9 @@ namespace LibRender2
 			LastUpdatedTrackPosition = trackPosition;
 		}
 
+		/// <summary>Keep scenery loaded in every direction, not just where the camera faces (VR).</summary>
+		public bool LookAllAround;
+
 		public void UpdateViewingDistances(double backgroundImageDistance)
 		{
 			double f = Math.Atan2(CameraTrackFollower.WorldDirection.Z, CameraTrackFollower.WorldDirection.X);
@@ -1046,8 +1057,18 @@ namespace LibRender2
 				if (max < 0.0) max = 0.0;
 			}
 
+			if (LookAllAround)
+			{
+				// VR: the head can turn anywhere, so keep the full distance ahead and behind
+				max = 1.0;
+			}
+
 			double min;
-			if (a0 <= -Math.PI || a1 >= Math.PI)
+			if (LookAllAround)
+			{
+				min = -1.0;
+			}
+			else if (a0 <= -Math.PI || a1 >= Math.PI)
 			{
 				min = -1.0;
 			}

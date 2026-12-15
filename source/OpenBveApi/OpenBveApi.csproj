@@ -111,6 +111,7 @@
     <Compile Include="FunctionScripts\AnimationScripts.cs" />
     <Compile Include="FunctionScripts\CSAnimationScript.cs" />
     <Compile Include="FunctionScripts\FunctionScript.cs" />
+    <Compile Include="FunctionScripts\VrVariables.cs" />
     <Compile Include="FunctionScripts\FunctionScript.Notation.cs" />
     <Compile Include="FunctionScripts\Instructions.cs" />
     <Compile Include="Graphics\Camera.RestrictionModes.cs" />

@@ -197,6 +197,25 @@
       <DependentUpon>HUD.cs</DependentUpon>
     </Compile>
     <Compile Include="Graphics\NewRenderer.cs" />
+    <Compile Include="Graphics\VrRenderer.cs" />
+    <Compile Include="Graphics\VrHands.cs" />
+    <Compile Include="Graphics\VrCabHandle.cs" />
+    <Compile Include="Graphics\VrCabControls.cs" />
+    <Compile Include="Graphics\VrCabTouch.cs" />
+    <Compile Include="Graphics\VrSelfTest.cs" />
+    <Compile Include="Graphics\VrWalk.cs" />
+    <Compile Include="Graphics\VrCabKit.cs" />
+    <Compile Include="Graphics\VrCabLift.cs" />
+    <Compile Include="Graphics\VrTod.cs" />
+    <Compile Include="Graphics\VrDoorPanel.cs" />
+    <Compile Include="Graphics\VrConductor.cs" />
+    <Compile Include="Graphics\VrKey.cs" />
+    <Compile Include="Graphics\VrMenu.cs" />
+    <Compile Include="Graphics\VrWindow.cs" />
+    <Compile Include="Graphics\VrCord.cs" />
+    <Compile Include="Graphics\VrOneBody.cs" />
+    <Compile Include="Graphics\VrZebra.cs" />
+    <Compile Include="Graphics\VrCabButtons.cs" />
     <Compile Include="Graphics\Renderers\Events.cs" />
     <Compile Include="Graphics\Renderers\Overlays.Lamp.cs" />
     <Compile Include="Graphics\Renderers\Overlays.cs" />
@@ -399,6 +418,10 @@
     </BootstrapperPackage>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\OpenBveVr\OpenBveVr.csproj">
+      <Project>{be8e065f-2970-4208-89d2-cb983923e04d}</Project>
+      <Name>OpenBveVr</Name>
+    </ProjectReference>
     <ProjectReference Include="..\LibRender2\LibRender2.csproj">
       <Project>{68215476-302c-49f2-9f7e-aae20a2b6b12}</Project>
       <Name>LibRender2</Name>

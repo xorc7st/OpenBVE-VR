@@ -60,3 +60,16 @@ debian/debhelper-build-stamp
 
 # NuGet Packages
 **/[Pp]ackages/*
+
+# OpenBVE VR
+# a copy of the R142 creator's own MDC.png (see INSTALL.md: you copy it from your own R142)
+assets/VrKit/R142 Route System Update v1.0.1/LeftDoorPanel.png
+# this PC's folders
+vr-dev/filesystem.cfg
+# Blender backups, screenshots of other people's trains
+*.blend1
+vr-dev/blender/key-pinch-R142.png
+vr-dev/tools/panel_from_photo/R142-left-door-panel-ingame.png
+
+# self-test output (vr-dev/tools/selftest.sh)
+vr-dev/selftest-out/

@@ -1,0 +1,277 @@
+{
+  "name": "R142 left door panel",
+  "photo": "<OpenBVE Train folder>/R142 Route System Update v1.0.1/3D  cab/MDC.png",
+  "texture": "LeftDoorPanel.png",
+  "out": "assets/VrKit/R142 Route System Update v1.0.1/LeftDoorPanel.csv",
+  "frame": {
+    "anchor_px": [
+      293,
+      1220
+    ],
+    "anchor": [
+      -1.196,
+      2.66,
+      7.0872
+    ],
+    "right": [
+      0,
+      0,
+      1
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "mm_per_px": 0.3625,
+    "normal": [
+      1,
+      0,
+      0
+    ]
+  },
+  "plate": {
+    "left": -0.1062000000000003,
+    "right": 0.1048,
+    "bottom": -0.353,
+    "top": 0.486,
+    "depth": 0.04,
+    "fill": "auto",
+    "crop_px": [
+      12,
+      0,
+      570,
+      1690
+    ]
+  },
+  "items": [
+    {
+      "kind": "lamp",
+      "name": "left ZONE LIGHT",
+      "px": [
+        136,
+        911
+      ],
+      "r_px": 36,
+      "control": 60,
+      "light": "doorsleft",
+      "color": [
+        255,
+        50,
+        35
+      ]
+    },
+    {
+      "kind": "lamp",
+      "name": "DOOR ENABLE",
+      "px": [
+        294,
+        910
+      ],
+      "r_px": 36,
+      "control": 61,
+      "light": "doorenable",
+      "color": [
+        255,
+        50,
+        35
+      ]
+    },
+    {
+      "kind": "lamp",
+      "name": "right ZONE LIGHT",
+      "px": [
+        455,
+        907
+      ],
+      "r_px": 36,
+      "control": 62,
+      "light": "doorsright",
+      "color": [
+        255,
+        50,
+        35
+      ]
+    },
+    {
+      "kind": "keyhole",
+      "name": "left door panel",
+      "px": [
+        293,
+        1220
+      ],
+      "plate_px": [
+        222,
+        1142,
+        361,
+        1287
+      ],
+      "disc_px": [
+        291.7,
+        1215
+      ],
+      "disc_r_px": 66
+    },
+    {
+      "kind": "button",
+      "name": "left OPEN",
+      "px": [
+        135.6,
+        1399
+      ],
+      "r_px": 33,
+      "bezel_px": 38,
+      "control": 50,
+      "action": "Door:OpenLeft"
+    },
+    {
+      "kind": "button",
+      "name": "left CLOSE",
+      "px": [
+        135.6,
+        1516
+      ],
+      "r_px": 33,
+      "bezel_px": 38,
+      "control": 51,
+      "action": "Door:CloseLeft"
+    },
+    {
+      "kind": "button",
+      "name": "right OPEN",
+      "px": [
+        453.8,
+        1396
+      ],
+      "r_px": 33,
+      "bezel_px": 38,
+      "control": 52,
+      "action": "Door:OpenRight"
+    },
+    {
+      "kind": "button",
+      "name": "right CLOSE",
+      "px": [
+        453,
+        1512
+      ],
+      "r_px": 33,
+      "bezel_px": 38,
+      "control": 53,
+      "action": "Door:CloseRight"
+    },
+    {
+      "kind": "button",
+      "name": "BUZZER",
+      "px": [
+        292.5,
+        1399
+      ],
+      "r_px": 33,
+      "bezel_px": 38,
+      "control": 54,
+      "action": "Command:HornSecondary",
+      "mode": "hold"
+    },
+    {
+      "kind": "button",
+      "name": "left PARTIAL CLOSE",
+      "px": [
+        136,
+        1027
+      ],
+      "r_px": 32,
+      "bezel_px": 37,
+      "control": 55,
+      "action": "None"
+    },
+    {
+      "kind": "button",
+      "name": "right PARTIAL CLOSE",
+      "px": [
+        452.5,
+        1024
+      ],
+      "r_px": 33,
+      "bezel_px": 39,
+      "control": 56,
+      "action": "None"
+    },
+    {
+      "kind": "button",
+      "name": "SHUTTLE",
+      "px": [
+        292.5,
+        1030.5
+      ],
+      "r_px": 29,
+      "bezel_px": 38,
+      "control": 57,
+      "action": "None"
+    },
+    {
+      "kind": "button",
+      "name": "DEZONING",
+      "px": [
+        456.7,
+        1221
+      ],
+      "r_px": 30,
+      "bezel_px": 40,
+      "control": 58,
+      "action": "None"
+    },
+    {
+      "kind": "button",
+      "name": "LOCAL RECYCLE",
+      "px": [
+        292.5,
+        1515
+      ],
+      "r_px": 33,
+      "bezel_px": 38,
+      "control": 59,
+      "action": "None"
+    },
+    {
+      "kind": "screw",
+      "px": [
+        540,
+        322
+      ],
+      "r_px": 11
+    },
+    {
+      "kind": "screw",
+      "px": [
+        533,
+        962
+      ],
+      "r_px": 11
+    },
+    {
+      "kind": "screw",
+      "px": [
+        167,
+        1153
+      ],
+      "r_px": 10
+    },
+    {
+      "kind": "screw",
+      "px": [
+        165,
+        1265
+      ],
+      "r_px": 10
+    },
+    {
+      "kind": "screw",
+      "px": [
+        531,
+        1597
+      ],
+      "r_px": 11
+    }
+  ]
+}

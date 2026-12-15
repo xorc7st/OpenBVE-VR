@@ -54,6 +54,7 @@ namespace OpenBve
 			Program.CurrentRoute.Atmosphere = new Atmosphere();
 			Program.CurrentRoute.LightDefinitions = new LightDefinition[] { };
 			Program.CurrentRoute.BufferTrackPositions = new List<BufferStop>();
+			Program.CurrentRoute.ConductorBoards = new List<RouteManager2.ConductorBoard>();
 			Program.CurrentRoute.PointsOfInterest = new PointOfInterest[] { };
 			Program.CurrentRoute.PrecedingTrainTimeDeltas = new double[] { };
 			Interface.CurrentOptions.PrecedingTrainSpeedLimit = double.PositiveInfinity;

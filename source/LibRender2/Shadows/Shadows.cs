@@ -179,6 +179,7 @@ namespace LibRender2.ShadowMapping
 					double maxDistance = renderer.currentOptions.ShadowFilterCascades ? Caster.SplitDistances[i] + 150.0 : double.MaxValue;
 					double maxDistanceSquared = maxDistance * maxDistance;
 
+					renderer.VisibleObjects.Purge();
 					renderer.RenderShadowFaces(DepthShader, renderer.VisibleObjects.OpaqueFaces, maxDistanceSquared, ref lastVAO);
 					renderer.RenderShadowFaces(DepthShader, renderer.VisibleObjects.AlphaFaces, maxDistanceSquared, ref lastVAO);
 				}

@@ -268,8 +268,19 @@ namespace OpenBve {
 				}
 				
 				double headRoll = Program.Renderer.Camera.Alignment.Roll;
+				bool vrHead = Graphics.VrRenderer.HeadTracked;
+				if (vrHead)
+				{
+					// VR: the real head does the pitching and rolling. Tilting the view for it makes people sick.
+					// Turning (yaw) is kept, so the view can still be swung round with the keys.
+					headPitch = 0.0;
+					headRoll = 0.0;
+					// No look-ahead either (towards the track ahead): it swings the whole view round on every curve, in the
+					// driver's seat as well as the conductor's (VrRenderer.PlainCabView also leaves that mode).
+					headYaw -= lookaheadYaw;
+				}
 				// rotation
-				if ((Program.Renderer.Camera.CurrentRestriction == CameraRestrictionMode.NotAvailable || Program.Renderer.Camera.CurrentRestriction == CameraRestrictionMode.Restricted3D)  & (Program.Renderer.Camera.CurrentMode == CameraViewMode.Interior | Program.Renderer.Camera.CurrentMode == CameraViewMode.InteriorLookAhead)) {
+				if (!vrHead && (Program.Renderer.Camera.CurrentRestriction == CameraRestrictionMode.NotAvailable || Program.Renderer.Camera.CurrentRestriction == CameraRestrictionMode.Restricted3D)  & (Program.Renderer.Camera.CurrentMode == CameraViewMode.Interior | Program.Renderer.Camera.CurrentMode == CameraViewMode.InteriorLookAhead)) {
 					double bodyPitch = 0.0;
 					double bodyRoll = 0.0;
 					// with body and head
@@ -348,12 +359,12 @@ namespace OpenBve {
 							dF.Rotate(uF, interiorSection.ViewDirection.X);
 							sF.Rotate(uF, interiorSection.ViewDirection.X);
 						}
-						if (interiorSection.ViewDirection.Y != 0.0)
+						if (interiorSection.ViewDirection.Y != 0.0 && !vrHead)
 						{
 							dF.Rotate(sF, -interiorSection.ViewDirection.Y);
 							uF.Rotate(sF, -interiorSection.ViewDirection.Y);
 						}
-						if (interiorSection.ViewDirection.Z != 0.0)
+						if (interiorSection.ViewDirection.Z != 0.0 && !vrHead)
 						{
 							uF.Rotate(dF, -interiorSection.ViewDirection.Z);
 							sF.Rotate(dF, -interiorSection.ViewDirection.Z);

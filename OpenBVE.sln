@@ -187,6 +187,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KatoInput", "source\InputDe
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ZuikiInput", "source\InputDevicePlugins\ZuikiInput\ZuikiInput.csproj", "{73974327-132E-45CC-A278-7030DADB6242}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpenBveVr", "source\OpenBveVr\OpenBveVr.csproj", "{BE8E065F-2970-4208-89D2-CB983923E04D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -956,6 +958,24 @@ Global
 		{73974327-132E-45CC-A278-7030DADB6242}.Release|Mixed Platforms.Build.0 = Release|Any CPU
 		{73974327-132E-45CC-A278-7030DADB6242}.Release|x86.ActiveCfg = Release|Any CPU
 		{73974327-132E-45CC-A278-7030DADB6242}.Release|x86.Build.0 = Release|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Debug|x86.Build.0 = Debug|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.GLMenu|Any CPU.ActiveCfg = GLMenu|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.GLMenu|Any CPU.Build.0 = GLMenu|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.GLMenu|Mixed Platforms.ActiveCfg = GLMenu|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.GLMenu|Mixed Platforms.Build.0 = GLMenu|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.GLMenu|x86.ActiveCfg = GLMenu|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.GLMenu|x86.Build.0 = GLMenu|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Release|x86.ActiveCfg = Release|Any CPU
+		{BE8E065F-2970-4208-89D2-CB983923E04D}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

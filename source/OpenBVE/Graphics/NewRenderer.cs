@@ -12,6 +12,7 @@ using OpenBveApi.FileSystem;
 using OpenBveApi.Graphics;
 using OpenBveApi.Hosts;
 using OpenBveApi.Math;
+using OpenBveApi.Objects;
 using OpenBveApi.Routes;
 using OpenBveApi.Textures;
 using OpenTK.Graphics.OpenGL;
@@ -59,29 +60,187 @@ namespace OpenBve.Graphics
 			Program.FileSystem.AppendToLogFile("Renderer initialised successfully.");
 		}
 		
+		/// <summary>True while one VR eye is being drawn. Screen.Width and Height are then the eye's size.</summary>
+		internal bool VrEyeActive;
+		/// <summary>OpenBVE VR: the cab and the train are one space (D17): the cab pass keeps the scenery's depth instead of
+		/// clearing it, and both passes share one projection. Set per eye while in the cab view.</summary>
+		internal bool VrOneSpace;
+		/// <summary>The VR eye's field of view, as tangents of its edge angles (left and down are negative).</summary>
+		internal double VrTanLeft, VrTanRight, VrTanUp, VrTanDown;
+		/// <summary>Frame-time lines shown in the headset and on the desktop mirror; null to hide.</summary>
+		internal string[] VrStatsLines;
+		/// <summary>True for the second VR eye: reuse the face lists built for the first eye instead of copying and sorting again.</summary>
+		internal bool VrReuseFaceLists;
+		private List<FaceState> vrOpaqueFaces, vrAlphaFaces, vrOverlayOpaqueFaces, vrOverlayAlphaFaces;
+		/// <summary>OpenBVE VR: the view both eyes see together, as tangents from the first eye (set each frame by the VR
+		/// renderer; unset, the eye's own). What lies wholly outside it isn't drawn.</summary>
+		internal double VrCullLeft, VrCullRight, VrCullUp, VrCullDown;
+		/// <summary>OpenBVE VR: objects wholly farther than this (metres) aren't drawn in the headset (0: as far as the game's
+		/// viewing distance). Down an El, hundreds of tie and trestle blocks 300-600 m off are each a draw call per eye, and
+		/// show as a few pixels (DESIGN §17.21). vr.cfg farScenery=.</summary>
+		internal double VrFar = 350.0;
+		internal bool VrCullSet;
+		/// <summary>For measuring: draw everything, as before view culling.</summary>
+		internal bool VrNoCull;
+		/// <summary>How many faces the last VR frame left out as outside the view, and kept.</summary>
+		internal int VrCulledFaces, VrKeptFaces;
+		private readonly System.Runtime.CompilerServices.ConditionalWeakTable<OpenBveApi.Objects.Mesh, double[]> vrSpheres = new System.Runtime.CompilerServices.ConditionalWeakTable<OpenBveApi.Objects.Mesh, double[]>();
+		private readonly Dictionary<ObjectState, bool> vrInView = new Dictionary<ObjectState, bool>();
+
+		/// <summary>A mesh's bounding sphere in its own coordinates: centre x, y, z and radius.</summary>
+		private double[] VrSphere(OpenBveApi.Objects.Mesh mesh)
+		{
+			if (vrSpheres.TryGetValue(mesh, out double[] s) && s[4] == mesh.Vertices.Length) return s;
+			Vector3 lo = new Vector3(double.MaxValue, double.MaxValue, double.MaxValue), hi = -lo;
+			foreach (VertexTemplate v in mesh.Vertices)
+			{
+				lo = new Vector3(Math.Min(lo.X, v.Coordinates.X), Math.Min(lo.Y, v.Coordinates.Y), Math.Min(lo.Z, v.Coordinates.Z));
+				hi = new Vector3(Math.Max(hi.X, v.Coordinates.X), Math.Max(hi.Y, v.Coordinates.Y), Math.Max(hi.Z, v.Coordinates.Z));
+			}
+			s = mesh.Vertices.Length == 0 ? new double[] { 0, 0, 0, 0, 0 } : new[] { 0.5 * (lo.X + hi.X), 0.5 * (lo.Y + hi.Y), 0.5 * (lo.Z + hi.Z), 0.5 * (hi - lo).Norm(), mesh.Vertices.Length };
+			vrSpheres.Remove(mesh);
+			vrSpheres.Add(mesh, s);
+			return s;
+		}
+
+		/// <summary>Whether any of the object can be in the view (its bounding sphere against the view's four sides).</summary>
+		private bool VrInView(ObjectState state)
+		{
+			if (state?.Prototype?.Mesh?.Vertices == null) return true;
+			if (vrInView.TryGetValue(state, out bool known)) return known;
+			double[] s = VrSphere(state.Prototype.Mesh);
+			Matrix4D m = state.ModelMatrix;
+			// model -> world (OpenBVE's matrices work on z-flipped coordinates), relative to the eye
+			double x = s[0], y = s[1], z = -s[2];
+			Vector3 c = new Vector3(
+				x * m.Row0.X + y * m.Row1.X + z * m.Row2.X + m.Row3.X,
+				x * m.Row0.Y + y * m.Row1.Y + z * m.Row2.Y + m.Row3.Y,
+				-(x * m.Row0.Z + y * m.Row1.Z + z * m.Row2.Z + m.Row3.Z)) - Camera.AbsolutePosition;
+			double scale = Math.Max(new Vector3(m.Row0.X, m.Row0.Y, m.Row0.Z).Norm(), Math.Max(new Vector3(m.Row1.X, m.Row1.Y, m.Row1.Z).Norm(), new Vector3(m.Row2.X, m.Row2.Y, m.Row2.Z).Norm()));
+			double r = s[3] * scale + 0.1; // + the other eye and head movement before the next frame
+			if (VrFar > 0.0 && c.Norm() - r > VrFar)
+			{
+				vrInView[state] = false;
+				return false;
+			}
+			double cx = Vector3.Dot(c, Camera.AbsoluteSide), cy = Vector3.Dot(c, Camera.AbsoluteUp), cz = Vector3.Dot(c, Camera.AbsoluteDirection);
+			bool In(double along, double tan) => along - cz * tan <= r * Math.Sqrt(1 + tan * tan);
+			bool inView = cz > -r
+				&& In(cx, VrCullRight) && In(-cx, -VrCullLeft)
+				&& In(cy, VrCullUp) && In(-cy, -VrCullDown);
+			vrInView[state] = inView;
+			return inView;
+		}
+
+		/// <summary>Self-test: the faces the last VR eye drew (after leaving out what's outside the view).</summary>
+		internal IEnumerable<FaceState> VrDrawnFaces()
+		{
+			foreach (var l in new[] { vrOpaqueFaces, vrAlphaFaces, vrOverlayOpaqueFaces, vrOverlayAlphaFaces })
+			{
+				if (l == null) continue;
+				foreach (FaceState f in l) yield return f;
+			}
+		}
+
+		/// <summary>The faces whose objects can be in the view, in the same order.</summary>
+		private List<FaceState> VrCull(List<FaceState> faces)
+		{
+			List<FaceState> kept = new List<FaceState>(faces.Count);
+			foreach (FaceState f in faces)
+			{
+				if (VrInView(f.Object)) kept.Add(f);
+			}
+			VrCulledFaces += faces.Count - kept.Count;
+			VrKeptFaces += kept.Count;
+			return kept;
+		}
+
 		protected override void UpdateViewport(int width, int height)
 		{
 			Screen.Width = width;
 			Screen.Height = height;
 			GL.Viewport(0, 0, Screen.Width, Screen.Height);
 
-			Screen.AspectRatio = Screen.Width / (double)Screen.Height;
-			Camera.HorizontalViewingAngle = 2.0 * Math.Atan(Math.Tan(0.5 * Camera.VerticalViewingAngle) * Screen.AspectRatio);
-
+			double nearClip, farClip;
 			switch (CurrentViewportMode)
 			{
-				case ViewportMode.Scenery:
-					double cd = Program.CurrentRoute.CurrentBackground is BackgroundObject b ? Math.Max(Program.CurrentRoute.CurrentBackground.BackgroundImageDistance, b.ClipDistance) : Program.CurrentRoute.CurrentBackground.BackgroundImageDistance;
-					double nearClipScenery = Math.Max(0.01, Interface.CurrentOptions.NearClipScenery);
-					CurrentProjectionMatrix = Matrix4D.CreatePerspectiveFieldOfView(Camera.VerticalViewingAngle, Screen.AspectRatio, nearClipScenery, cd);
-					break;
 				case ViewportMode.Cab:
-					double nearClipCab = Math.Max(0.01, Interface.CurrentOptions.NearClipCab);
-					CurrentProjectionMatrix = Matrix4D.CreatePerspectiveFieldOfView(Camera.VerticalViewingAngle, Screen.AspectRatio, nearClipCab, 50.0);
+					nearClip = Math.Max(0.01, Interface.CurrentOptions.NearClipCab);
+					farClip = 50.0;
+					break;
+				default:
+					nearClip = Math.Max(0.01, Interface.CurrentOptions.NearClipScenery);
+					farClip = Program.CurrentRoute.CurrentBackground is BackgroundObject b ? Math.Max(Program.CurrentRoute.CurrentBackground.BackgroundImageDistance, b.ClipDistance) : Program.CurrentRoute.CurrentBackground.BackgroundImageDistance;
 					break;
 			}
 
+			if (VrEyeActive)
+			{
+				if (VrOneSpace)
+				{
+					// Cab and train in one space: the cab pass keeps the scenery's depth, so both passes use the cab's
+					// near plane and the scenery's far plane.
+					nearClip = Math.Max(0.01, Interface.CurrentOptions.NearClipCab);
+					farClip = Program.CurrentRoute.CurrentBackground is BackgroundObject bo ? Math.Max(Program.CurrentRoute.CurrentBackground.BackgroundImageDistance, bo.ClipDistance) : Program.CurrentRoute.CurrentBackground.BackgroundImageDistance;
+				}
+				// The headset's eyes are off-centre, so build the frustum from the four edge angles.
+				Screen.AspectRatio = (VrTanRight - VrTanLeft) / (VrTanUp - VrTanDown);
+				Camera.HorizontalViewingAngle = Math.Atan(VrTanRight) - Math.Atan(VrTanLeft);
+				CurrentProjectionMatrix = Matrix4D.CreatePerspectiveOffCenter(VrTanLeft * nearClip, VrTanRight * nearClip, VrTanDown * nearClip, VrTanUp * nearClip, nearClip, farClip);
+				if (ReversedDepth)
+				{
+					// clip z' = (w - z) / 2: the near plane goes to depth 1 and the far plane to 0 (clip control 0..1).
+					CurrentProjectionMatrix.Row0.Z = 0.5 * (CurrentProjectionMatrix.Row0.W - CurrentProjectionMatrix.Row0.Z);
+					CurrentProjectionMatrix.Row1.Z = 0.5 * (CurrentProjectionMatrix.Row1.W - CurrentProjectionMatrix.Row1.Z);
+					CurrentProjectionMatrix.Row2.Z = 0.5 * (CurrentProjectionMatrix.Row2.W - CurrentProjectionMatrix.Row2.Z);
+					CurrentProjectionMatrix.Row3.Z = 0.5 * (CurrentProjectionMatrix.Row3.W - CurrentProjectionMatrix.Row3.Z);
+				}
+				// The touch-picking buffer follows the mouse and the window, not the eyes.
+				return;
+			}
+
+			Screen.AspectRatio = Screen.Width / (double)Screen.Height;
+			Camera.HorizontalViewingAngle = 2.0 * Math.Atan(Math.Tan(0.5 * Camera.VerticalViewingAngle) * Screen.AspectRatio);
+			CurrentProjectionMatrix = Matrix4D.CreatePerspectiveFieldOfView(Camera.VerticalViewingAngle, Screen.AspectRatio, nearClip, farClip);
+
 			Touch.UpdateViewport();
+		}
+
+		/// <summary>Draws the frame-time lines near the middle of the current screen or eye.</summary>
+		private void DrawVrStats()
+		{
+			if (VrStatsLines == null || VrStatsLines.Length == 0)
+			{
+				return;
+			}
+			ResetOpenGlState();
+			UnsetAlphaFunc();
+			SetBlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+			GL.Disable(EnableCap.DepthTest);
+			PushMatrix(MatrixMode.Projection);
+			Matrix4D.CreateOrthographicOffCenter(0.0f, Screen.Width, Screen.Height, 0.0f, -1.0f, 1.0f, out CurrentProjectionMatrix);
+			PushMatrix(MatrixMode.Modelview);
+			CurrentViewMatrix = Matrix4D.Identity;
+			double lineHeight = Fonts.NormalFont.FontSize * 1.4;
+			double y = Screen.Height * (VrEyeActive ? 0.64 : 0.04);
+			for (int i = 0; i < VrStatsLines.Length; i++)
+			{
+				OpenGlString.Draw(Fonts.NormalFont, VrStatsLines[i], new Vector2(Screen.Width * 0.5, y + i * lineHeight), TextAlignment.TopMiddle, Color128.White, true);
+			}
+			PopMatrix(MatrixMode.Modelview);
+			PopMatrix(MatrixMode.Projection);
+		}
+
+		/// <summary>Draws the normal HUD and the VR frame-time lines on the desktop window, after a VR eye has been copied into it.</summary>
+		internal void RenderDesktopOverlays(double realTimeElapsed)
+		{
+			ResetOpenGlState();
+			UnsetAlphaFunc();
+			SetBlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+			GL.Disable(EnableCap.DepthTest);
+			overlays.Render(realTimeElapsed);
+			DrawVrStats();
+			OptionLighting = true;
 		}
 		
 		internal void RenderScene(double TimeElapsed, double RealTimeElapsed)
@@ -111,7 +270,9 @@ namespace OpenBve.Graphics
 				GL.ClearColor(Interface.CurrentOptions.ClearColor.R * inv255, Interface.CurrentOptions.ClearColor.G * inv255, Interface.CurrentOptions.ClearColor.B * inv255, 1.0f);
 			}
 
+			GL.ClearDepth(ReversedDepth ? 0.0 : 1.0);
 			GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+			GL.ClearDepth(1.0);
 			
 			// set up camera and lighting early for shadows
 			CurrentViewMatrix = Matrix4D.LookAt(Vector3.Zero, new Vector3(Camera.AbsoluteDirection.X, Camera.AbsoluteDirection.Y, -Camera.AbsoluteDirection.Z), new Vector3(Camera.AbsoluteUp.X, Camera.AbsoluteUp.Y, -Camera.AbsoluteUp.Z));
@@ -204,12 +365,46 @@ namespace OpenBve.Graphics
 
             ResetOpenGlState();
 			List<FaceState> opaqueFaces, alphaFaces, overlayOpaqueFaces, overlayAlphaFaces;
-			lock (VisibleObjects.LockObject)
+			if (VrEyeActive && VrReuseFaceLists && vrOpaqueFaces != null)
 			{
-				opaqueFaces = VisibleObjects.OpaqueFaces.ToList();
-				alphaFaces = VisibleObjects.GetSortedPolygons();
-				overlayOpaqueFaces = VisibleObjects.OverlayOpaqueFaces.ToList();
-				overlayAlphaFaces = VisibleObjects.GetSortedPolygons(true);
+				// VR second eye: the eyes are 6 cm apart, so the first eye's lists and sort order are still right.
+				opaqueFaces = vrOpaqueFaces;
+				alphaFaces = vrAlphaFaces;
+				overlayOpaqueFaces = vrOverlayOpaqueFaces;
+				overlayAlphaFaces = vrOverlayAlphaFaces;
+			}
+			else
+			{
+				lock (VisibleObjects.LockObject)
+				{
+					VisibleObjects.Purge();
+					opaqueFaces = VisibleObjects.OpaqueFaces.ToList();
+					alphaFaces = VisibleObjects.GetSortedPolygons();
+					overlayOpaqueFaces = VisibleObjects.OverlayOpaqueFaces.ToList();
+					overlayAlphaFaces = VisibleObjects.GetSortedPolygons(true);
+				}
+				if (VrEyeActive)
+				{
+					// Only what both eyes can see (VR draws everything twice, and the lists hold what is behind you too).
+					if (!VrCullSet)
+					{
+						VrCullLeft = VrTanLeft; VrCullRight = VrTanRight; VrCullUp = VrTanUp; VrCullDown = VrTanDown;
+					}
+					vrInView.Clear();
+					VrCulledFaces = 0;
+					VrKeptFaces = 0;
+					if (!VrNoCull)
+					{
+						opaqueFaces = VrCull(opaqueFaces);
+						alphaFaces = VrCull(alphaFaces);
+						overlayOpaqueFaces = VrCull(overlayOpaqueFaces);
+						overlayAlphaFaces = VrCull(overlayAlphaFaces);
+					}
+					vrOpaqueFaces = opaqueFaces;
+					vrAlphaFaces = alphaFaces;
+					vrOverlayOpaqueFaces = overlayOpaqueFaces;
+					vrOverlayAlphaFaces = overlayAlphaFaces;
+				}
 			}
 
 			bool alphaToCoverage = BeginAlphaToCoverage();
@@ -251,7 +446,8 @@ namespace OpenBve.Graphics
 			GL.DepthMask(false);
 			OptionLighting = false;
 
-			if (Interface.CurrentOptions.MotionBlur != MotionBlurMode.None)
+			// No motion blur in VR: it smears the whole view and works on the window's buffer.
+			if (Interface.CurrentOptions.MotionBlur != MotionBlurMode.None && !VrEyeActive)
 			{
 				DefaultShader.Deactivate();
                 MotionBlur.RenderFullscreen(Interface.CurrentOptions.MotionBlur, FrameRate, Math.Abs(Camera.CurrentSpeed));
@@ -318,7 +514,10 @@ namespace OpenBve.Graphics
 			if (Camera.CurrentRestriction == CameraRestrictionMode.NotAvailable || Camera.CurrentRestriction == CameraRestrictionMode.Restricted3D)
 			{
 				ResetOpenGlState(); // TODO: inserted
-				GL.Clear(ClearBufferMask.DepthBufferBit);
+				if (!VrOneSpace)
+				{
+					GL.Clear(ClearBufferMask.DepthBufferBit);
+				}
 				OptionLighting = true;
 				Color24 prevOptionAmbientColor = Lighting.OptionAmbientColor;
 				Color24 prevOptionDiffuseColor = Lighting.OptionDiffuseColor;
@@ -337,6 +536,14 @@ namespace OpenBve.Graphics
                 bool overlayAlphaToCoverage = BeginAlphaToCoverage();
                 RenderOpaqueFaces(overlayOpaqueFaces);
                 EndAlphaToCoverage(overlayAlphaToCoverage);
+
+				// OpenBVE VR: the player's hands, after the cab's solid faces and before its glass.
+				if (VrEyeActive)
+				{
+					VrHands.Draw(this);
+					lastVAO = -1;
+					lastObjectState = null;
+				}
 
 				// overlay alpha face
 				ResetOpenGlState();
@@ -383,16 +590,29 @@ namespace OpenBve.Graphics
 				GL.DepthMask(false);
 				RenderAlphaFaces(overlayAlphaFaces);
 			}
-			// render touch
 			OptionLighting = false;
-			Touch.RenderScene();
-			
-			// render overlays
-			ResetOpenGlState();
-			UnsetAlphaFunc();
-			SetBlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha); //FIXME: Remove when text switches between two renderer types
-			GL.Disable(EnableCap.DepthTest);
-			overlays.Render(RealTimeElapsed);
+			if (VrEyeActive)
+			{
+				// In VR the HUD goes on the desktop mirror; the eyes only get the frame-time lines.
+				// Touch picking is by mouse on the window, so it is not drawn per eye either.
+				DrawVrStats();
+				ResetOpenGlState();
+				UnsetAlphaFunc();
+				SetBlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+				GL.Disable(EnableCap.DepthTest);
+			}
+			else
+			{
+				// render touch
+				Touch.RenderScene();
+
+				// render overlays
+				ResetOpenGlState();
+				UnsetAlphaFunc();
+				SetBlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha); //FIXME: Remove when text switches between two renderer types
+				GL.Disable(EnableCap.DepthTest);
+				overlays.Render(RealTimeElapsed);
+			}
 			switch (CurrentInterface)
 			{
 				case InterfaceType.Menu:

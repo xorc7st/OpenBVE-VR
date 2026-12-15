@@ -1,0 +1,5 @@
+; OpenBVE VR kit: lights push button, bezel (a dark ring 44 mm across, 6 mm high, sitting on y = 0)
+CreateMeshBuilder
+Cylinder, 24, 0.022, 0.022, 0.006
+Translate, 0, 0.003, 0
+SetColor, 40, 40, 42

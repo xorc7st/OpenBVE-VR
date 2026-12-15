@@ -1,0 +1,1731 @@
+> **This is the full working log**, written step by step while OpenBVE VR was built (2026-12-13 to 12-15), by the
+> project owner and their coding agent. "You" is the project owner; "I" is the agent. Section numbers (§) are referred
+> to from the code and from [DESIGN.md](../DESIGN.md), which is the short version to start from. Newest work is at the
+> end of §17 (17.19 onward).
+
+# OpenBVE VR — Design (v2)
+
+Status: brainstorming, 2026-12-13. Nothing is built yet. Section 3 is what I found by reading the real
+OpenBVE source and your R142; the rest is design built on it. **[verify]** = believed, not confirmed.
+**[Q]** = needs your answer (all collected in §21).
+
+## 0. Decisions so far
+
+| # | Decision | Date |
+|---|---|---|
+| D1 | **PC-VR first** (Quest 2 as the headset over Link / Air Link / Virtual Desktop, via OpenXR). Standalone Quest port comes later, once everything works in game. | 12-13 |
+| D2 | **Build on the latest upstream OpenBVE source** (`leezer3/OpenBVE`, cloned at commit `5de4eb4`, 2026-12-10, into `ref/openbve-src`). OBND merge comes after. | 12-13 |
+| D3 | **TOD = Train Operator Display.** NTT = NYC cars after the R110A/B (all have a TOD). | 12-13 |
+| D4 | **Hands, grabbing handles, pushable animated buttons, a door panel, working TODs.** We create the 3D objects and put them on 3D trains. | 12-13 |
+| D5 | **Walk around the train. Hold a button to sit down** (at the driver's seat). | 12-13 |
+| D6 | **Two kinds of cab: NTT (one combined handle) and SMEE (one or two handles; two-handed driving).** | 12-13 |
+| D7 | **The R142's TOD is the basis for every TOD.** | 12-13 |
+| D8 | **TOD programs are split by division: A Division (numbered lines) and B Division (lettered lines).** | 12-13 |
+| D12 | **Permission granted** to reuse the R142's TOD parts, plugins and program tool. | 12-13 |
+| D13 | **Sitting: hold the button once to sit, hold once again to stand** (toggle on a hold). | 12-13 |
+| D15 | **On SMEE cabs the master controller (MC) is the power controller and the brake controller (BC) is the brake handle.** Cab labels read "MC" and "BC". **R32: MC on the left, BC on the right.** The handle scanner (§9) and `vr.xml` use these names. | 12-13 |
+| D16 | **Hands are physical 3D hands that grip the handles** (fingers wrap around each handle's grip pose), not controllers or pointers (§8.0). | 12-13 |
+| D17 | **The cab and the train are one walkable space**: you get up from the seat and walk back through the cars. The cab is no longer a separate overlay drawn on top (§10.1). | 12-13 |
+| D18 | **NTT combined handle: forward = power, back = brake**, on every NTT train. The handle scanner (§9) maps it this way, whatever the cab model's animation suggests. | 12-14 |
+| D19 | **The deadman is a floor pedal, not the handle.** Letting go of a one-handle cab's handle in power puts it back to neutral (coast); letting go in a brake notch or emergency leaves it there. The pedal needs its own VR input (later step). | 12-14 |
+| D20 | **SMEE master controller: the deadman is built into it.** Letting go from P1, P2 or P3 springs it back to off (neutral). The brake handle and reverser stay where they are let go. | 12-14 |
+| D21 | **Sit/stand button: hold the left thumbstick click (0.6 s).** A tap does nothing. Standing, the left stick walks the train (with walls); seated, it only nudges the seat position, as before. Chosen for now (Q4); easy to change. | 12-14 |
+| D22 | **A train's vr.xml is looked for in its own folder first, then in our kit `Data\VrKit\<train folder>\`.** Our kits never put files in a train's folder. | 12-14 |
+| D14 | **SMEE = Straight-air Motor Car Electro-pneumatic Emergency**: a braking-system type used across decades of NYC cars (the "not NTT" cars, e.g. R32/R42/R62A/R68). | 12-13 |
+| D9 | Target a **locked 72 fps** in the headset (§4). | proposed |
+| D10 | VR code is **one separate module** (`OpenBve.Vr`) so OBND can take it whole. | proposed |
+| D11 | **Controllers first**, hand tracking later. | proposed |
+
+## 1. Goal
+
+Be a motorman in an NYC Subway cab, in VR:
+
+- **Walk** through the train, **hold a button to sit** in the driver's seat.
+- See and use your **hands**. **Grab** the handle(s) and move the train while gripping them: one hand on an NTT
+  combined handle, or **both hands** on an SMEE cab's separate power and brake handles.
+- **Push buttons** that visibly press in, including a **door panel**.
+- **Touch the TOD**, which does real things (route, destination, announcements, door status, settings).
+- Later: **OPTO** and more cab systems. Always smooth. Eventually part of OBND.
+
+Only trains with a **3D cab**; a flat 2D panel has nothing to reach out and touch.
+
+## 2. Words
+
+- **NTT** = New Technology Train: R110A/B and later, with a TOD. The folder has an R142, R142A, R160B, R211A.
+- **SMEE** = *Straight-air Motor Car Electro-pneumatic Emergency*, a braking-system type used across decades of
+  NYC subway cars (your R32, R42, R46, R62A, R68 folders). The brake handle works the **straight-air** brake with an
+  **electro-pneumatic emergency** feature, so it behaves differently from an NTT's electronic combined handle
+  (notches, release, emergency position, no automatic brake-by-computer). **[Q1: how many brake positions and what
+  does each do? I'd build it from the real handle: Release, Service range, Emergency.]**
+- **A Division** = numbered lines (1–7 and the 42 St Shuttle). **B Division** = lettered lines (A–Z).
+  A cars are narrower and shorter; B cars are wider and longer (affects walking space, §10).
+- **TOD** = the cab screen. **OPTO** = one-person train operation.
+
+## 3. What I found
+
+### 3.1 In OpenBVE's source (latest, `ref/openbve-src`)
+
+- **Licence:** new code is BSD-2 (permissive), older code was public domain. Modifying and sharing is fine.
+  **OBND's own terms still need checking.**
+- **Built with:** .NET Framework 4.8, **OpenTK 3.3.3**, OpenGL 3.3 core. **Visual Studio 2022 and the .NET
+  Framework 4.8 targeting pack are already installed here**, so it should build on your machine **[verify]**.
+- **Renderer** (`OpenBVE/Graphics/NewRenderer.cs`): one `RenderScene()` that draws
+  1. the shadow pass (once),
+  2. the **scenery** pass: background, then opaque faces, then alpha faces, near/far from the route,
+  3. the **cab** pass: depth cleared, its own projection (far plane 50 m).
+  It already counts `OpaqueDrawCalls` and `AlphaDrawCalls`, so we get draw-call numbers for free.
+- **Projection is symmetric only** (`CreatePerspectiveFieldOfView`). VR eyes need asymmetric frustums from
+  OpenXR, so we add an off-centre projection. Small and isolated.
+- **Camera is position-relative**: setting `Camera.AbsolutePosition` re-runs object visibility
+  (`UpdateVisibility`), which is expensive. Plan: set it **once per frame at the head centre**, and give each
+  eye only a small view-matrix offset.
+- **Interior camera is already free-moving** (`InteriorTopSpeed`) and can switch cars
+  (`TargetCameraCar`, `CameraCarTransitionDuration`), so walking has a foundation.
+- **Touch zones work like this** (`LibRender2/Trains/Panel/TouchElement.cs`, `OpenBVE/Graphics/Renderers/Touch.cs`):
+  - A touch element is a small invisible 3D object with a **screen to jump to**, **sounds** and **control
+    indices** (the key or command it triggers).
+  - The mouse uses a GPU picking pass. Press = `TouchCheck`: it sets the control "pressed" and calls
+    `Plugin.TouchEvent(group, command)`. Release / leave = `LeaveCheck`: it jumps screen and releases the control.
+  - For VR we don't need the GPU pass: a **fingertip sphere vs the element's box** does the same job on the CPU,
+    calling the same `TouchCheck` / `LeaveCheck` logic. **Zero change to how trains define touch zones.**
+- **Function scripts** (`OpenBveApi/FunctionScripts/FunctionScript.cs`): a big switch of variable names
+  (`doors`, `leftdoorstarget`, `brakenotch`, `reversernotch`, `pluginstate`, …). Adding `vrcontrol[n]` is a
+  small, isolated addition (plus `FunctionScript.Notation.cs`).
+- **Existing mouse touch can't drag a handle**: clicks nudge power/brake up or down one notch (cursor shows
+  +/−). Grabbing and dragging is new work.
+- **Handle type is in `train.dat`.** In your folder: R32 Phase I, R42, R62A, R68 use `Handle 0` = separate
+  power and brake handles (SMEE-style). R46, R142A, R160B and R211A use `Handle 1` = one combined handle.
+
+### 3.2 In your R142 (Route System Update v1.0.1, by Apex; TOD system by NYCT_Railer / eman)
+
+- The TOD is **built on OpenBVE's own touch system**:
+  - `Panel.animated.xml` has **7 screens** (groups) and **48 touch zones**, each defined as a 3D box
+    (`Position`, `Size`), with `JumpScreen` (which page next) and `Command` / `CommandEntries`.
+  - The commands are the **plugin keys `SECURITY_A1` … `SECURITY_P`** (A1, A2, B1, B2, C1, C2, D, E … P).
+  - The pages are **texture atlases** (`TextureShiftX/Y`) picked by `pluginstate[10]`, `pluginstate[1]`,
+    `pluginstate[21]` and so on, written by the plugin.
+- The logic is in **managed (.NET Framework) plugins**: `RouteSystemManager.dll`, `ConsistSystemManager.dll`,
+  `NYCTSDB.dll`, `BVEC_ATS.dll` (plus NAudio for announcements). **They use WinForms, NAudio and OpenTK**, so
+  they will **not** run on the headset as they are; the standalone port would have to rewrite them (see §3.3).
+- The **route programs are `.pdat` files** (encrypted XML, decoded in §3.3) with matching generated `.animated`
+  files, in folders named per route (`Programs/239 St`, `Programs/Jerome`). The author states that modifying
+  the program `.animated` files or `assembly.animated` is no longer supported.
+- Features (from `train.txt`): **automated announcements** (stop tracking, transfers by time of day, route
+  changes, manual PA with Right Ctrl, "Stand clear…" on Right Alt), **time-of-day-specific programs**,
+  **route selection with a loading screen (30 s)**, **route preview on the interior signage**, simulated
+  touch latency.
+- **Only the R142 uses touch elements.** The R142A, R160B, R211A and the older trains have none. So every other
+  TOD is work we do. You have the authors' permission to reuse the R142 TOD parts, plugins and tool (D12).
+
+**What this means for the plan:** don't rebuild the TOD yet. First **make the R142's own TOD work in VR as it is**
+(fingertip on a touch box = the same event the mouse produces). Then spread it to other trains (§12).
+
+### 3.3 The R142 route system, decoded
+
+Found by reading the .NET metadata and IL of `TrainManager.exe`, `RouteSystemManager.dll`,
+`ConsistSystemManager.dll`, `NYCTSDB.dll` and `BVEC_ATS.dll` (copies in the scratch folder; **nothing was run**),
+and by decrypting your own `.pdat` and `.tset` files, then decompiling them to C# with `ilspycmd` (installed
+with your approval; output is in the scratchpad `decomp\` folder, not in the project). Where something is
+marked **[verify]** it still needs a test.
+
+**The tool is `TrainManager.exe`** (v0.3.1, WinForms), "NYCT Train Manager". Its main menu has *Route system*
+and *Consist management* working; *Maintenance, Global localization, Operators, Performance monitoring and
+Schedule* buttons exist but are not built. It is the program builder you meant.
+
+**Three layers:**
+
+| Layer | What it is |
+|---|---|
+| **Database** (`NYCTSDB.dll`) | Enums and data: `DivisionType {A, B}`, `TrainType {R110A…R211}`, `LineType` (1–7, A–Z), `BranchType`, `TerminalType`, `CyclesType`, `DayType`, `DirectionType`, and the A Division branch/station graph (`ADivision.Branches` with neighbour distances) |
+| **Editors** (`RouteSystemManager.dll`, `ConsistSystemManager.dll`) | Program editor, station editor, program manager (add, edit, duplicate, **duplicate-and-invert**, remove, **export assets**), consist/car editor (wraps, ads, lighting, doors, trucks, stripmaps, cab), file watcher, migrator. Each train class has its own `RouteSystem`/`ConsistSystem` subclass (R110A…R211) |
+| **Runtime** (`BVEC_ATS.dll`, an OpenBVE plugin) | A big BVEC-style ATS plugin with the route system built in: `ProgramFunctions` (load programs, **map stations, fuzzy-match station names** for stop tracking, route changes), `ScreenFunctions` (time/line/date), `SignageFunctions` (destination cycles), `SoundFunctions` + `AudioManager` (build **departure / arrival / transfer / service-bound** announcements, PA effect, manual override, microphone recorder), `SyncingFunctions`, doors with **power lock / brake-on-open interlocks** (`ats.cfg`: `doorpowerlock=1`, `doorapplybrake=1`) |
+
+**How a program works:**
+1. A **`.pdat` file** is AES-encrypted XML (`XmlSerializer` of `ProgramData`). **Key and IV are hard-coded in the
+   assembly** (`Aes`, key = 32 ASCII bytes, IV = 16 ASCII bytes, CBC/PKCS7 confirmed by decrypting). So the
+   format is readable and writable by us. **Consist files (`.tset`) use the same key.**
+2. `ProgramData` fields: `Class` (R142…), `Consist` (239 St, Jerome, Westchester, Corona, Lenox, 207 St…),
+   `ProgramCode`, `Line`, `Direction` (NB/SB), `Day` (AllTimes, Weekday, Midday, Evening, RushHour, LateNight,
+   Weekend, AM, PM), `Terminal`, `PrimaryBranchInterval` and `SecondaryBranchInterval` (e.g. 7 Av Local,
+   Broadway Local), `FirstCycleInterval` and `SecondCycleInterval` (destination sign cycles), `Designation`
+   (Circle or Diamond bullet), `Comments`, `Path`, and a **`Stations` list**: per station, the branch and
+   station (name, terminal type, service type Local/Express, **Location in metres along the branch**) plus
+   `AnnouncementData` (`ServiceBounds`, `Announcer`, `TransferOption`).
+3. **Program code**: line × 1000 + 2 × serial, and one number lower for southbound
+   (`1N001` = 1002, `1S001` = 1001). `ProgramMetadataService` converts between display codes and numbers.
+4. On save/export, **`TemplateRenderer` generates the `.animated` file** for the program from templates
+   (placeholders `{Consist Name}`, `{Route Code}`, `{Index of Terminal}`, `{Primary Branch Interval}` etc.) that
+   lay out the interior strip map, station signs, destination signs (side and front) and **LED displays**,
+   and reads **`pluginstate[n]`** values for the live parts.
+5. **At run time**, the plugin loads the `.pdat`s in the active consist's folder, the TOD's route-selection pages
+   pick one (touch → `SECURITY_*` keys → plugin), the plugin writes `pluginstate`, and the generated
+   `.animated` + `Panel.animated` pages react.
+
+**The TOD, from the plugin's own code (`RouteSystem.cs`, decompiled with ilspycmd after you approved the install).**
+The TOD is a small **state machine** in the plugin. Each on-screen control is a "custom indicator" with a panel
+index. The plugin writes its value into `pluginstate[n]` (and a "pressed" flag into a second index), and the
+touch zones send commands the plugin turns into actions.
+
+| `pluginstate[n]` | Role |
+|---|---|
+| `1` | **Main selector**: the scrolling list (press flag `40`); up/down buttons |
+| `2`–`7` | Six **alternate selectors** (press flags `41`–`46`), each with its own up/down |
+| `10` | **Main screen** (which page; press flag `47`; up/down moves between pages) |
+| `19` | Program designation (Circle/Diamond) |
+| `20` / `22` / `23` | Selected **program** / selected **line** / **stop-state** indicator |
+| `21` | System status |
+| `24` / `25` | Next-stop distance / current-station stop indicator |
+| `26` / `27` / `28` | Electronic displays / **automatic messages** / **route change** |
+| `29` | **Time of day** (seconds) |
+| `30`–`39` | **Syncer / "Enter"-style buttons** (press flags `48`–`57`): `30` main confirm, `31`/`32` station-sync alt, `33`–`39` shared |
+| `60`/`61`/`62` | Day / month / year |
+| `63` / `64` | Interior / exterior LED state |
+| `65`–`67` | Pending / previous / last station indicators |
+| `68` | Selected interval |
+| `100 + k` | **Per-station active flag** for station *k* (strip-map lights) |
+
+**TOD pages** (main screen state): `0` home / running, `1` **select line**, `2` **select program** (confirming
+loads it and starts the 30 s loading cycle with a preview), `-1` **station sync / stop tracking** (pick the
+station you are at; sync, status; toggle automatic messages), `-2` **set time and date**, `-3` **automatic
+messages**. Up/down buttons move between pages (cycling modulo 4 on the positive side; the negative pages are
+reached by stepping down) **[verify the exact order in the headset-free test]**.
+
+**Touch latency is built into the plugin**: screen up/down presses take **3.0 s** to apply, the sync/confirm button
+**1.0 s**, everything else is immediate. That is how the v1.0.1 "simulates real TOD latency" works. VR doesn't need
+to add anything: it just sends the press.
+
+**Touch is the same "press, then release" as the mouse**: a press sets the control down and calls
+`Plugin.TouchEvent`; the plugin queues it with its delay.
+
+**Survey of your 75 programs**: all R142; lines 1, 2, 3, 4, 5, 6; 239 St (46) and Jerome (29) consists; day
+types AllTimes 52, RushHour 16, Weekend 4, LateNight 3; 71 Circle, 4 Diamond bullets; 23–38 stations each.
+
+**What this means:**
+- **A Division is built; B Division is not.** The tool's B Division model (`PropertiesBank.BDivision`) has a terminal
+  list and line list but an **empty branch list**, and `NYCTSDB` has only `ADivision.Branches`. There are
+  `…B` templates (`GetB3DTemplatesB`, `DestinationsB`, `LinesB`, `CyclesB`) but no B station graph. **To make B
+  Division programs we first have to write the B Division branch/station database** (lettered lines, with
+  their branches and station distances). That is a real data job.
+- **Division is already a first-class concept** (`DivisionType`, `TrainType`), so D8 (programs by division) fits the
+  existing design.
+- **Our own tools can create and edit programs** with the known key: no dependence on the author's UI.
+- **The plugin is not portable** (WinForms, NAudio, OpenTK). For the later standalone port we'd re-implement
+  the runtime on top of the same `.pdat` data.
+
+## 4. Frame rate
+
+Quest 2 modes: 72, 90, 120 Hz **[verify: 60 Hz in some modes]**. Missing the display rate makes the runtime
+repeat or reproject frames, which is what causes sickness. So the target is a **locked 72 fps (13.9 ms for both
+eyes)**, 90 if cheap. That meets your 60 fps minimum. Fallback: Application SpaceWarp (36 fps + synthesized
+frames), as a safety net.
+
+## 5. Why PC first (D1) and keeping the port possible
+
+| | PC-VR (now) | Standalone (later) |
+|---|---|---|
+| Hardware | RTX 3060 Ti, plenty | phone-class GPU, 6 GB shared |
+| Plugins | Run | **Don't run** (R142's use WinForms/NAudio, so they'd be re-implemented on the same `.pdat` data, §3.3) |
+| Routes | Whatever OpenBVE loads | Need heavy optimization |
+
+Choices that keep the port open: `OpenBve.Vr` never calls OpenGL/OpenXR directly (§6); all interaction logic is
+separate from the renderer; and we prefer **managed code** for any new train logic.
+
+## 6. Architecture
+
+```
+ OpenBVE source (upstream, .NET 4.8, OpenTK 3.3.3)
+   sim: TrainManager, RouteManager2, plugins        render: LibRender2, NewRenderer
+        │ train state, commands                             ▲ per-eye view/projection, hands, UI
+        ▼                                                   │
+ ┌────────────────────────────── OpenBve.Vr  (new project) ──────────────────────────────┐
+ │  Cab       finds handles & buttons in the loaded cab (§9); reads vr.xml (§11)           │
+ │  Hands     poses → grab / poke / push; hand locks on handles; haptic requests (§8)      │
+ │  Walk      body, floor, walls, car-to-car, sit/stand (§10)                              │
+ │  Tod       touch-box fingertip tests, same TouchCheck/LeaveCheck as the mouse (§12)     │
+ │  Systems   DoorPanel (§13), later Opto (§16)                                            │
+ │  Commands  the ONLY writer to train/camera state                                        │
+ └──────────▲───────────────────────────────────────────────────────────────▲──────────────┘
+            │ poses, buttons                                                │
+     OpenXR input (Silk.NET.OpenXR, net48-compatible [verify])      VR host (stereo swapchains)
+```
+
+- **Small footprint in OpenBVE**: a `VrHost` hook in the frame loop, off-centre projection, the `vrcontrol`
+  variable, camera-parent overrides. Everything else lives in `OpenBve.Vr`.
+- **One writer** (`Commands`) for train and camera state.
+- **Works with a mouse too**: fake hands on the desktop for testing without the headset.
+
+## 7. Rendering for VR
+
+Per frame:
+1. Take the head pose from OpenXR; compose it with the car's orientation to get the camera position/direction.
+   Update `Camera.AbsolutePosition` **once** (visibility is computed once).
+2. Shadow pass **once**.
+3. For **each eye**: bind that eye's swapchain image, set that eye's view offset and **asymmetric** projection,
+   run scenery pass then cab pass (the existing code, parameterized).
+4. Draw hands and any UI on top; submit.
+
+Must be **off in VR**: camera shake/sway/bob, motion blur, anything that moves the view independent of the head.
+Frame-time overlay (CPU/GPU ms, `OpaqueDrawCalls` + `AlphaDrawCalls`, dropped frames) from the first spike.
+Levers if needed: shorter draw distance, render scale, lower shadow cost, and (if the runtime offers it)
+foveated rendering **[verify]**.
+
+## 8. Hands and grabbing
+
+**Quest 2 Touch controllers.** Grip = grab, index finger off the trigger = **pointing finger**.
+
+| Control | How it works |
+|---|---|
+| **Handle** | Hold grip near it: hand locks to the handle; moving the hand moves the handle along its path; **tick at every notch**, firmer at the end stops and at emergency |
+| **Button** | Pointing fingertip pushes it in (§11b); fires at the actuation point |
+| **Switch / key / knob** | Grip then flip or turn; positions click |
+| **Touch zone (TOD)** | Fingertip enters the box = press, leaves = release (§12) |
+
+- **The virtual hand sticks to the handle**, not to your real hand, while gripped.
+- **Release behaviour per handle**: stays or springs back (NTT combined handle: back to neutral from power, D19).
+  The deadman is a floor pedal, not a handle.
+- **Both hands** are independent. **Hand reach** works seated or standing.
+
+### 8.0 Physical hands that grip the handles
+
+You see **real 3D hands**, not controllers or floating pointers.
+
+- **Hand model**: a rigged hand (palm, 3 joints per finger, thumb) in a low-poly version (a few thousand
+  triangles) that fits the frame budget. Built in Blender with your connected Blender. Left and right.
+- **Free hand**: finger curl follows your controller: grip button = fingers close, trigger = index curls,
+  thumb up/down from the thumb-rest sensors. Index off the trigger = **pointing finger** (§9 buttons, TOD).
+- **Gripping a handle**: when you press grip near a handle, the hand **snaps to that handle's grip pose**: fingers
+  wrapped around the shaft or knob, thumb on top. Each handle model carries a **grip socket** (position,
+  orientation, finger curl values) so the fingers land on the real handle shape. Different handles can have
+  different poses: a mushroom MC knob, a BC lever, the reverser, a key.
+- **While gripped**: the hand is **locked to the handle** and moves with it along its path (§9), so you always
+  see a hand firmly on the handle even though your real hand moves freely. Squeezing harder than the grab
+  threshold doesn't change anything; releasing the grip opens the fingers and releases the handle.
+- **Both hands at once**: left hand on the MC, right on the BC (R32), each independent.
+- **Nothing passes through**: a hand stopping at a panel or the cab wall stays visible at the surface; only the
+  handle poses override it.
+- **Authoring**: grip poses live in the VR kit objects (an empty named `grip.mc`, `grip.bc`, `grip.reverser`
+  with finger-curl custom properties), exported next to the handle model. No code needed per train.
+- **Cost**: two skinned meshes plus ~15 joints each; negligible against the scene.
+
+### 8.1 Handles on both kinds of cab
+
+| Cab | Handles | Hands |
+|---|---|---|
+| **NTT** (`Handle 1`) | One combined handle: **forward = power, back = brake** (D18, all NTT trains); let go in power = back to neutral; deadman = **floor pedal** (D19) | Right hand on it (left-handed option swaps); left hand free for the TOD, buttons and door panel |
+| **SMEE** (`Handle 0`) | **Master controller (MC)** = the **power** controller, and **brake controller (BC)** = the **brake** handle (straight-air, with an electro-pneumatic **emergency** position); separate, plus reverser and deadman. Cab labels may read just "MC" and "BC" | Both hands drive: **R32 layout: MC on the left, BC on the right** (labelled that way in the cab; other SMEE cars to be checked per model). Both are held by grip; letting go of either follows its own rule |
+| **SMEE, one handle** (R46 and R68) | **One combined handle** that does power and brake, still on the SMEE brake system (straight-air with electro-pneumatic emergency), plus reverser and deadman | One hand on the handle, the other free; same single-handle behaviour as an NTT but with SMEE brake positions |
+| Reverser (both) | Key or handle: Forward / Neutral / Reverse | A short grab-and-turn with either hand |
+
+How each is found is in §9. Which hand is which on a real SMEE cab, I'd confirm with you. **[Q2]**
+
+## 9. Finding the handles automatically
+
+A 3D cab already moves each handle from the train's state ("rotate by `brakenotch`"). We run that backwards:
+
+1. Scan every animated cab object's function scripts.
+2. Anything driven by `powernotch` / `brakenotch` / `reversernotch` (and the combined-handle value) is a handle.
+3. **Sample** the animation across all notches to get its **path** (arc or line) and **each notch's position**.
+4. When you grab it, project your hand onto the path → nearest notch → send it to the train via the same
+   path the keyboard uses. The existing animation then moves the model, so what you see always matches the sim.
+
+If a cab doesn't animate its handle this way (or at all), `vr.xml` (§11) can say where the handle is and
+what it does, and we fix the model.
+
+## 10. Walking and sitting (D5)
+
+**You are in a car, not on the ground.** Position is relative to the car you're in, so the train's motion
+doesn't push you around. This is how the real interior would feel.
+
+- **Moving**: thumbstick walks (smooth), with a **snap-turn** option and a **comfort vignette** on by default.
+  Your **real steps** add to it (room-scale), so you can lean and look around naturally.
+- **Floor and walls**: each car needs a **walkable area**. First choice is to **derive it automatically** from
+  the interior model (upward faces near floor height = floor; vertical faces = walls; a spatial grid keeps it
+  cheap) **[verify on the R142]**. `vr.xml` can override it (`<WalkArea>`). Dimensions differ by division:
+  A cars are narrower than B cars.
+- **Car to car**: end doors are passable; the camera hands over to the next car using the existing
+  car-transition code.
+- **Don't let the head through walls**: if the head is pushed into geometry, the view fades instead of
+  showing inside the wall.
+- **Hold a button to sit** (D5, D13): hold it, a ring fills (~0.5 s), then you **glide to the driver's seat**
+  (short fade, no hard teleport) and your tracking is **recentred** so your real seated head sits at the
+  cab's eye point. **Hold once more to stand** (same button, same ring; a quick tap does nothing, so it can't
+  fire by accident). **[Q4: for now the left thumbstick click, held 0.6 s (step 8, §17.10). Say if you want
+  another button.]**
+- While seated the driving controls are in reach; standing, they're reachable too if you step up.
+
+### 10.1 Cab and train as one space (D17)
+
+Today OpenBVE draws the driver's car **interior (3D cab) in its own pass**:
+- it clears depth after the scenery and draws the cab on top, with a 50 m far plane;
+- only the driver car's interior is drawn;
+- the other cars appear only from outside.
+
+That is why the cab works seated, but you can't walk out of it into the train. For walking:
+- **Every car's interior is drawn in the scenery pass, with real depth**, so the cab, the cab door, the car
+  interior and the next car line up as one model.
+- The driver car's cab and its passenger interior come from the train's existing objects: the 3D cab, plus each car's
+  interior / passenger-view object if it has one. Cars with no interior object get a simple shell from the VR kit.
+- The near plane stays small (the cab is centimetres from your face), and the far plane is the scenery's.
+  Depth precision is the risk to check here. Fix it with a reversed-Z depth buffer if it z-fights.
+- Walking (§10) then moves the body inside this one space. Being seated just means being at the driver's eye point.
+- This replaces the per-car camera switching OpenBVE uses for passenger views.
+- Built in **step 8**. Seated driving (steps 4–7) works as now until then.
+- **Driver position** comes from the cab (the camera eye point OpenBVE already uses for the driver's car).
+  **Seat height** is a setting.
+
+## 11. How a train declares its VR parts
+
+Two pieces, both next to the train. **The train's own files stay unmodified by default**; VR parts are added
+on top when the train loads, and you can still edit the train directly where you want.
+
+### 11a. `vr.xml` (in the train folder, or in our kit `Data\VrKit\<train folder>\`, D22; as built: §17.11)
+
+```xml
+<VrCab version="1" division="A">          <!-- A or B: decides which programs the TOD lists (§14) -->
+  <Handles type="Combined" release="Deadman" hand="Right" />   <!-- or type="Separate" (SMEE): <Mc side="Left"/> <Bc side="Right"/> (R32); each handle's side is where it sits in the cab, and the hand that grabs it is whichever hand reaches it -->
+
+  <!-- Extra 3D parts added to the cab: our door panel, buttons, TOD bezel -->
+  <Attach object="VrKit\DoorPanelLeft.animated"  position="0.62,1.10,-0.40" yaw="90" />
+  <Attach object="VrKit\DoorPanelRight.animated" position="-0.62,1.10,-0.40" yaw="-90" />
+
+  <!-- Pushable buttons: control index → what it does -->
+  <Button control="0" action="DoorPanel.OpenLeft"  />
+  <Button control="1" action="DoorPanel.CloseLeft" />
+  <Button control="2" action="Command:Horn" />
+
+  <WalkArea car="*" auto="true" />
+</VrCab>
+```
+
+An `action` can be a **system input** (`DoorPanel.OpenLeft`), an **OpenBVE command**, or a **plugin key**
+(`Security:A1`).
+
+### 11b. New animation variables
+
+| Variable | Meaning | Written by |
+|---|---|---|
+| `vrcontrol[n]` | Position of VR control *n*: a pushed-in depth 0–1, a switch position | your hand |
+| `vrstate[n]` | Output of a VR system: a lamp, an indicator | the systems (§13) |
+
+```
+[Object]
+States = DoorOpenLeft_button.b3d
+TranslateZFunction = vrcontrol[0] * -0.006         ; 6 mm of travel
+```
+
+**Why not just use `pluginstate`?** The R142's own plugins already use those slots, so we'd collide.
+
+**Pushable buttons** (D4):
+1. A fingertip pushes the cap along its push direction, up to its travel.
+2. The finger **stops at the bottom**; it doesn't pass through the panel.
+3. At the actuation point (~60% of travel) it **fires once** with a haptic click.
+4. It re-arms only after returning above ~30%. A shaky finger doesn't chatter.
+5. Let go and it springs back; a **latching** button stays in until pressed again.
+6. Only a **pointing fingertip moving into the front face** presses it. Palms, grips and side brushes don't.
+
+## 12. The TOD (D7)
+
+### Phase A: make the R142 TOD work in VR as it is
+- Fingertip sphere vs each touch element's box (CPU) → same `TouchCheck` / `LeaveCheck` logic as the mouse →
+  plugin gets `TouchEvent`, pages jump, sounds play.
+- Add a small **press feel**: haptic click and a brief visual flash on the zone. The plugin's built-in
+  touch latency (v1.0.1 simulates it) stays.
+- Hands near the screen show a **fingertip dot**, a subtle highlight of the zone you're about to press.
+- **No change to the R142's files.**
+
+### Making the TOD readable in the headset (found in the step 2 test)
+Small TOD text **isn't legible** in the Quest 2 (first test, 2026-12-13), even though the R142's TOD textures are
+detailed: for example, the program list is 745 px wide. The limit is the headset. Quest 2 shows about 20 pixels per degree,
+and the TOD screen is only a hand-span across. The TOD text is also resampled twice: once into the eye image, then
+again by the headset's lens correction. Fixes, in order:
+1. **TOD as its own layer.** Draw the TOD screen into its own texture at full resolution. Submit it to the headset
+   as an OpenXR **quad layer** placed exactly on the screen in the cab. The compositor samples a quad layer
+   once, straight onto the display, which is the standard way to get sharp text in VR. Depth: the quad
+   is drawn on top, so hands in front of it are drawn into it or cut out.
+2. **Sharper filtering on the TOD material**: a negative mip bias, or turn mipmaps off for the screen textures.
+3. **Bigger text** on our own TOD pages (phase B/C); the R142's own pages are unchanged.
+4. Lean-in: looking closely always helps; with (1) it should be readable from the seat.
+Done with **step 7** (TOD touch), since both need the TOD's screen rectangle.
+
+### Phase B: the TOD kit for other NTT trains (permission granted, D12)
+Every NTT gets the same TOD **model, touch zones and plugin set**, positioned to fit its cab:
+- A **TOD kit** (`VrKit\Tod\`): screen mesh with the page atlas, bezel, 48 touch zones, the same `SECURITY_*` map.
+- A **placement per train** in `vr.xml` (`<Attach>`), measured to fit that cab's window and dash.
+- **Shared plugin logic** (`BVEC_ATS.dll` with the route system, `RouteSystemManager`, `ConsistSystemManager`,
+  `NYCTSDB`): the other NTT trains load the same plugin set, with their own `Class` (R142A, R160, R211…). The
+  plugin already has per-class subclasses (R110A…R211). **Each class still needs its car numbers, stripmap and
+  sign assets** (the R142's are under `Body\Signage`, `3D  cab\TOD`).
+- Each train still decides what its own TOD looks like (bezel, buttons around the screen, any differences);
+  the **pages and functions** are the R142's.
+
+### Phase C: our own program tooling and (later) runtime
+- **Now (easy, high value)**: since the `.pdat` format is decoded (§3.3), write **our own program
+  reader/writer and a VR-friendly program builder**, including the **B Division** station database the original
+  tool lacks.
+- **Later**: for the standalone port, re-implement the runtime (route selection, stop tracking, announcements)
+  on the same `.pdat` data, without WinForms/NAudio. Decide after A and B.
+
+**"Real functions"**: what the R142 TOD does today (route selection with loading, route preview, destination
+and next stop, display time setup, special automatic messages, announcement settings, manual PA, security
+screens) is the baseline. New functions we want added are listed under **Q3**.
+
+## 13. The door panel (D4)
+
+OpenBVE already provides the door machinery (`OpenLeftDoors`, `OpenRightDoors`, `CloseDoors`,
+`DoorInterlockState`, `DoorOpenMode`, `DoorCloseMode`). The panel is a thin layer:
+
+- **Parts we build**: a panel body with **open/close buttons per side** (animated, pushable), **indicator lamps**
+  (door-open, all-closed), a **key switch** if the real one has one. One kit per side of the cab.
+- **Inputs** become commands through `vr.xml`. **Logic**: manual door mode so the automatic doors don't fight
+  you; **interlock respected** (plugin or train can still refuse); **close** plays the chime + "Stand clear of the
+  closing doors" before closing; **wrong-side** opening handled as OpenBVE does **[verify]**.
+- **Outputs**: lamps via `vrstate[n]`; door state also feeds the TOD's car-by-car view where the plugin supports it.
+- **Real layout:** Q5 answered for the R142 by the train's own photo, `3D  cab/YBYR.png` (the panel on the cab's right
+  wall, modelled into `CabMain.b3d`). Its controls are:
+  - top row: ZONE LIGHT, DOOR ENABLE, ZONE LIGHT (red lamps);
+  - then PARTIAL CLOSE, SHUTTLE, PARTIAL CLOSE;
+  - a key switch, with DEZONING beside it;
+  - then OPEN, BUZZER, OPEN;
+  - bottom row: CLOSE, LOCAL RECYCLE, CLOSE.
+
+  Built in step 10 (§17.12). The other NTT classes still need theirs.
+
+## 14. Programs by division (D8)
+
+- **A Division** programs: numbered lines (1, 2, 3, 4, 5, 6, 7, and the 42 St Shuttle S).
+- **B Division** programs: lettered lines (A, B, C, D, E, F, G, J, L, M, N, Q, R, W, Z, and the S shuttles).
+- On disk today: `Programs\<consist>\…` (e.g. `239 St`, `Jerome`), all A Division R142. We keep that layout
+  and add the division as a **field**: A Division classes (R110A, R142, R142A, R188) and B Division classes
+  (R110B, R143, R160, R179, R211) each get their own program sets. (The tool's `DivisionType` already exists.)
+- A train's `vr.xml` says `division="A"` or `"B"`; its **TOD only lists that division's programs**, so an R160
+  never offers a 2 train program.
+- **The tool is TrainManager.exe, and we can read its `.pdat` files** (§3.3). **Writing B Division programs needs
+  a B Division branch/station database, which the tool doesn't have** (its B branch list is empty). Work:
+  1. B Division lines and branches (A, B, C, D, E, F, G, J, L, M, N, Q, R, W, Z, S shuttles);
+  2. their stations with distances;
+  3. B Division sign assets (`LinesB`, `CyclesB`, `DestinationsB` templates exist);
+  4. our own program builder that writes `.pdat` with the known key.
+  **[Q7: which lettered lines first?]**
+
+## 15. Making the 3D objects and putting them on trains
+
+You already have **Blender connected** (an MCP server is available), which fits this well.
+
+1. **Build a "VR kit"** in Blender: the door panel and buttons (cap / pressed / lit variants), TOD bezel,
+   handle grips, reverser key, lamps, a seat marker. Units in metres, same scale as the trains.
+2. **Export to B3D/CSV** (OpenBVE's native object format) with a small Blender export script (vertices,
+   faces, UVs, textures, colours). Animation stays in `.animated` files, written by a generator from a short
+   description (kit part + motion).
+3. **A "train patcher" tool** places kit parts on a train: it shows the cab, you choose where the panel goes
+   (or I measure from the train), it writes the `vr.xml` `<Attach>` lines and any `.animated` it needs.
+   **Originals are not changed**: VR files go beside them; a backup is not even necessary.
+4. **A viewer** to check parts before wearing the headset: RouteViewer/ObjectViewer already ships in the
+   source tree (`ObjectViewer`).
+5. **Per-train work**: measuring each cab (R142, R142A, R160B, R211A first; R32/R42/R46/R62A/R68 for SMEE).
+   This is the bulk of the effort.
+
+## 16. OPTO (later)
+
+Mostly the door panel (§13), the TOD (§12) and the platform view. The platform monitors are **route-side**, not
+train-side: they need "camera here, monitor there". RouteBuilder Studio could place them. They render
+into small low-rate textures (e.g. 256×256 at 15 Hz). Needs your description of the real procedure.
+
+## 17. Build order
+
+| Phase | What | Done when |
+|---|---|---|
+| **0. Spike** | Build upstream OpenBVE locally; add OpenXR stereo; head tracking in the R142 cab; frame-time overlay | You sit in the R142 cab at a locked 72 fps, with numbers |
+| **1. Hands + handles** | Controller hands, the §9 handle scanner, NTT combined handle with deadman; then SMEE two-handed on an R42 or R62A | You drive the R142 and an SMEE train by gripping handles |
+| **2. R142 TOD in VR** | §12 Phase A: fingertip vs touch boxes | You use the R142's real TOD with your finger |
+| **3. Walking + sitting** | §10: walk, doors between cars, hold-to-sit | Walk the length of the train, sit, stand |
+| **4. Pushable buttons + `vr.xml`** | §11 buttons, `vrcontrol`, the Attach loader | A button presses in and runs a command |
+| **5. Door panel** | §13 on the R142 | Open and close doors from the panel, with lamps and chime |
+| **6. TOD kit on other NTTs** | §12 Phase B on the R160B, R211A, R142A; A/B programs (§14) | Their TODs work like the R142's |
+| **7. Comfort + polish** | Settings menu in VR, left-handed mode, seat height, comfort options | An hour in the cab without feeling off |
+| **8. OPTO** | §16 | One-person station stop, start to finish |
+| **9. OBND merge** | Port the module, new variables, `vr.xml` | OBND builds with it |
+| **10. Standalone Quest** | Decide with profiling | go / no-go |
+
+### 17.1 The steps in order (what we'd do, one after another)
+
+| Step | Work | Output you can check | Needs from you |
+|---|---|---|---|
+| **1. Project setup** | Fork upstream OpenBVE into `OpenBVE VR\openbve-vr`, build it with Visual Studio 2022, run the R142 on a route normally | OpenBVE runs from our build | nothing |
+| **2. OpenXR stereo spike** | Add OpenXR (own P/Invoke binding, see §17.3), per-eye projection and view, one visibility pass per frame, shadow pass once, sway/blur off; frame-time overlay | You see the R142 cab in the Quest 2, head-tracked, with ms and draw-call numbers | headset on, Link/Air Link running |
+| **3. Performance gate** | Measure on your real routes; set VR draw distance and render scale to hold 72 fps | A "locked 72" yes or no, with numbers | tell me your usual routes |
+| **4. Hands** | Hand model in Blender, finger curl from the controller, free hands in the cab, pointing finger | You see and move your hands | nothing |
+| **5. Handle scanner + combined handle** | §9 scanner, grip pose snap, deadman, notch haptics on the R142 (NTT, one handle) | You drive the R142 by gripping the handle | answered: forward = power, back = brake (D18) |
+| **6. SMEE handles** | R32 two-handed (MC left, BC right), then R46 and R68 one-handle mapping | You drive an R32 with both hands | SMEE brake positions, deadman type |
+| **7. R142 TOD touch** | Fingertip vs touch boxes, same `TouchCheck`/`LeaveCheck` path, press feel | You use the R142's real TOD with your finger | nothing |
+| **8. Walking and sitting** | Car-relative body, floor/walls from the interior, car-to-car, hold-once-to-sit and hold-once-to-stand | Walk the train, sit, stand | sit/stand button |
+| **9. `vr.xml` + pushable buttons** | `vr.xml` reader, `vrcontrol`, button physics, first buttons (horn, lights) | Buttons press in and act | nothing |
+| **10. Door panel** | Make the R142's own modelled panel pushable (lifted out of its cab model), wire door logic and lamps | Open/close doors from the cab | real panel layout/photo (found in the train: `YBYR.png`) |
+| **10b. Conductor mode** (asked 2026-12-14) | AI drives; you stand at the panel in car 5 with the key, work the doors, give the ready signal (2 long; T/O answers 2 short); cab windows by hand, lean out, point at zebra boards | A station stop as conductor, start to finish | answered: car 5, signal before each departure, key on the belt |
+| **11. Other NTT trains** | TOD kit and door panel for R142A, R211A (R160B dropped: no 3D cab) | Same TOD and panel on each | built 2026-12-14, see §17.15; awaiting headset test |
+| **12. SMEE kit** | Grip poses and any buttons for R32/R42/R46/R62A/R68 (only the R32s and R62a Lenox have 3D cabs) | SMEE trains fully usable | built 2026-12-14, see §17.16; awaiting headset test |
+| **12a. After the first full headset test** (2026-12-14) | Cab and body made one (no z-fighting), only nearby cars drawn plus view culling, driver's door key | 72 fps; no flicker; key needed | built 2026-12-14, see §17.17; the cut missed at launch, fixed in §17.18 |
+| **12b. After the second headset test** (2026-12-14) | The cut at launch, a new Blender key, the thumb-and-finger pinch, three key positions (OFF/ON/CREW) | No flicker; a key that looks and holds like one | built 2026-12-14, see §17.18; z-fighting confirmed gone in the headset |
+| **12c. After the third headset test** (2026-12-14) | Turning with the right stick, a door panel on the other wall (from a photo, by a reusable tool and skill), the key at either hip and in either hand with a grip that matches the hand, a click on every button, no freeze on screen taps | Doors worked from either side; 72 fps through screen taps | built 2026-12-14, see §17.19; awaiting headset retest |
+| **13. Programs and B Division** | Own `.pdat` reader/writer, A/B program split, B Division station database, program builder | B Division programs on the TOD | which lettered lines first, station distances |
+| **14. Comfort and settings** | In-VR settings menu, left-handed mode, seat height, vignette, snap turn | An hour without feeling off | testing |
+| **15. OPTO** | Platform monitors, ready indications, procedure | One-person station stop | your OPTO procedure |
+| **16. OBND merge** | Move the module into OBND | OBND builds with it | OBND source and permission |
+| **17. Standalone Quest decision** | Profile and decide | go / no-go | — |
+
+Each step ends with something working that you can test before the next starts. Steps 4–7 and 8–10 can be reordered if you want to see
+the TOD or walking sooner.
+
+### 17.2 Step 1 done (2026-12-13): our build of OpenBVE
+
+- **Working copy**: `OpenBVE VR\openbve-vr`, a git clone of upstream at `5de4eb4` on a new branch **`vr`**. Remotes:
+  `upstream` = github.com/leezer3/OpenBVE, `local-ref` = `ref\openbve-src`. (Shallow history; deepen with
+  `git fetch --unshallow upstream` before the first rebase.) Nothing committed yet.
+- **Builds** with the installed **Visual Studio Build Tools 2022** (MSBuild 17.14): NuGet restore with
+  `-t:restore -p:RestorePackagesConfig=true`, then `OpenBVE.sln`, Release / Any CPU. 0 errors. Output goes to `bin_release\`.
+- **Separate settings**: `bin_release\UserData\Settings\filesystem.cfg` (template in `vr-dev\filesystem.cfg`) makes
+  our build portable: its settings and logs stay in `bin_release\UserData\Settings`. It reads routes from
+  `Desktop\OpenBVE\Railway` and trains from `Desktop\OpenBVE\Train`, and **doesn't touch your normal OpenBVE settings** in AppData.
+- **Runs** the R142 Route System Update on *2023 IRT Lexington Avenue (4) Woodlawn To Crown Heights*: route,
+  panel, sounds, train plugin load; simulation starts.
+- **Fix #1 (in our code)**: the R142's `BVEC_ATS.dll` **failed to load in upstream OpenBVE**, and in your installed
+  OpenBVE too (same error in its log at 21:30 today): *could not load RouteSystemManager*. OpenBVE loads train
+  plugins with `Assembly.LoadFile`, which doesn't look in the train folder for the plugin's own helper DLLs. New
+  `TrainManager/SafetySystems/Plugin/PluginAssemblyResolver.cs` searches the plugin's folder, so **the R142's TOD system
+  now loads**. A good candidate to send upstream as well.
+- **Numbers to watch for VR** (desktop, not VR yet): the process uses **~5.3 GB of memory** with this route and train.
+  Loading spends **~18–20 s decoding 1,694 textures**. Fine on your 16 GB PC for now, but memory and load time are
+  the first things to look at for the standalone port.
+- The route and train both log their own content warnings (missing objects, missing textures, a missing
+  `motor8.wav`). Those come from the content files, not from our build.
+
+### 17.3 Step 2 (2026-12-13): OpenXR stereo
+
+**How to run it.** Start Quest Link or Air Link, then run
+`bin_release\OpenBve.exe /vr=1` (add `/route=` and `/train=` to skip the menu). Options:
+`/vrmsaa=0|2|4|8` (default 4), `/vrstats=0` to hide the frame-time lines, and `/vrmirror=N` to refresh the desktop
+window every Nth frame (default 3; 0 = never). Without `/vr=1`, or with no headset
+connected, the game runs exactly as before.
+
+**What was built**
+
+- **Binding: plain P/Invoke instead of Silk.NET.** New project `source\OpenBveVr` binds only the ~25 OpenXR calls we
+  use, with struct layouts copied from the Khronos header. This avoids Silk.NET's dependency chain on .NET Framework 4.8.
+  The official Khronos **OpenXR loader 1.1.65 (x64)** ships as `openxr_loader.dll` (Apache-2.0, licence copied
+  beside it). It finds whatever runtime is active; on your PC that's Meta's (`oculus_openxr_64.json`).
+- **`VrSession`** (in `OpenBveVr`) handles:
+  - the instance, the headset and the OpenGL requirement check;
+  - a session on OpenBVE's own GL context (`wglGetCurrentDC` and `wglGetCurrentContext`);
+  - a LOCAL (seated) space and one sRGB swapchain per eye at the runtime's recommended size;
+  - 4× MSAA per eye, resolved into the swapchain;
+  - the session state machine, `xrWaitFrame`/`xrBeginFrame`/`xrEndFrame`, and a GPU timer query.
+- **`VrRenderer`** (in OpenBVE) runs once per frame:
+  - OpenBVE places the camera at the driver's eye as usual, and visibility runs once from there.
+  - Each eye then gets that pose plus your head pose, measured from the seat position. The seat position is taken
+    on the first frame, and again when you hold the Oculus button to re-centre.
+  - It calls `RenderScene` per eye with an off-centre projection built from the eye's four angles.
+  - It copies the left eye to the window, cropped to its shape, then draws the HUD on the window.
+- **Changes inside OpenBVE (small)**:
+  - `Camera.SetEyePose` moves the camera without starting a new visibility pass.
+  - `FrameBufferObject.DefaultFramebuffer`: the shadow and touch passes return to the eye's framebuffer, not the window.
+  - `LookAllAround` keeps scenery behind you loaded, since OpenBVE normally drops what the camera isn't facing.
+  - Per eye: no motion blur, no mouse touch-picking pass, and the HUD goes on the desktop only.
+  - In VR, OpenBVE's head sway and any pitch or roll it adds to the view are off. Your real head does that. Key turning (yaw) still works.
+  - VSync is off while the headset runs, because `xrWaitFrame` paces the game at 72 Hz.
+- **Frame times**:
+  - Three lines in the headset and on the mirror: fps against Hz, missed frames, CPU ms, GPU ms, budget, and draw calls.
+  - Every 10 s, a `VR stats` line in `bin_release\UserData\Settings\log.txt`.
+
+**Not done yet / known limits (later steps)**
+
+- Shadows are drawn once per eye. Drawing them once per frame is an optimisation for step 3.
+- Touching the TOD with the mouse doesn't work while in VR. Touch comes back with the fingertip in step 7.
+- A window with anti-aliasing turned on can't show the mirror (logged). The headset view is unaffected.
+- Menus (Esc) are drawn flat in each eye: readable, but not a proper VR panel yet (step 14).
+- No controllers yet (step 4).
+
+**First headset test (2026-12-13, Quest 2 on Link, R142 on the 4 line, standing at a station)**
+
+- Runtime: Oculus 1.210.0, OpenGL 4.6 on the RTX 3060 Ti (runtime wants 4.0–4.6).
+- Eyes are **2080×2096**, set by the Oculus app's render resolution, so the image is already supersampled. 4× MSAA, sRGB.
+- **Cab is the right size** and the handle is where the hand expects it. **Looking behind works.** Leaning works
+  with **no double image**.
+- **Small TOD text isn't legible**: see §12, "Making the TOD readable".
+- **Walking through the train** is wanted next to seated driving: see D17 and §10.1.
+- **Speed**:
+
+  | | fps (72 Hz) | missed frames / 10 s | CPU per frame | GPU per frame |
+  |---|---|---|---|---|
+  | Average | 61–71 (one window 46) | 4–201 | 7 ms (max 117) | 4 ms (max 107) |
+  | Best 10 s | 71.4 | 4 | 6.9 ms | 4.0 ms |
+
+  - Draw calls are 796 for both eyes.
+  - The average is half the 13.9 ms budget. Misses come from **single long frames (29–343 ms)** that fade as you look around,
+    which fits textures being uploaded the first time they're seen. You also had other programs running.
+  - **Step 3** will make it hold 72: preload textures, look for any per-frame work in the plugin, and look at GC.
+
+**Headset test checklist**
+
+1. The cab is the right size: the handle sits where your hand expects it, and the windows aren't tiny or huge.
+2. Turn your head right round and look behind: the cab and tunnel are there (`LookAllAround`).
+3. Lean towards the TOD: it gets closer (position tracking), and both eyes agree (no double image).
+4. Drive off: no tilting of the horizon from OpenBVE itself.
+5. Read the frame-time lines: fps at 72 and "missed 0" are the target. Then send me the `VR stats` lines from the log.
+
+### 17.4 Step 3 (2026-12-13/14): locked 72 fps
+
+**Result: locked.** On the R142, 4 line, driving station to station for about 5 minutes:
+
+- Most 10-second windows ran at **71.7–71.9 fps of 72, with 0–2 missed frames**.
+- Time per frame: CPU about 8 ms (both eyes about 7.7 ms), GPU about 4.6 ms, so **3.5–4 ms spare** each frame.
+- Draw calls 800–1,120 for both eyes.
+- **Before** these fixes: 46–71 fps, up to 232 missed frames per 10 s, and Meta's ASW locked the game to 36 fps at times.
+- You reported that it **felt smoother**.
+
+**How the frame time was found.**
+- The VR log now shows each slow frame part by part: simulation, game work before the eyes, waiting for the
+  headset, left eye, right eye, mirror, sounds, game work after, texture loading, and memory clean-ups (GC).
+- Every 10 s it also logs the average loop. What the first breakdown showed:
+  - The simulation and the R142 plugin cost **0.3 ms**, and there were **no GC pauses**.
+  - Each frame was **just over budget**, not stalled: two eyes at about 9 ms, mirror and swap at 2–3 ms, other work at 2 ms.
+  - Missing a frame by a little makes the headset wait a whole extra frame.
+
+**Fixes (all VR-only; the desktop game is unchanged)**
+
+| Fix | Effect |
+|---|---|
+| Load all textures at start in VR (same as OpenBVE's *Load in advance* option) | No texture loading while driving (was the first suspect) |
+| Second eye reuses the first eye's visible-face lists and alpha sort (eyes are 6 cm apart) | Right eye about 0.7 ms cheaper than the left |
+| Desktop mirror refreshed every 3rd frame (`/vrmirror=N`, 0 = off) | Mirror plus swap went from 2–3 ms to 0.9 ms average |
+| `GCSettings.LatencyMode = SustainedLowLatency` while the headset runs | Guards against long blocking GCs |
+| `UnloadUnusedTextures` ignored while the headset runs | No texture unload/reload churn |
+
+**Left over (rare, about one every 1–2 minutes):**
+- Single 40–60 ms frames where the **left eye** takes 34–54 ms. Some of these line up with about 30 ms of **texture loading**: textures registered after
+  load (objects appearing later) are still uploaded on first sight. Others look like first-draw mesh (VAO) uploads.
+- Fix later: keep a list of textures and meshes about to come into view, and upload them a few per frame using the spare time.
+- Also some single 28 ms frames where the **runtime** made us wait (our work under 10 ms). These come from Link or the compositor, not the game.
+
+**Budget for later steps.** About 3.5 ms spare per frame. Hands (step 4) are cheap. Walking through the whole train
+(D17, step 8) adds every car's interior. That is where single-pass stereo (draw both eyes in one pass, roughly halving
+the CPU cost of the eyes) becomes worth doing.
+
+### 17.5 Step 4 (2026-12-14): hands
+
+**Result: you said the hands look good.**
+
+**Hand model.**
+- The hand is the WebXR Input Profiles **generic-hand** (`right.glb`, MIT licence, © 2019 Amazon), from
+  github.com/immersive-web/webxr-input-profiles. It is in `assets/VrHands`, with its licence, and is copied to `Data/VrHands`.
+- It is a skinned mesh: 1,360 vertices, 2,314 triangles, and the 25 OpenXR hand joints, so the same skeleton suits
+  Quest hand tracking later (D11).
+- The left hand is the right hand mirrored.
+- Rejected: the first code-built hand (looked crude), and a Sketchfab "Low Poly Hand" (CC-BY 4.0, 786 triangles, no skeleton:
+  frozen in one pose).
+- The model's axes already match the OpenXR grip pose (fingers −y, palm −x, thumb −z). An offset of (−12, 0, −15) mm puts the
+  handle inside the fist.
+
+**Fingers follow the controller.**
+- Grip closes the middle, ring and little fingers.
+- The trigger curls the index finger; lifting off the trigger points it.
+- The thumb lies on the controller face while it touches; off the face, it lifts to a thumbs-up.
+- Each finger bends at its three joints (fist values 1.6 / 1.1 / 0.8 rad). These were chosen with a skinned drawing so a fist wraps
+  around a 4 cm handle.
+- The GPU does the skinning, 4 weights per vertex. One draw call per hand, after the cab's solid faces and before its glass.
+
+**Controllers.**
+- The OpenXR action set "cab" for the Touch profile reads:
+  - grip pose, grip, trigger and trigger touch;
+  - thumb touch (thumb rest, stick, A/B/X/Y);
+  - A/X, B/Y, stick, stick click, menu and vibration.
+- Vibration is ready for the handle notches in step 5.
+
+**Player size and moving with the controllers** (you asked: the train should feel bigger, and you have no spare keys to move the camera).
+
+| Control | Does |
+|---|---|
+| Left stick | Walk, relative to where you look. Uses OpenBVE's own camera-move commands, so cab limits apply |
+| Right stick up / down | Raise or lower the view |
+| Left stick click | Back to the driver's seat |
+| Hold Y + right stick | Player size: up = train bigger. Shown live in the headset; saved as `playerSize` in `UserData/Settings/vr.cfg` |
+| Hold Y + left stick | Walking speed (default 1.25 m/s, 0.2–4). Saved as `walkSpeed` |
+
+- Player size scales eye spacing, head movement and hand reach. The train itself is never changed. It starts at 90%.
+  **You chose 82%** (the train looks 22% bigger).
+- Walking speed: you said it needed adjusting, so it is now set in the headset like player size.
+- With the drawing fixes, the hands hold 72 fps: 71.0–71.8 fps in every 10-second window.
+
+**Performance (first run with hands).**
+- 50–68 fps in places, against 72 before. Hand drawing cost about 1 ms per eye, and the slow frames were mostly the runtime waiting
+  (10–15 ms) while our work was under budget.
+- Fixes: no per-frame allocations in posing and drawing, and no GL state queries.
+- The process used 4 GB, against about 0.8 GB before. The 10-second log now has a `VR memory:` line to find out why.
+  **To check on the next run.**
+
+### 17.6 Step 5 (2026-12-14): driving with your hand on the handle
+
+**Status: done and tested in the headset (2026-12-14).** You confirmed that driving with the handle works, including letting go
+and grabbing again while moving, and that the reverser and doors work.
+
+**Finding the handle** (`VrCabHandle.cs`, §9).
+- Every animated object in the driver car's 3D cab is scored. A handle rotates or slides with `powerNotch`,
+  `brakeNotch`, `brakeNotchLinear` or `emergencyBrake` and has a visible mesh. The best match wins.
+- On the R142 the winner is `MCplate.b3d`: it tilts 0.1 rad a notch, forward for power, and twists for emergency.
+  `MC.b3d` is an empty file, so it is skipped.
+- The grip point is the middle of the top 3 cm of the handle, 2 cm below its top.
+
+**Driving.**
+- Squeeze grip within 12 cm of the grip point (scaled by player size): the hand locks onto the handle, fist closed round
+  the shaft and turned the way your real hand was. It then rides on the handle as the cab animation moves it.
+- Positions run emergency, B5 … B1, [hold,] coast, P1 … P3.
+- Moving your hand **forward steps toward power, back toward brake (D18)**, measured along the driver car, not the
+  model. That way it also holds on cabs whose model swings the other way.
+- **3 cm of hand travel a notch.** The model's handle moves only about 5 mm a notch, too little to aim with a real hand.
+  Hysteresis stops a notch flickering at a boundary.
+- Each position is sent the way OpenBVE's single-handle axis control sends it (`EmergencyBrake.Apply/Release`,
+  `Brake.ApplyState`, `Power.ApplyState`, `HoldBrake.ApplyState`). Power and brake behave exactly as from the keyboard,
+  and no train file changes.
+- **Vibration:** a short tick each notch, a firmer one at coast, full power and emergency.
+- **Letting go (D19):** in power, the handle goes back to neutral (coast). In a brake notch or emergency, it stays.
+  The deadman is a floor pedal, not the handle; giving the pedal a VR control is a later step.
+- Either hand can hold the handle. Grabbing with the other hand hands it over without the deadman.
+- The stats line shows the handle position. The log has a line when you take hold of or let go of the handle.
+
+**First headset tests (you).**
+- The first grip stood the hand upright above the handle. The R142 handle has a **T-bar on top** (7.6 cm across, 2 cm
+  thick), so the hand now closes overhand round it, palm down, and turns with the handle. Grip point = centre of the top 2.5 cm.
+  The bar runs along the longer way of the top.
+- A bug in the hand frame mirrored it: OpenBVE's world is left-handed, so the grip's y is x × z there.
+- **Regrabbing stopped at P1, then jumped to P3.** Real cause: hand movement was measured in the world, so once the train
+  moved, its own travel (about 14 cm a frame at 10 m/s) counted as the hand pushing forward. Hand movement is now measured from the
+  handle's pivot, which rides with the train. Also made steadier: the grip lets go below 0.20 and only after 0.15 s open
+  (the Touch grip sensor dips when you push).
+- "Forward" now comes from the cab view's direction, not the handle's axis, because the R142 handle twists a quarter
+  turn in emergency.
+- Each notch change is logged.
+
+**Reverser and doors** (the R142 cab model has neither as something to touch). Each control gets its own entry in OpenBVE's
+control list and is pressed like a key, so the train and its plugin see keyboard input (`VrCabControls.cs`).
+
+| Control | Does |
+|---|---|
+| Stick of the hand **on the handle**: flick forward / back | Reverser one step forward / back (it sits on the master controller). That stick doesn't move the camera while you hold the handle |
+| **X** | Left doors open / close |
+| **A** | Right doors open / close |
+
+You confirmed that doors, the hand position and the reverser work.
+
+**Not yet:** two-handle SMEE cabs (step 6), pushable door panels, and per-train grip sockets (§8.0).
+
+### 17.7 Step 6 (2026-12-14): SMEE cabs
+
+**Status: done and tested in the headset (2026-12-14)** on the R32 Phase II, A line. You confirmed that the master controller,
+brake handle, reverser key and hand positions all work.
+
+**Which SMEE trains have a 3D cab.**
+
+| Train | Cab | Handles in OpenBVE | By hand? |
+|---|---|---|---|
+| R32 Phase I, R32 Phase II (both sets), R62a Lenox | 3D (`Panel.ANIMATED`) | twin (`Handle 0`) | yes |
+| R46, R68, R42, R62A Westchester | 2D panel only (`panel2.cfg`) | R46 single, rest twin | no: only 3D cabs are supported |
+
+**SMEE controls are rotary.** On the R32 and R62a cabs:
+- the master controller arm turns 0.525 rad per power notch;
+- the brake handle turns −0.3 rad per notch (`BrakeNotchLinear / BrakeNotchesLinear × −1.8`), and −2 rad in emergency;
+- the reverser key turns 0.5 rad a step (0.3 on the R62a).
+
+All three turn about the model's upright (Y) axis. The master controller also tips up when the reverser is in neutral.
+
+**Scanner, now for every role** (`VrCabHandle.cs`). Each animated cab object is examined:
+- **Role**, from what its rotation reads:
+  - power and brake = combined handle;
+  - `powerNotch` only = master controller;
+  - `brakeNotch*` or `emergencyBrake` only = brake handle;
+  - `reverserNotch` only = reverser.
+- **Motion:**
+  - a combined handle that tilts about X is *pushed* (D18, 3 cm a notch);
+  - everything else is *turned*.
+- **Grip point:**
+  - push handles: the top bar;
+  - turn handles: the end of the arm (the part within 5 cm of the farthest point from the axis). The fist closes along the arm.
+- **Best object per role:** the one that reads the most handle values, then the one with the longest arm. On the R32 this picks
+  `mastercontroller.b3d` over its base and `rvkey.b3d` over its shaft.
+- **Train type:**
+  - a one-handle train uses only the combined handle;
+  - a two-handle train uses the separate ones.
+
+**Turning.**
+- At load, the scanner runs the handle's own rotation function at every position: it sets the train's handle values for a
+  moment, then puts them straight back. This gives the angle the cab shows at each notch.
+- When you grab, those angles become grip directions about the pivot, measured in the cab, so it works on curves.
+- Swinging your hand round the pivot moves through them, with the same hysteresis as the push lever. The hand rides on the arm.
+
+**Positions sent** (OpenBVE's handle calls):
+- master controller: off, P1 … P3;
+- brake handle: release, B1 … B5, emergency (air brake: release, lap, service, emergency);
+- reverser: reverse, neutral, forward.
+
+**Letting go (D20):** the master controller has the deadman built in. Letting go in P1, P2 or P3 springs it back to off.
+The brake handle and reverser stay where you leave them.
+
+Both hands can hold handles at once (R32: left on the master controller, right on the brake). The stick of a hand on the
+combined handle or master controller works the reverser, as on the R142.
+
+### 17.8 Step 7 (2026-12-14): R142 TOD touch
+
+**Status: built, waiting for the headset test** (R142 on the 4 line).
+
+**How OpenBVE's touch zones work.**
+- Each `<Touch>` in `Panel.animated.xml` is a small invisible box, built by `PanelAnimatedXmlParser.CreateTouchElement`.
+  The R142 has 48 zones, mostly about 3 × 2.5 cm and 1 cm deep.
+- Each zone belongs to one TOD screen (a group in the cab) and carries a jump-to screen, sounds and commands
+  (`SECURITY_*`, which the TOD plugin reads).
+- The mouse presses a zone on mouse down (`Touch.TouchCheck`: the plugin's `TouchEvent`, commands pressed) and lets go on
+  mouse up (`Touch.LeaveCheck`: jump to the screen, play the sounds, commands released).
+
+**Fingertip touch** (`VrCabTouch.cs`).
+- **Fingertip position.** The index fingertip is taken from the drawn hand (`VrHands.IndexTip`). It only touches while the
+  finger is pointing: index finger off the trigger, hand not on a handle.
+- **In a zone.** Each zone of the screen on show is taken into the fingertip's frame. The fingertip counts as in a zone
+  when it is inside the box, grown by 2 mm round the edges and 8 mm in depth.
+  - Where zones overlap, the zone whose middle is nearest wins.
+  - To let go, the fingertip must come 5 mm farther out, so a shaky finger doesn't press twice.
+- **Pushing in = mouse down.** Same calls as `TouchCheck`, plus a click in the controller.
+- **Taking it out = mouse up.** Same calls as `LeaveCheck`: the screen changes and the touch sound plays, with a lighter click.
+  - **Pulled back out on your side of the screen = a tap.** That includes leaving through an edge, as long as the finger
+    is clear of the surface. The zones are thin boxes that don't lean with the TOD, and the TOD sits below eye level,
+    so a finger pulling back towards your eye usually leaves through the top edge first. (The self-test found this.)
+  - **Slid off along the surface = cancelled.** The commands are released without changing screen, like a real touch screen.
+  - **Pushed on through the screen = still touching.**
+- **The touch point** is the end of the index finger's skin, not the tip joint, which sits 11 mm back inside the pad.
+- **After a press.** A finger can't press again until it has been out of every zone. After a screen change, the finger is
+  usually over a zone of the new screen already.
+- **No change to the R142's files.** The TOD plugin's own touch delay stays.
+
+**Sharper text** (first fix from §12).
+- With `/vr=1`, every texture loads with trilinear mipmaps, 16× anisotropic filtering and a −0.5 mip bias
+  (`TextureManager.VrAnisotropy` / `VrLodBias`). This applies whatever the quality options say.
+- Your options were `BilinearMipmapped`, which picks the nearest texel and turns anisotropic filtering off. That is the worst
+  case for small, slanted TOD text.
+- The saved options don't change.
+- If the text is still too soft, the next fix is the OpenXR quad layer for the TOD screen (§12 fix 1).
+
+### 17.9 Self-test without the headset (2026-12-14)
+
+`OpenBve.exe /vrselftest=1 /route=… /train=…` loads the train on the desktop (no `/vr`), runs the checks and writes
+`VR self-test:` lines to `UserData\Settings\log.txt`, then quits (`VrSelfTest.cs`). It checks:
+- **Hands:** the touch point is on the hand model's index fingertip, and a posed pointing hand carries it through.
+- **Every handle the scanner finds:**
+  - every position, sent with OpenBVE's handle calls, reads back as itself;
+  - the cab matrix split round the driving rotation rebuilds the drawn matrix;
+  - the grip angles step one way;
+  - a hand swung to the grip of position *i* reads as *i*;
+  - on push handles, 3 cm and 6 cm of hand travel read as 1 and 2 notches.
+- **TOD:**
+  - every zone on every screen is hit at its middle, and at its middle no other zone is nearer;
+  - a fake fingertip presses a zone, slides off (cancelled, no screen change), presses again, then pulls back
+    towards the eye a few millimetres a frame (a tap: the screen changes to the zone's jump screen).
+
+**Results, 2026-12-14: everything passes on every train with a 3D cab.**
+
+| Train | Handles found | Result |
+|---|---|---|
+| R142 (Route System Update) | combined push handle, 10 positions | all pass; TOD: 48 zones on 7 screens all hit; press, cancel and tap all work |
+| R142A by Apex, R142A (Pre-2020), R211A | combined push handle, 10 positions | all pass (no TOD touch zones on these: TOD kit is phase B) |
+| R32 Phase II (both sets), R32 Phase I | MC 4 positions, BC 7 (B1–B5 + emergency), reverser 3 | all pass, matrix split 0.000 mm |
+| R62a Lenox | MC 4, BC 10 (B1–B8 + emergency), reverser 3 (±0.3 rad) | all pass |
+
+**Found and fixed by the self-test:**
+- the tap rule (see 17.8);
+- the touch point, moved from the tip joint to the finger's end.
+
+**Noticed:** the **R142A by Apex** doesn't quit after the test. The test finishes, but the game is still running minutes
+later, every time. The other trains quit normally. It's probably that train's plugin; to check whether it also hangs on a
+normal quit.
+
+### 17.10 Step 8 (2026-12-14): walking and sitting
+
+Built and self-tested on the desktop; **not yet tried in the headset**.
+
+**One space (D17, §10.1).** While you're in the cab view in VR, every car is drawn, not just the cab:
+- The cab and all the car bodies are drawn with one shared depth buffer: the cab pass no longer clears depth.
+- Near plane 2.5 cm (the cab's), far plane the scenery's.
+- To keep depth precise over that range, the headset's eye buffers use a **32-bit float depth buffer with reversed Z**
+  (`GL.ClipControl` zero-to-one, depth test `Gequal`, projection converted).
+- The car bodies come from each car's own exterior objects, which on these trains hold the whole passenger interior
+  (seats, poles, ceiling, end doors). `CarBase.VrTrainVisible` asks every car to show its exterior while you're
+  in the cab view. Off VR nothing changes.
+- Pictures from the self-test show the cab door window looking into the cab, the car interior and the end doors,
+  all lined up and with no z-fighting.
+
+**Walk map** (`VrWalk.cs`). Each car gets a 4 cm grid over its floor plan, read from its loaded models. Nothing in the
+train's files changes.
+- **Floor:** the height with the most upward-facing area, between 0.5 and 2 m above the rail. Results: R142 1.12 m,
+  R142A 1.08 m, R32 1.16 m, R62a 0.94 m.
+- **Blocked:** anything between 30 cm and 1.75 m above the floor (seats, partitions, poles, walls), then grown by a
+  15 cm body radius.
+- **Doors:** the cab door and end doors are closed in the models. A thin wall (up to 16 cm) on the centre line, with
+  room on both sides and wall continuing either side of a 76 cm doorway, is opened as a door. A pole has no wall
+  beside it, so it stays blocked.
+- **Gangway:** past a car's end, only an 80 cm wide gangway, and only where there's a next car.
+- **Timing:** reading a car's models takes 5–12 ms on the game thread, one car per frame. The rest (about 0.1–0.2 s)
+  runs in the background. Until a map is ready you can't walk in that car (it's ready a moment after you stand up).
+
+**Walking.**
+- **Left stick**, standing, relative to where your head faces, at your walking speed (Y + stick, as before).
+  Seated, it still nudges the seat position with no walls, as in step 2, for lining up with the cab.
+- You **slide along walls** and **step round poles and seat corners**: the step is turned up to 83° to whichever side
+  you were already going round, so you don't jitter between sides.
+- Starting inside a blocked spot (the driver's seat is at the console) you can move freely until you're clear.
+- Real steps in your play space aren't stopped.
+- **Car to car:** in the middle of the gap between two cars the camera moves to the next car (OpenBVE's camera car),
+  with the offset re-based so your position doesn't jump.
+- Right stick up/down still raises or lowers the view.
+
+**Sitting and standing** (D5, D13; Q4):
+- **Hold the left thumbstick click for 0.6 s.** The controller hums while you hold, then clicks.
+- **A tap does nothing.** It used to send you back to the driver's seat; that's gone.
+- **Standing:** stand up for real first, then hold. The view is lifted so your eyes are 1.62 m over this car's floor
+  (times player size).
+- **Sitting:** sit down for real first, then hold. You go back to the driver's car and seat, and tracking re-centres
+  on your seated head.
+
+**Self-test** (added to `/vrselftest`, §17.9):
+- saves each of the first two cars' walk maps as pictures (`walkmap-car0/1.png`);
+- stands up in the cab, steps to the centre line and walks back along the train with a fake stick, through the cab
+  door, the end doors and two cars;
+- sits down again and checks you're back in the driver's car;
+- takes a picture from car 2 (`walk-car2.png`).
+
+| Train | Result |
+|---|---|
+| R142 (Route System Update) | all pass; steps round the first centre pole, cab → car 1 → car 2 in 20.6 s at 1.5 m/s |
+| R142A (Pre-2020) | all pass |
+| R62a Lenox | all pass |
+| R32 Phase II (A line) | all pass; the cab is a corner booth, you walk out of it from the seat |
+
+**Found and fixed by the self-test:**
+- a centre pole was being opened as a "door" (now a door needs wall beside it);
+- the R32's slanted end bulkhead hid the wall beside its end door;
+- a rounding error looked one cell beside the doorway;
+- the camera flipped back and forth between cars in the gap (now it hands over at the middle).
+
+**To check in the headset:**
+- the frame rate with every car drawn (D17 noted single-pass stereo may be needed);
+- whether walking feels right at your speed;
+- the 0.6 s hold;
+- whether the cab and car bodies z-fight anywhere up close;
+- on the R32: you can walk out of the cab booth through its wall, but not back in. Sit (hold) to get back to the
+  seat.
+
+### 17.11 Step 9 (2026-12-14): vr.xml and pushable buttons
+
+Built and self-tested on the desktop; **not yet tried in the headset**.
+
+**Where vr.xml lives** (D22). OpenBVE VR looks first for `vr.xml` in the train's own folder, for when a train author
+ships one. Then it looks in our kit, `Data\VrKit\<train folder name>\vr.xml` (in the repo: `assets\VrKit`). Our kits
+never touch the train's folder.
+
+| Kit | What it has |
+|---|---|
+| R142 Route System Update v1.0.1 | both horn buttons; a kit lights button between them |
+| R142A (Pre-2020) | both horn buttons |
+| 2025 Kawasaki R142A by Apex | both horn buttons |
+| `Common` | the lights button (bezel, cap, lit cap; `LightsButton.animated`, control 2) |
+
+**What vr.xml can say now** (`VrCabKit.cs`; §11a updated to match):
+- `<VrCab division="A">`.
+- `<Attach object=… position=… yaw=… pitch=…>`: a kit part added to the cab's always-shown parts, in the cab's own
+  coordinates.
+- `<Button>` takes these attributes:
+  - `control`: n, for `vrcontrol[n]` / `vrstate[n]`;
+  - `object`: the cab part that is the cap, named by its file, so a button can be an existing part of the train's cab;
+  - `push`: the direction the cap moves when pushed;
+  - `travel`: how far it goes in;
+  - `action`: `Command:<OpenBVE command>` or `Security:<key>`;
+  - `mode`: `hold` (held while in: a horn) or `press` (a short press at the click: a switch);
+  - `latch`;
+  - `move="false"` (the part already moves by its own animation);
+  - `lamp`: `headlights`, `latched` or `pressed`.
+- `<WalkArea>` and `<Handles>` aren't read yet: walk maps are automatic (step 8) and handles are found by the scanner.
+
+**Engine changes** (no train file changes):
+- The new animation variables `vrcontrol[n]` and `vrstate[n]` (§11b) work in all three programs (game, Object Viewer,
+  Route Viewer).
+- Animated objects now remember which files their states came from, so a kit can name a cab part like `3D  cab/HornR.b3d`.
+
+**Button physics** (`VrCabButtons.cs`, the six rules in §11b):
+- A pointing fingertip pressing on the front face, within the cap's round face, engages it; a gripping hand doesn't.
+- The cap follows the finger in, up to its travel. Past that the drawn hand is held back, so the finger stops at the
+  bottom.
+- It clicks at 60% (haptic click and the action) and re-arms below 30%.
+- It springs back when let go.
+- The face is measured only while the button is at rest, and kept relative to the car. A cap that moves by its own
+  animation (the R142's right horn moves in when the horn sounds) therefore doesn't move away from the finger and click
+  again.
+
+**The first buttons:**
+- **Horn:** the two yellow mushroom buttons marked HORN on the R142, R142A and R142A by Apex consoles. These are the
+  trains' own parts. Holding either one in holds OpenBVE's horn command, as holding the key would; letting go releases it.
+- **Lights:** a kit button on the R142 console. It presses OpenBVE's `Headlights` command (on/off) and its cap lights
+  while the headlights are on.
+  - **None of these trains' lamps use OpenBVE's headlight switch.** Their lights follow the reverser or the plugin, so
+    for now the button only changes OpenBVE's state (and what the plugin is told) and its own lamp.
+  - Say which real cab control it should be, or whether to drop it. The door panel (step 10) is where most kit buttons go.
+
+**Self-test** (added to `/vrselftest`). For every button, with a fake fingertip:
+- pushes it in 4 mm past the bottom: one click, `vrcontrol` = 1, hand held back 4 mm, horn command held / headlights
+  toggled;
+- wiggles round the click point: no second click;
+- pulls back out: let go, horn released, cap back out;
+- comes in from the side: doesn't press;
+- (lights) presses again to put the headlights back.
+
+It also takes a picture of the console (`buttons.png`).
+
+| Train | Result |
+|---|---|
+| R142 (Route System Update) | horn ×2 and lights: all pass |
+| R142A (Pre-2020) | horn ×2: all pass |
+| R142A by Apex | horn ×2: all pass (and this time it quit normally) |
+| R32 Phase II | no vr.xml: buttons skipped; everything else passes |
+
+**Found and fixed by the self-test:**
+- buttons whose caps move by their own animation clicked several times per push (now the face is measured at rest);
+- two bugs in the test itself (finger steps tied to frame time, and a counter not reset).
+
+**To check in the headset:**
+- whether pushing the horn with a fingertip feels right (3.5 mm travel, the click at 60%);
+- whether the finger stop at the bottom looks right;
+- the lights button's place on the console.
+
+### 17.12 Step 10 (2026-12-14): the R142 door panel
+
+Built and self-tested on the desktop; **not yet tried in the headset**.
+
+**The panel was already there.** The R142 has its door panel modelled on the cab's right wall, beside the driver. It is
+part of `3D  cab/CabMain.b3d`, textured with a photo of the real panel (`3D  cab/YBYR.png`; layout in §13). Each push
+button is a chrome rim with a recessed cap; each lamp is a red lens. All of it is in one big object, so nothing could be
+pushed. Instead of building a new panel in Blender, step 10 makes the train's own panel work. It looks exactly as the
+train author made it.
+
+**Lifting parts out of a cab model** (`VrCabLift.cs`, new vr.xml attributes `from`, `at`, `radius`):
+- vr.xml names a spot on a cab part. Every triangle within `radius` of the line through `at` (along `push`) is copied
+  into a new part of its own, with the same textures. The original triangles are folded to nothing.
+- This is in memory only: the train's files are never touched.
+- The object loader keeps the first copy of each file it loads and hands out clones of it later. So before cutting,
+  the cab part is given a copy of its own; otherwise every later load of the R142 would be missing its caps.
+- A button is cut into two parts:
+  - the **cap** (its face), which moves in;
+  - the **sleeve** (the 0.5 mm wall round it), which is stretched so the wall follows the cap down and no gap opens.
+- A **lamp** (`<Lamp>`) is cut into one part with two states, following `vrstate[n]`:
+  - off: drawn at 55% brightness. The photo was taken with the lamps looking lit.
+  - on: full brightness whatever the cab's light, plus an additive glow of the lamp's colour.
+  - In the test picture an off lamp is red 69 and a lit one 255.
+- Each button cut is 30 cap triangles plus a 64-triangle sleeve; each lamp is 124 triangles.
+
+**Door logic** (`VrDoorPanel.cs`, vr.xml `<Doors manual warning closedelay>`, actions `Door:OpenLeft|CloseLeft|OpenRight|CloseRight`):
+- **Manual doors:** the doors no longer open or shut by themselves at stations, so they don't fight the panel. (The R142
+  was already manual.) The keyboard door keys still work.
+- **OPEN** works only at a standstill (under 0.3 km/h) and when the doors aren't locked. OpenBVE's interlock (the plugin
+  or the route) can still refuse it; refusals are logged. OPEN during a close warning stops that close.
+- **CLOSE** plays the train's own `Sounds/Door Warning.wav`, then shuts that side 3.5 s later.
+  - That file is really FLAC, 3.5 s long, and none of the train's configs use it. It is the chime and "stand clear".
+  - The doors' own closing sound then plays as usual.
+- **Lamps:**
+  - ZONE LIGHT: that side's doors aren't fully shut;
+  - DOOR ENABLE: doors may be opened now (standstill, not locked);
+  - `closing`, a close under way, is also available as a lamp.
+- The R142's plugin (BVEC_ATS, `doorpowerlock` / `doorapplybrake`) still cuts power and holds the brakes while doors are
+  open, as before.
+
+**R142 kit** (`assets\VrKit\R142 Route System Update v1.0.1\vr.xml`). Looking at the panel, the left column works
+the left-side doors and the right column the right-side doors.
+
+| Panel control | What it does |
+|---|---|
+| OPEN / CLOSE (left column) | left doors |
+| OPEN / CLOSE (right column) | right doors |
+| BUZZER | held: the train's buzzer (OpenBVE's secondary horn: `BuzzerStart/End.wav`) |
+| PARTIAL CLOSE ×2, SHUTTLE, DEZONING, LOCAL RECYCLE | push and click, but do nothing yet: the sim has no door zones, shuttle or recycle |
+| ZONE LIGHT ×2, DOOR ENABLE | lamps, as above |
+| key switch | not interactive yet: the panel acts as if keyed on |
+
+**Self-test** (added to `/vrselftest`). Every panel button gets the same push, wiggle, let-go and side-brush checks as
+step 9. Then for the doors:
+- **OPEN:** DOOR ENABLE is lit; that side opens; its ZONE LIGHT lights; the other side stays shut.
+- **CLOSE:** the warning starts (sound playing) and the doors stay open during it. Then they're told to shut, they shut,
+  and the ZONE LIGHT goes out.
+- It also takes a picture of the panel from a step in front (`doorpanel.png`). The left CLOSE is held in and the left
+  doors are open.
+
+| Train | Result |
+|---|---|
+| R142 (Route System Update) | all 132 checks pass. The left doors were already open at the start station, so the right side tested a real open. |
+| R142A (Pre-2020) | no door panel in its kit yet: all pass |
+| R32 Phase II | no vr.xml: all pass |
+
+**To check in the headset:**
+- whether the panel is in easy reach from the seat, or needs a step;
+- whether 4 mm of travel feels right on these small caps;
+- whether the left/right column mapping matches the real R142, and whether the warning then the close is the right
+  order and timing;
+- whether the lit lamps read clearly.
+
+### 17.13 Step 10b (2026-12-14): conductor mode
+
+Built and self-tested on the desktop; **not yet tried in the headset**. Asked for after step 10:
+- the AI drives (it is the train operator, T/O); you are the conductor;
+- you stand at the door panel in **car 5** (your choice of car 5 or 6);
+- **before each departure** you give the ready signal, **two long buzzes**, and the T/O answers with **two short
+  buzzes** (your correction, 2026-12-14; the first build had the T/O buzz first);
+- you switch the panel on with the **key**, which starts **on your belt**. The key is from your photos: a flat paddle
+  with a hole, a round shank and a square tip turned 45°.
+
+**Starting it:** `OpenBve.exe /vr=1 /vrrole=conductor` (with `/route=` and `/train=`, or pick them in the menu).
+`/vrrole=conductor` also turns the AI driver on, the same AI as `/ai=1`. On a train whose vr.xml has no `<Conductor>`,
+the log says so and the AI simply drives.
+
+**Car 5's panel.** The R142's car 5 (`1196A`, car index 4) is an A car running reversed. Its cab faces car 6. Its cab
+(`3D  cab/Cab.b3d`, the same in every A car) carries the door panel only as a flat painted plate. Its coordinates match
+the driver's `CabMain.b3d` panel exactly. So:
+- the raised parts of the driver's panel are **copied** into car 5's body, onto that plate:
+  - 2630 triangles: rims, caps, lamps, the key switch;
+  - the plate itself is left out, so the two don't fight;
+  - in memory only, as always: the train's files are untouched.
+- The car runs reversed, so the copy is turned round with it (x and z mirrored). That is a half turn, not a mirror
+  image, so the labels still read the right way.
+- The copy follows the cab's own sway animation.
+- Every button and lamp of the driver's panel gets a **twin** on the copy:
+  - lifted the same way as in step 10;
+  - controls numbered +100;
+  - names prefixed "conductor".
+- **Door sides swap** in a reversed car. The panel's sides are the cab's sides, and car 5's cab faces backwards, so its
+  "left" column works the train's right-side doors. The zone lamps swap the same way.
+- vr.xml: one new element, `<Conductor car panel onto min max face plate keyhole buzzerbutton signal controls buzzer buzzerend key>`
+  (documented in `VrCabKit.cs`).
+
+**Your post.** You start standing 55 cm in front of the panel, facing it, at standing eye height. Holding the left
+stick click takes you back there, instead of to the driver's seat. You can still walk the train.
+- The camera anchor in a car without a cab view of its own is a few centimetres off where the walk code measures from.
+  It was 14 cm off here. So after moving, the view checks where it actually landed and puts itself right.
+- In VR the "look-ahead" cab camera turn is switched off for the conductor. It turns the view towards the track ahead of
+  the *first* car, which from car 5 would only swing the world round on every curve. The driver's view is unchanged.
+
+**The key** (`VrKey.cs`; model `Data\VrKit\Common\VaporKey.csv`, made by `vr-dev\tools\make_vapor_key.py`):
+
+| Do | What happens |
+|---|---|
+| Grip near your right hip | You take the key off the belt |
+| Let go anywhere but the keyhole | It goes back on the belt |
+| Bring the tip to the keyhole, pointing in, square to it within 25° (any quarter turn) | It slides in, with a click in the hand |
+| Twist your wrist a quarter turn, either way | Past 80°: click, panel **on**. Back under 10°: off (since §17.18: three positions, OFF / ON clockwise / CREW anticlockwise) |
+| Let go while it's in the lock | It stays, snapped to straight or a quarter turn |
+| Grip it, turn back straight, pull | It comes out |
+
+With the panel off, its buttons still push and click but do nothing, and its lamps stay dark. The driver's own panel
+(step 10) needs no key, as before.
+
+**Buzzer signals** (`VrConductor.cs`), at each station:
+1. You open the doors from the panel. The AI no longer opens or closes doors in conductor mode.
+2. You close them: the warning plays, then they shut. The train now waits for you.
+3. You give the ready signal: **two long buzzes** on the panel's BUZZER. A buzz held 0.6 s or more is long; presses less
+   than 1.5 s apart count as one signal. Like every button on the panel, the BUZZER works **only with the key turned**.
+4. The T/O answers with **two short buzzes**, using the train's own `BuzzerStart/End.wav` in car 5's cab, and the AI
+   leaves.
+5. Any other signal (short buzzes, the wrong count, or buzzing with the doors open) isn't the ready signal: the T/O
+   doesn't answer and the train stays.
+
+Until the T/O has answered, the AI keeps the brakes on and power off. Your own buzzer also sounds the train's buzzer at
+the front (the secondary horn), as on the driver's panel.
+
+**OBND later (step 16).** The T/O is behind a small hook, so a remote player can take the AI's place without changing
+the rest:
+- `LocalOperator = false` turns off the AI's hold;
+- `SignalSent` gives out each signal the conductor gives (how many buzzes, and whether all were long);
+- `OperatorBuzz(n)` plays the remote T/O's buzzes.
+
+No networking is written yet.
+
+**Self-test** (`/vrselftest=1 /vrrole=conductor`; it runs only the conductor checks, because the AI has the handle):
+- the panel is copied, mirrored, with 10 buttons and 3 lamps;
+- you're placed at the post;
+- with the key on the belt, CLOSE does nothing and the lamps are dark;
+- a fake hand takes the key, brings it to the keyhole and turns it: the panel comes on and the lamps light;
+- CLOSE shuts the open side after the warning;
+- with the key not turned, the BUZZER doesn't buzz;
+- once the doors are shut, the T/O doesn't buzz first: the train waits for the conductor;
+- two short buzzes aren't the ready signal: no answer, the train still waits;
+- two long buzzes: the T/O answers two short, and the AI leaves the station;
+- the key turns back, comes out, and returns to the belt.
+
+Pictures: `conductor-post.png`, `conductor-key-hand.png`, `conductor-key.png`, `conductor-key-close.png`.
+
+| Run | Result |
+|---|---|
+| R142, conductor mode | all pass (38 checks with §17.14's windows and board) |
+| R142, normal (driver) | all 132 pass, as in step 10. The conductor's twins are skipped there. |
+| R142A (Pre-2020), R32 Phase II | all pass |
+| R32 with `/vrrole=conductor` | no conductor's panel in its kit: reported, not tested |
+
+**To check in the headset:**
+- whether the key hangs where your hand finds it (right hip, about 72 cm below your eyes and 20 cm out);
+- whether it sits right in the hand. It is held about 3.5 cm ahead of the grip, its flat facing sideways;
+- whether inserting at 25° tolerance and turning by wrist roll feel natural;
+- whether the post is a comfortable distance from the panel;
+- whether 0.6 s for a long buzz and 1.5 s grouping suit you.
+
+**Open questions:**
+- should the train wait for ever for the ready signal (as now), or should the T/O prompt after a while?
+
+### 17.14 Step 10b, part 2 (2026-12-14): cab windows, leaning out, zebra boards
+
+Asked after the first conductor build: "pull up or down the windows and poke their head out, and acknowledge the zebra
+boards". Built and self-tested on the desktop; **not yet tried in the headset**.
+
+**What the R142 has.** Both cab side walls (`CabWall1.png` right, `CabWall2.png` left) have the window opening painted
+see-through (alpha 0), so both are already open holes.
+- The right one has a drop sash, `3D  cab/Window.b3d`. `Panel.animated` lowers it 0.665 m (0.35 × 1.9) by the plugin's
+  state 102, and in the self-test it starts **down**.
+- The left one has no sash.
+- Car 5's cab (`Cab.b3d` in the body) has both openings, but no sash at all.
+
+**Windows** (`VrWindow.cs`, vr.xml `<Window part travel control conductor>`):
+- In VR the windows are yours:
+  - the driver's own sash is taken over: its height now follows your hand, not the plugin key, and it **starts where the
+    train had it** (down);
+  - a mirror image of it goes in the left-hand opening;
+  - with conductor mode, both again in car 5's cab, turned round with the car.
+- Grip the sash's top bar and move your hand: it follows, from shut to 0.665 m down, and stays where you let go.
+- You feel a tick every 5 cm and a firmer one at each end. It lets go if your hand strays 25 cm sideways.
+
+**Leaning out.** The headset is never stopped, and every car's outside is drawn in VR (D17). So with a window down you
+simply lean through the opening and see along the train and the platform (self-test pictures `lean-out.png`,
+`conductor-lean-out.png`). Nothing stops your head going through a *shut* window: there's no glass in the model.
+
+**Zebra boards** (the conductor's indication board):
+- **On the route.** The CSV/RW route parser now notes every free object whose file name says it is one
+  (`conductorsboard`, `conductor board`, `zebra`): its middle and which way it faces (`CurrentRoute.ConductorBoards`,
+  `RouteManager2/ConductorBoard.cs`). The A route (207 St–Coney Island) has 135. The nearest sits 80 m back from the
+  cab, 2 m off the track, high up, facing the train: where a conductor stands. Lexington has none.
+  **VR copies of the two test routes (2026-12-14)**, made with RouteBuilder Studio; the originals are untouched:
+  `Railway\Route\2023 IRT Lexington Avenue (4) Woodlawn To Crown Heights VR.csv` (28 boards,
+  `Lexington\JayJay\conductorsboard.b3d`) and `NYCT-A 207 St to Coney Island (8 Av EXP) (Via West End) VR.csv`
+  (33 more, `8thAve\conductorsboard.b3d`). Each new board's middle is 77.42 m behind the stop marker, beside the
+  R142's car-5 conductor window (car 4 from 0: centre 70.33 m back + the post 7.09 m behind that), on the side the
+  doors open, 3.6–3.7 m up over the platform edge. Checked in the conductor self-test: at Woodlawn the conductor's eye
+  is at track 112.58 m, the board's middle at 112.58 m. The A route keeps its own boards about 91 m back (car 5 of its
+  10 x 60 ft trains); Atlantic Av and Stillwell Av had none on the train's track and got one each. The nearest board to
+  you when stopped is the one that counts, so both kinds of train work.
+  RouteBuilder Studio can name its boards the same way, or add to the list directly.
+- **Acknowledging** (`VrZebra.cs`): point at the board with your index finger out (the hand open, finger off the
+  trigger). It counts when the line from your eye through your fingertip passes within 8° of the board for a quarter of
+  a second, within 25 m. You get a firm click in that hand.
+- At a stop with a board within 25 m, if the doors open before it's pointed at, the log says so. Nothing is blocked:
+  **decided 2026-12-14, keep it log-only**. The record (`VrZebra.Missed` / `Acknowledged`) may later count against the
+  player (a score or penalty, e.g. in OBND).
+- It works in either role.
+
+**Self-test** (both roles; stages 80–87):
+- each window in that role's cab is gripped, pulled past the bottom (it stops at 0.665 m), let go (it stays down), and
+  later pushed back up (it shuts);
+- a picture through the open window, and one leaning 28 cm out looking back along the train;
+- a test board 2.2 m outside the window: pointing 20° off doesn't count, pointing at it does.
+
+| Run | Result |
+|---|---|
+| R142 conductor | all pass (38 checks) |
+| R142 driver | all pass (142 checks) |
+| R142A | all pass (no windows in its kit yet) |
+| R32 on the A route | all pass; 135 boards found |
+
+**To check in the headset:**
+- whether the top bar is where your hand goes to pull, and whether the sash follows smoothly;
+- whether leaning out feels right: a draught of outside sound would help, not built yet;
+- whether pointing at the board is easy.
+
+### 17.15 Step 11 (2026-12-14): the R142's TOD and the door panel on the other NTT trains
+
+**Decided:** the other NTTs get the **R142's own TOD system** (its pages, touch zones and plugin), not one of ours.
+The **R160B is dropped** for now: it has only a 2D panel (and the R160 Tony Mod no 3D cab at all). The **R211A**
+takes its place.
+
+**What the trains have** (looked at, nothing run):
+
+| Train | TOD in the cab | Door panel | Own plugin |
+|---|---|---|---|
+| R142A (Pre-2020) | photo (`3Dcab/PanelTOD.png`, lit by `PanelTODON.png`) | photo on the right wall (`WallR.png`) under a thin plate with only the key switch modelled | none |
+| R142A by Apex | the same photo | the same photo, nothing modelled | OS_ATS (`OS_Ats1.dll`) |
+| R211A | middle of three screens: a photo of an operating screen (`New cab/Cab.b3d`, `ScreenMid.png`) | a box on the right wall whose face is a photo (`YourStuff.png`), in two planes: the top half faces into the cab, the bottom half is turned towards the driver | OS_ATS |
+
+**How it works** (`VrTod.cs`, `<Tod>` in vr.xml; all in memory, nothing in any train folder is written):
+- **Pages:** the TOD section of the R142's `Panel.animated` (from its "TOD OPERATION" heading to the end, 1859 parts,
+  including the program's `Assembly.animated`) is written to `UserData\Settings\VrTod\` with its paths pointing back
+  into the R142's folder, loaded, and attached to the cab.
+- **Fitting:** `from` = the R142's screen corners, `to` = this cab's (bottom-left; bottom-right; top-left). Everything
+  is moved, turned and stretched corner to corner (unstretched through the screen), then lifted 2 mm towards the driver.
+- **Touch zones:** the R142's `Panel.animated.xml` (48 zones on 7 screens) made the way OpenBVE's panel parser makes
+  them, in the cab's screens 1..7, moved the same way. Their GPU buffers are made at once (the desktop's mouse-picking
+  pass draws them; without that it crashed). The R142's touch sounds are left out (their numbers are the R142's sound.cfg).
+- **Plugin:** with `plugin=`, the R142's `BVEC_ATS.dll` is loaded **from the R142's folder, with that folder as its train
+  folder**, in place of the train's own ats.cfg plugin (in `Loading.cs`, before the train's own). So it finds its
+  programs, train sets and announcements where they are and writes its `error.log` there, as when the R142 runs, and
+  never into the other train's folder. **Only in VR** (`/vr` or `/vrselftest`); on the desktop the trains keep their own.
+  The plugin picks its class from its folder's name, so it runs as an **R142**: the programs are the R142's
+  (lines 1–6). On the **R211A** (B Division) that is wrong until B Division programs exist (§3.3).
+- A side effect: the **R142A by Apex no longer hangs on quitting** in VR (it was its OS_ATS, which doesn't run now).
+
+**Door panel on a painted wall** (`VrCabLift.Paint`): where `<Button from at>` finds no modelled triangles within the
+radius, the wall triangle the push line meets gives the picture: a disc with that texture and mapping, 4 mm proud of
+the wall with a short wall of its own (the sleeve, which stretches as it's pushed in; travel 3 mm), or for a lamp a lens
+1.2 mm proud, lit as before. The button positions came from the photo (`WallR.png`, `YourStuff.png`) mapped through
+the cab model; each button pushes along its own plane's normal. The R211A's warning is its own `STAND CLEAR.wav`.
+Its positions are in the cab model's own frame (`New cab/cab.b3d`, which the panel places at z + 9.2).
+
+The lifter now always makes drawing buffers for a part it copied to work on, even when nothing ends up taken out of it
+(without that, the R211A's first try crashed in the renderer).
+
+The self-test's door checks start from shut doors: a route can start with doors open at its first station (the A
+route at 207 St does, on the right), so they are shut first, the train's own way, and that is logged.
+
+**Windows:** `<Window other=...>` uses the cab's own sash on the other side (the Apex has both) instead of a mirror image.
+The R142As' sashes drop 0.56 m (0.35 × 1.6).
+
+**Self-test results:**
+
+| Run | Result |
+|---|---|
+| R142A (Pre-2020), Lexington | all pass: TOD 48 zones on 7 screens hit, press/cancel/tap; door panel (open, close with warning, lamps); 2 windows |
+| R142A by Apex, Lexington | all pass (134 checks); quits normally now |
+| R211A, A route | TOD and door panel all pass (105 checks); **walking fails**: stops 1 m before the end of car 0 (its cars are 15.54 m in `extensions.cfg` but the body is longer, so the cars overlap). Not part of step 11 |
+| R142 driver / conductor, R32 (regression) | all pass (142 / 38 / 21 checks) |
+
+Pictures: `tod.png`, `tod-in-cab.png`, `doorpanel.png` in `UserData\Settings\VrSelfTest\`.
+
+**Not done yet:**
+- the R211A's windows;
+- conductor mode on the R142As (needs their car-5 plate measured);
+- B Division programs, so the R211A's TOD lists its own lines.
+
+**To check in the headset:** that the TOD reads well where it sits on each cab, that tapping it feels the same as on
+the R142, and that the painted door buttons feel like buttons.
+
+**TOD sounds (2026-12-14, your request "pull the sounds from the R142 and make it work with all tod").** The TOD plugin
+plays two kinds of sound through OpenBVE, by number from the train's `sound.cfg` `[ATS]` list: **0** the selection beep
+on every key, and **1–18** the Special Automatic Messages. (Station announcements it plays itself, from the R142's folder,
+so they already worked.) The other trains have no such list, so on them the messages were silent. Now:
+- where the R142's plugin is brought in (`<Tod plugin>`), the R142's whole `[ATS]` list is loaded in place of the train's own;
+- the beep (`beep="Sounds/TOD/SelectionBeep.flac"`): the R142's own `sound.cfg` has that line commented out, so the R142 had
+  no beep either. In VR every TOD has it now, the R142 included (`<TodSounds beep>` in its kit). Only in memory.
+- Self-test: the 18 messages and the beep are there, and a tap on the TOD plays the beep, on all four TOD trains.
+
+### 17.16 Step 12 (2026-12-14): the SMEE cabs' controls
+
+**Which trains.** Only the three R32 sets (1989-1994 and 1994-1996 Phase II, 2007-2010 Phase I) and the R62a Lenox set have
+3D cabs; the R42, R46, R62A Westchester and R68 have 2D panels only and stay out (§17.7). Their handles were already done in
+step 6.
+
+**What was there to use** (found in the cab models and their pictures):
+
+| Cab | Horn | Panel |
+|---|---|---|
+| R32 (all three) | a **pull cord** hanging from a valve over the windscreen (`HornCord.png`) | left wall, a photo (`ControlPanel.png`): BUZZER, RESET, CAB LIGHT and ENERGY CONS. toggles, MAIN LIGHT ON/OFF, HVAC ON/OFF; also a WIPER knob and the Luminator sign dial |
+| R62a Lenox | a **modelled button** on the desk top (`Horn.png`) | left wall, a photo on a face turned towards the driver (`ControlPanel1.png`): BUZZER, RESET, AIR COMFORT ON/OFF, MAIN LIGHTING ON/OFF, END DOOR LIGHT / ENRCON / CAB LIGHT toggles, WIPER knob |
+
+**Built:**
+- **Pull cord** (`VrCord.cs`, `<Cord from texture travel action>`): what of the cab model is drawn with the cord's picture is
+  lifted out as its own part (`VrCabLift.CutTexture`). Take hold of its lowest 3 cm with the grip and pull it down (up to
+  35 mm): the horn blows while it is more than half way down (and stops below a third), and the cord springs back up when you
+  let go. A hand on a handle can't take it too.
+- **Horn button** (R62a): lifted out of the desk like the R142's, pushed down.
+- **Panel buttons** (painted caps, step 11's way): BUZZER signals the conductor (the train's buzzer, held while pushed);
+  RESET, MAIN LIGHT/LIGHTING ON/OFF, HVAC / AIR COMFORT ON/OFF push in but do nothing yet (the sim has no such controls).
+  The toggles, wiper and Luminator dial are left as they are.
+- **Grip poses:** the reverser key is now pinched between thumb and index; the master controller and brake handle are held
+  in the fist as before.
+- Fixes found on the way: models brought into a cab with `[include]` now carry their file name (the R32 cab is one), so a
+  kit can name them; and my model reader now applies B3D `Translate`/`Rotate`/`Scale` (the R32 cab moves its meshes).
+
+**Self-test results** (new: the panel buttons, the cord pulled to its stop with the horn blowing, let go and springing back
+with the horn stopping, and each handle's grip; pictures `panel.png`, `horncord.png`):
+
+| Run | Result |
+|---|---|
+| R32 1989-1994, 1994-1996, Phase I (A route) | all pass (72 checks each) |
+| R62a Lenox (Lexington) | all pass (78 checks) |
+| R142, R142A Pre-2020 (regression) | all pass (144 / 137) |
+
+**To check in the headset:** whether the cord's handle is where your hand reaches for it and the pull feels right (35 mm);
+whether the pinch on the reverser key looks right; whether the panels' caps feel like buttons.
+
+### 17.17 After the first full headset test (2026-12-14): one body, 72 fps, the driver's door key
+
+Your test on the R142 (Lexington): the mechanics worked, but (1) the cab and the car body were two things and fought
+where they meet (z-fighting in the cab, "nauseating"); (2) the frame rate fell well below 72 (the log: about 25 fps,
+every frame missed, about 21 ms CPU and 15 ms GPU a frame, about 5,900 draw calls); (3) the doors opened without the
+Vapor key. Conductor mode was not tested.
+
+**One body (`VrOneBody.cs`).** In VR the car body (its exterior model, shown so you can walk the train) is drawn round the
+cab, and train makers build both to meet: the R142's body has its own copy of the cab (`Body/3D cab/Cab.b3d`) on top of
+the 3D cab (`3D cab/CabMain.b3d`), 74 m² of it within 3 mm. Two surfaces that close in one depth buffer flicker. When
+the cab is loaded, every body triangle is measured against the cab's surfaces (a 5 cm grid; samples every 2 cm; a sample
+counts when a cab surface lies within 1 cm and faces the same way, or either way if one is two-sided). A body triangle
+fully on the cab is dropped, one partly on it is cut into pieces down to 1 cm and only the uncovered pieces kept. The
+change is to this run's copies in memory (each car's body gets its own), never to the train's files. The cab wins
+because it's the one with the detail and the controls. On the R142: 596 m² of body taken (40,955 triangles, 155 cut;
+whole parts that were only the hidden cab copy are left empty), about 3 s at loading, and the self-test's check finds
+0.005 m² of the body still on the cab (passes below 0.05 m²).
+
+**72 fps.** Two causes, both fixed:
+- every car's body was drawn, all ten, in both eyes, though most were behind walls: now only your car and two either side
+  (`VrRenderer.NearCars`; all of them while your head is out of a window, where you can see down the train);
+- nothing was left out for being outside the view: now each object's bounding sphere is tested against the union of both
+  eyes' views before the eyes are drawn (`NewRenderer.VrCull`).
+- On the R142 at the driver's seat (desktop picture size, both eyes): 5,844 draw calls → 654, CPU 22–30 ms → about 3 ms,
+  GPU 16–24 ms → about 1–1.5 ms, the train's own update 7.5–8.9 ms → about 2.8 ms. Walking in the first car: 1,122 calls,
+  about 4.5 ms CPU. The headset's pictures are bigger, so its GPU time is more; this leaves room for it.
+- The cab kit (and so the one-body cut) now loads at the end of loading, not on the first VR frame, so there is no pause
+  in the headset.
+
+**The view no longer swings on curves.** OpenBVE starts a 3D cab in "look ahead" mode, which turns the view into curves.
+In VR your head is the view, so that turn is taken out in driver mode too (it was only taken out for the conductor).
+
+**The driver's door key.** vr.xml `<Doors keyhole="x,y,z" keypart="..." keyin="..." key="...">` puts a keyhole on the
+driver's door panel: the Vapor key (§17.13's) hangs on your belt in driver mode too, and the panel's buttons within 20 cm
+of the keyhole (`keyreach`) do nothing until it's in and turned a quarter turn. Kits: R142 (the panel's own key switch),
+R142A Pre-2020 and the Apex R142A (the modelled key switch on the panel plate), R211A (the key switch box on the photo
+panel; reach 30 cm, the panel is taller). The SMEE cabs have no door panel. Conductor mode is as before (its own key).
+
+A triangle stays whole only if under 2% of it *and* under 10 cm² lies on the cab: the R62a's passenger floor is one 17 m²
+triangle with a sliver under the cab floor, which the 2% rule alone left in place.
+
+**Self-test results** (new checks: body still on the cab under 0.05 m²; the key: OPEN dead without it, off the belt, into
+the keyhole, a quarter turn, then the panel's buttons as before; perf with everything drawn and as now; pictures
+`doorpanel-key.png`, `cab-back-nocull.png`):
+
+| Train (route) | Result | Body left on the cab | At the driver's seat now (both eyes, 960×600) |
+|---|---|---|---|
+| R142 (Lexington) | all pass | 0.005 m² | 654 draw calls, 2.9 ms CPU, 1.7 ms GPU (was 5,848, 17 ms, 13 ms) |
+| R142A Pre-2020 (Lexington) | all pass | 0.006 m² | 628 calls, 2.2 ms CPU, 2.0 ms GPU (was 4,902) |
+| Apex R142A (Lexington) | all pass | 0.011 m² | 662 calls, 2.3 ms CPU, 2.0 ms GPU (was 5,256) |
+| R211A (A route) | 1 fail: walking back (known, §17.15: its cars overlap) | 0.038 m² | 550 calls, 1.5 ms CPU |
+| R32 1989-1994, 1994-1996, Phase I (A route) | all pass | 0.003–0.009 m² | 536–548 calls, 1.0–1.3 ms CPU |
+| R62a Lenox (Lexington) | all pass (after the 10 cm² rule) | 0.000 m² | 826 calls, 2.4 ms CPU |
+
+**To check in the headset:** the frame rate (the log's frame-time line; aim: no missed frames), any flicker left where the
+cab meets the body, the key on your belt and in the panel, the view no longer turning on curves, and conductor mode.
+
+### 17.18 Second headset test (2026-12-14): the z-fighting fix at launch, a new key, the pinch, three positions
+
+Your test: the z-fighting was still there; the key model was "hideous"; the key should be held between the pointing
+finger and the thumb, like a key; and the switch has three positions it snaps into and stays in (your list: OFF/neutral
+in the centre, the only position the key goes in or out; ON, the panel works the doors; CREW, single-door access).
+
+**Why the cut missed at launch.** It ran at the end of loading, before the first simulation step, when the car's "up" is
+still zero: the game places every model flat until then, and the cut saw no triangles at all ("nothing of the car body
+lies on the cab"). The self-test loaded the kit later, after its first frames, so it passed. Now the car's up is taken
+from the track under the axles first (as the first step does), the cut retries on the first VR frame if it still sees
+nothing, and the self-test loads the kit at the same moment as a real launch (so it would have caught this). R142: 596 m²
+cut at load, 0.004 m² left.
+
+**Your run's frame rate** (before this fix): most 10-second windows 71.x fps (0–5 frames missed); dips to 53–68 fps,
+two of them when the headset paused the session (taken off, or the Quest menu). CPU about 7 ms, GPU about 3.7 ms a
+frame on average; the slow frames are ones that run up against the 13.9 ms budget (5–7 ms before the eyes, about 5 ms an
+eye), not one cause. Draw calls 800–1,200 in the headset.
+
+**The key** (`vr-dev/tools/vapor_key_blender.py` builds it in Blender 5.3, saves `vr-dev/blender/VaporKey.blend` and
+writes `Data/VrKit/Common/VaporKey.csv`; previews `vr-dev/blender/VaporKey*.png`). From your photo of the WESI-CODE key:
+a flat bow 51 × 28 × 3.5 mm, square with rounded corners at one end and a blunt point at the other, a hole near the
+top, "WESI-CODE" raised on both faces (reading the right way round in the game, whose space is mirrored from Blender's);
+a round collar full width into the bow, rounded at its foot, with a ring and a groove; a short neck; and a square
+socket with a diamond hole. 2,200 triangles. The bow moved 3 mm closer to the tip (shorter collar, as the photo).
+
+**The pinch** (`VrHands.KeyPinch`, `KeyPinchAt`, `GripForKeyPinch`). The hand's thumb used to have only "on the
+controller" and "thumbs up". For the key, the index is bent (0.85), the other fingers tucked in, and the thumb's four
+angles are found by a small search on the hand model when it loads: its pad 19 mm from the side of the bent index's
+middle bone (a finger, the 3.5 mm bow and a thumb). The key goes between them: its flat across the pinch, its shank
+out along the thumb. While it's in the lock and you hold it, your hand is drawn on the key and turns with it. Self-test
+picture `key-in-hand-close.png`.
+
+**Three positions** (`VrKey.Switch`). The key snaps as you turn your wrist (a click each, a few degrees of give round each
+position) and stays where you leave it:
+
+| Position | Turn, looking into the keyhole | The panel |
+|---|---|---|
+| OFF | centre | dead; the only position the key goes in or comes out |
+| ON | a quarter turn clockwise | works the whole train's doors |
+| CREW | a quarter turn anticlockwise | works only its own car's doors (your pick: single-door access for the crew at terminals and layups) |
+
+The self-test checks: ON is clockwise by the game's own camera; a small turn stays at OFF; past halfway it snaps to CREW;
+at CREW the left OPEN opens only the cab car's left doors; let go, it stays; turned on round through OFF, it snaps to
+ON (the wrist is followed frame by frame, so a turn of more than half a circle in one grip doesn't wrap round).
+
+### 17.19 Third headset test (2026-12-14): turning, the other side's panel, the key in either hand, clicks, screen taps
+
+Your test: z-fighting gone, the key's three positions worked. Asked for: turning your head with the right stick's
+left/right; a door panel on the other side of the cab, for platforms on that side; a skill that makes a 3D panel with
+clickable buttons from any panel's picture; the key held as your own hand would hold it, at either side, with either
+hand, from either hip; a click on every button press; and any other fixes.
+
+**Turning** (`VrRenderer.TurnView`). The right stick's left/right turns the view about your head: a 30-degree snap per
+push (a tick in the hand), released to re-arm. `snapTurn=` in `UserData\Settings\vr.cfg` sets the step; 0 makes it a
+smooth turn (90 degrees a second). It moves the seat's turn (refYaw) and the seat point, so your head stays where it
+is in the cab; hands, the key and the belt all follow. Holding the master controller, that hand's stick still works the
+reverser, as before. Re-centring (sitting down, conductor's post) starts straight again.
+
+**The other side's door panel.** The R142's cab has the door panel on its left wall too, but only as a photo
+(`3D  cab/MDC.png`) on a flat box. A 3D one is built from that photo by `vr-dev/tools/panel_from_photo/build.py`
+(spec `specs/R142-left-door-panel.json`) into the kit (`LeftDoorPanel.csv` + the photo), 4 mm in front of the box:
+chrome bezel tubes with the caps sunk in them, textured from the photo; lamp lenses; the lock barrel; screws. It lines
+up with the right-hand panel (every item within 4 mm of the same height). In vr.xml it's an `<Attach>`, its `<Button>`
+and `<Lamp>` lines lifted from it as from any cab part, and a new `<DoorPanel keyhole= keypart= keyin=>`: the cab now
+has several keyholes (`VrDoorPanel.Locks`). A keyed button belongs to the nearest keyhole on its part
+(`ButtonDef.Lock`), and works only with the key turned in that keyhole (`VrKey.OnAt`). Same layout as the right
+panel: looking at it, the left column works the left doors. The R142A, Apex and R211A have no left panel yet.
+
+**The skill** (`~/.claude/skills/panel-from-photo/SKILL.md`): the steps to make such a panel from any picture:
+`find_texture.py` finds where a picture sits in a cab model (its frame and scale), `grid.py` grids the photo to read
+the items' pixels, the spec, `build.py --overlay` to check the picks, `build.py` for the model and the vr.xml lines,
+and the self-test's pictures to check it reads the right way round. Its pitfalls are the ones met here: the side a
+photo reads from is up x right in a cab model; a cap must be the deepest thing inside its cut (hence the bezel tubes);
+models stretch photos (build with one scale and fill the plate).
+
+**The key, either hand, either hip** (`VrKey`). It starts on the right hip. Grip it with either hand; grip it with the
+other hand to pass it over; let go away from a keyhole and it clips on at the hip nearer your hand. Each hand pinches
+it its own way (the left a mirror image). In a lock, the hand drawn on the key puts its thumb on whichever face of the
+bow turns the drawn hand nearest to how your real hand is turned when you take hold, so a right hand on the right
+wall looks like your right hand, and the same on the left.
+
+**Clicks.** Every button clicks as it goes in, and a lighter click as it springs back, from where it is in the cab:
+`Data/VrKit/Common/ButtonPress.wav` and `ButtonRelease.wav`, synthesised by `vr-dev/tools/make_button_clicks.py`
+(no recordings to licence). The pitch varies a little each press. The key clacks (the press, deeper) going in and at
+each position.
+
+**Screen taps froze the game** (found in your log). Tapping a cab screen to change it ran the game's own
+`ChangeCarSection(forceChange)` (as its mouse code does), which hides and re-shows every object of the cab and sets up
+every state of each again: 250 ms frames, managed memory 2.8 to 4.7 GB in ten seconds, and once a 2.9-second stall. In
+VR a screen change now hides the old screen's objects and shows the new one's (`VrCabTouch.SwitchScreen`): 0.5 ms, no
+garbage collections (logged as "screen 0 to 3 in 0.52 ms").
+
+**Your run's frame rate** (before these fixes): after the first two minutes (the Link connection settling: frames
+waiting a whole extra refresh on the headset), mostly 71.x fps; the dips were the screen taps above.
+
+**After trying it (same day)**: the left panel's buttons didn't work. Each lifted cap was a part named
+"vr-lift:" + the button's name, and buttons find their cap by that name: the left panel's "left OPEN", "SHUTTLE" ...
+found the right panel's caps, so they answered on the other wall (the log showed a right-panel press firing both). Caps
+are now named with their control number too (`VrCabLift.LiftName`), and the self-test checks no two buttons share a
+place. The key's positions now match the lock's three dots (RUN, ON, TERM, 45 degrees apart; `VrKey.Step`): OFF at
+the top dot, ON the right one, CREW the left one; it goes in only at OFF, pointing at the top dot. CLOSE now plays
+"Stand clear of the closing doors, please" (the train's own recording: vr.xml `<Doors announce=>`, Charlie's
+`Programs/Sounds/Misc/Charlie/DoorsClosing.flac` on the R142, `Sounds/Stand Clear.wav` on the R142A and Apex), then the
+chime, then closes. In conductor mode the T/O now goes once the doors have been shut 6 s (`VrConductor.AutoGo`) even
+without the two-long-buzz signal (the signal still sends it at once; buzzing holds it): the train had waited for ever
+when the key was out and the buzzer dead. Walking speed tops out at 2 m/s (it had been raised to 5 by mistake, with
+Y + left stick); the saved setting was put back to 1.25.
+
+**Self-test**: all eight trains and conductor mode pass, but the R211A's known walk-back. New checks: the second
+panel's keyhole and keyed buttons; the key turned back to OFF and out of the first panel, carried over, into the
+second, ON there (the first off); its left OPEN opens the left doors; every one of its buttons pushed, clicked and
+checked like the right panel's (pictures `doorpanel2-close.png`, `doorpanel2-wide.png`).
+
+## 18. Testing without the headset
+
+- **Mouse-and-keyboard fake hands** drive the same code, so I can test and you can try things without the headset on.
+- **Unit tests**: handle scanner on the real cabs, notch math, press/release points, walk-area derivation,
+  touch-box tests, door panel logic.
+- **A fixed-camera frame-time capture** you can rerun after every change.
+
+## 19. Risks
+
+| Risk | Handling |
+|---|---|
+| Frame rate | Phase 0 measures first; draw distance and render-scale options |
+| Other NTT classes need their own car data and sign assets | Per-class asset work (§12 Phase B); plugin already has per-class subclasses |
+| B Division has no station database in the tool | Write our own B Division data + program builder (§14) |
+| Walk area can't be derived from a cab | `vr.xml` `<WalkArea>` |
+| Accidental button presses | Pointing-finger-only rules (§11b) |
+| Sickness | Head pose 1:1; sway/bob off; comfort vignette; car-relative position |
+| Per-train effort | Kit + patcher; start with four trains |
+| Upstream OpenBVE moves on | Keep our changes small and in one module; rebase regularly |
+
+## 20. Facts on your machine
+
+- **PC**: RTX 3060 Ti, 16 GB RAM, Meta Virtual Monitor driver installed. Visual Studio 2022 and .NET Framework
+  4.8 targeting pack present.
+- **Trains** in `Desktop\OpenBVE\Train`: R32 Phase I/II (3 copies), R42, R46, R62A, R68 (SMEE;
+  `Handle 0` = two handles for R32/R42/R62A, **R46 and R68 = one handle** per you. **Your R68's `train.dat`
+  says `Handle 0` (two handles) though the real car has one, so the train file doesn't match the real cab.**
+  **Decision (your call): train files stay exactly as they are**, so the R68 keeps `Handle 0` and every
+  power and brake setting as it was. The VR layer presents the R68's one physical handle and maps it onto the sim's
+  separate power and brake notches (one hand, both axes), declared in `vr.xml`; nothing in the train changes.), R142 (+ Route System Update, Jerome set), R142A (2), R160 Siemens (2), R211A.
+  Only the **R142 Route System Update** uses touch zones.
+- **Source**: `ref/openbve-src` (shallow clone, commit `5de4eb4`, 2026-12-10). **OBND source not on this machine.**
+
+## 21. Open questions
+
+1. **SMEE brake handle**: how many positions, and what does each do (release, service range, emergency)? Which
+   of your SMEE trains has the most accurate cab model?
+2. **SMEE deadman**: is it a handle, a pedal or a switch? (Hand placement is settled: R32 has MC on the left, BC
+   on the right. Do the R42 and R62A match? R46 and R68 have one handle, so it doesn't apply.)
+3. **TOD functions**: besides the R142's existing screens, what must be added? (Door status by car, faults,
+   trip info, brightness, etc.)
+4. **Sit button**: which button toggles sit/stand? (My suggestion: left thumbstick click.)
+5. **Door panel layout** of each NTT class (photo or list).
+6. **OBND source and permission** to change it? If not, we build on upstream and port.
+7. **B Division**: which lettered lines first, and do you have the source for station distances (or do we
+   measure them from your routes)?
+8. **Which train first**: I'd start the spike on the **R142 Route System Update** (has a TOD) and use the
+   **R62A or R42** for the two-handed SMEE test.
+
+### 17.20 The start menu in the headset (2026-12-14)
+
+Asked for after the 3rd headset test: a menu that asks for the train, the route and driver or conductor, in the
+headset. `OpenBve.exe /vr=1` with no `/route` or `/train` (or with `/vrmenu=1`; `bin_release\Start OpenBVE VR.bat`
+does it) starts the headset before anything loads and shows a panel 1.5 m in front of you (`VrMenu`):
+- three columns: the trains (VR-ready ones first, tagged "VR", or "VR + conductor" when the kit has a conductor's
+  panel), the routes (.csv and .rw of the route folder and its subfolders), and Driver / Conductor (Conductor only for a
+  train with a conductor's panel), with Start and Quit;
+- point with either controller (a laser from the fist) and pull the trigger to choose; the stick scrolls the list
+  you point at, or the arrows; either grip puts the panel back in front of you;
+- Start loads the game; the panel then shows what is loading with a bar, until the cab appears (the same session goes
+  on into the game). With no headset, the desktop's own menu comes up instead.
+The last choices and the folders are kept in `UserData\Settings\vrmenu.cfg` (also written by a command-line start, so
+the menu opens on the last train and route). The panel is drawn with System.Drawing and shown as a textured quad with a
+small shader of the menu's own; GL state the game's renderer caches is put back each frame. `/vrmenupreview=file.png`
+writes the panel's picture and quits (to check the layout without a headset).
+
+### 17.21 After the menu's first run (2026-12-14): the laser, two conductor's panels, half-train doors, frame rate
+
+Asked for after starting conductor mode from the menu (R142, Lexington):
+- **The menu's laser** now uses the controller's aim pose (OpenXR `/input/aim/pose`: the pointing ray the Quest's
+  own menus use) instead of the grip pose turned by a guess; the guess stays as a fall-back when no aim pose comes.
+- **Two conductor's panels.** `<Conductor>` in vr.xml takes `<Panel>` children: the R142's right panel (from CabMain)
+  and its left panel (LeftDoorPanel.csv, an `<Attach>`ed object, copied once it is in the cab, before its buttons are
+  lifted out). Each panel works the doors on its own wall's side of the train. The key turns in either panel's
+  keyhole (one key, one panel at a time).
+- **Each column works the cars on its side of you.** Facing a panel, its left column (OPEN, CLOSE, PARTIAL) works the
+  cars to your left, its right column the cars to your right. In the R142, facing the right wall, that means the right
+  column works the cars toward the front. The conductor's own car opens with either column and shuts with whichever
+  CLOSE comes last. CLOSE plays the announcement and warning for its half only; zone lamps light per half
+  (`zone:side:half:car`). In driver mode the panels work as before: left column for the left doors.
+- **PARTIAL CLOSE** (controls 15/16, 55/56 on the R142) shuts one leaf of each doorway it reaches. The train still
+  counts its doors as open. OPEN opens the leaf again, and CLOSE shuts the rest. The game finds a car's leaves by
+  trying its door animations with the doors open and shut, and moves the "plus" leaf at the train's own door speed.
+  For this, each car's door animation now follows that car's own doors (`CarBase.VrOwnDoors`): the R142's
+  `leftdoors`/`rightdoors` otherwise mean "any car's".
+- **Conductor mode doesn't draw the driver's cab**; the front car shows its body like the others, and every car is
+  shown (you look down the train from the post).
+- **Frame rate.** The R142 spends most of a frame updating its cars' animated parts: about 2,000 a car (strip-map
+  dots, signs, lights), about 0.35 µs each, so ~7 ms for 10 cars on the main thread. Now only the car you are in has
+  them, plus the next one when you are within 6 m of that end. The others keep their body, doors, windows, and
+  anything that moves or shows outside (door lights, numbers). Hiding many parts at once is also cheaper: the renderer
+  takes them out of its lists in one pass a frame instead of four list scans each. At the post the train update went
+  from about 10.4 ms to 5.5 ms (13,400 parts down to 5,700), and drawing both eyes takes about 3 ms of CPU. From the
+  driver's seat: 3.2 ms, 4,300 parts.
+- Self-test: both panels made, no cab drawn, zone lamps per half, PARTIAL CLOSE for the cars behind (one leaf in each
+  car behind, none ahead), OPEN after it, CLOSE behind then CLOSE ahead (the far half shuts, then all). All pass on
+  the R142 (driver and conductor), R142A, Apex R142A, R62a and R32 (A line).
+- Conductor's boards on the VR route copies (checked 2026-12-15): the self-test now checks, at the first stop, the
+  route's own board (until then it only pointed at a test board it put up itself). On Lexington VR (Woodlawn) and the A
+  VR (207 St) the board is 0.0 m along the car from the conductor's eye. It is 1.4 m out and 1.4–1.5 m up: it hangs
+  over the platform edge at roof height, above the gap at car 5's cab end. The board is found at the stop, and pointing
+  at it counts. The test now keys the panel on the open doors' wall (the A starts with right-side doors).

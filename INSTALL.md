@@ -1,0 +1,141 @@
+# Installing OpenBVE VR
+
+OpenBVE VR is built from source for now (there's no download yet). This takes about 15 minutes the first time.
+
+## What you need
+
+- **Windows 10 or 11, 64-bit**, with a graphics card that runs PC-VR. It was built on an RTX 3060 Ti with 16 GB RAM;
+  slower cards may not hold 72 fps.
+- **A PC-VR headset with OpenXR.** It is made and tested on a **Meta Quest 2** over **Quest Link** (cable or Air Link).
+  Virtual Desktop or SteamVR should work too, since it only uses standard OpenXR, but they haven't been tested.
+- **Touch controllers.** Hand tracking isn't supported yet.
+- **Visual Studio 2022** (Community is fine) or the free **Build Tools for Visual Studio 2022**, with the
+  **.NET desktop build tools** workload and the **.NET Framework 4.8 targeting pack**.
+- **Git**, to download the source.
+- **OpenBVE trains and routes.** None are included: they belong to their authors. The VR kits are made for these
+  NYC Subway trains, and a kit is picked by the train's **exact folder name**:
+
+  | Train folder | Cab type | What works |
+  |---|---|---|
+  | `R142 Route System Update v1.0.1` | NTT | everything: handle, TOD, buttons, both door panels, key, conductor mode |
+  | `R142A (Pre-2020)` | NTT | handle, TOD, buttons, door panel, key |
+  | `2025 Kawasaki R142A by Apex` | NTT | handle, TOD, buttons, door panel, key |
+  | `Kawasaki R211A 2025` | NTT | handle, TOD, buttons, door panel, key |
+  | `1989-1994 R32 Phase II`, `1994-1996 R32 Phase II`, `2007-2010 R32 Phase I` | SMEE | two-handed driving, horn cord, buttons |
+  | `1994 - 2001  R62a [Lenox Set]` | SMEE | handles, buttons |
+
+  Any other train with a **3D cab** still loads in VR: you can look around, walk the train and use your hands. But its
+  handles and buttons only work if it has a kit (see [DESIGN.md](DESIGN.md) for how to make one). Trains with only a
+  2D panel have nothing to touch.
+
+## 1. Get the source and build it
+
+Open PowerShell in the folder where you want the source:
+
+```powershell
+git clone https://github.com/<owner>/OpenBVE-VR.git
+```
+```powershell
+cd OpenBVE-VR
+```
+
+Build it. Use the MSBuild that came with Visual Studio; this is its default path for the Build Tools:
+
+```powershell
+& "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe" OpenBVE.sln -p:Configuration=Release "-p:Platform=Any CPU" -m -v:minimal -nologo
+```
+
+With Visual Studio Community, the path has `Community` in place of `BuildTools`. Or open `OpenBVE.sln` in Visual
+Studio, pick **Release**, and use **Build → Build Solution**.
+
+The game ends up in **`bin_release\`** (`OpenBve.exe`), with the VR kits in `bin_release\Data\VrKit\`.
+
+## 2. One file to copy (R142 only)
+
+The R142's second door panel (on the left wall) is made from the R142's own panel picture. That picture belongs to the
+train's creator, so it isn't in this repo. Copy it from your own copy of the train (change the first path to where your
+trains are):
+
+```powershell
+Copy-Item "C:\path\to\OpenBVE\Train\R142 Route System Update v1.0.1\3D  cab\MDC.png" "bin_release\Data\VrKit\R142 Route System Update v1.0.1\LeftDoorPanel.png"
+```
+
+Without it the left panel still works, but it is blank grey.
+
+## 3. Tell the start menu where your trains and routes are
+
+Create `bin_release\UserData\Settings\vrmenu.cfg` with your two folders (change the paths):
+
+```
+trainFolder=C:\path\to\OpenBVE\Train
+routeFolder=C:\path\to\OpenBVE\Railway\Route
+```
+
+The menu remembers your last train, route and mode in this file from then on. If you skip this step, it uses
+OpenBVE's own default folders.
+
+## 4. Set up the headset
+
+1. Install the **Meta Quest Link** app on the PC, connect the Quest (cable or Air Link) and start Link.
+2. In the Link app: **Settings → General → OpenXR Runtime → Set Meta Quest Link as active**. If you use SteamVR or
+   Virtual Desktop instead, make that the active OpenXR runtime.
+
+## 5. Play
+
+Double-click **`Start OpenBVE VR.bat`** in the repo folder, or run `bin_release\OpenBve.exe /vr=1`, then put the
+headset on.
+
+- **The start menu** appears in front of you. Point with either controller and pull the trigger to choose a
+  **train**, a **route**, and **Driver** or **Conductor** (Conductor is only offered for trains with a conductor's
+  panel). Then press **Start**. The thumbstick scrolls a list; the grip brings the panel back in front of you.
+- To skip the menu, give the route and train on the command line:
+  `OpenBve.exe /vr=1 "/route=C:\…\route.csv" "/train=C:\…\TrainFolder"`, and add `/vrrole=conductor` for conductor
+  mode.
+
+### Controls (Quest Touch)
+
+| Do this | To |
+|---|---|
+| **Grip** near a handle | take hold of it; push and pull to drive (NTT: forward = power, back = brake) |
+| **Index finger off the trigger** | point; push buttons and touch the TOD with your fingertip |
+| **Grip** at your hip | take the door key; turn it in a door panel's keyhole (OFF / ON / CREW) |
+| **Left stick** | walk (standing up) |
+| **Hold left stick click (0.6 s)** | sit in the driver's seat / stand up |
+| **Right stick left / right** | snap turn (30°) |
+| **Right stick up / down** | raise or lower your view |
+| **Hold Y + right stick** | player size (how big the train feels); saved |
+| **Hold Y + left stick** | walking speed; saved |
+| **Grip a side window** and pull | open it; lean out |
+| **Point at the zebra board** (conductor) | acknowledge it at a stop |
+
+**Conductor mode:** you start at the conductor's post in car 5 with the key on your belt. Turn the key to ON in a door
+panel, and use OPEN / CLOSE. Facing the panel, the left column works the cars to your left and the right column the
+cars to your right. PARTIAL CLOSE shuts one leaf of each doorway. Give the ready signal with the BUZZER (two long). The
+train operator leaves once the doors are shut and you've signalled, or 6 s later.
+
+### Settings
+
+`bin_release\UserData\Settings\vr.cfg` (written when you change things in the headset):
+
+| Key | What | Default |
+|---|---|---|
+| `playerSize` | your size relative to the train (smaller = train feels bigger) | 0.90 |
+| `walkSpeed` | walking speed, m/s (0.2–2) | 1.25 |
+| `snapTurn` | degrees per snap turn; 0 = smooth turning | 30 |
+| `farScenery` | how far scenery is drawn, m (0 = OpenBVE's own distance) | 350 |
+
+Command-line extras: `/vrmsaa=N` (anti-aliasing samples, default 4), `/vrstats=0` (hide the frame-time numbers),
+`/vrmirror=N` (copy the view to the desktop window every Nth frame, default 3; 0 = never).
+
+## Troubleshooting
+
+- **The game opens on the desktop, not in the headset.** Link isn't running or isn't the active OpenXR runtime (step 4).
+  The log says why: `bin_release\UserData\Settings\log.txt`, lines starting `VR:`.
+- **Choppy or juddering.** Look in the log for `VR stats (10 s)` lines: fps and missed frames. Lower `/vrmsaa`, turn off
+  Air Link's high bitrate, or close other GPU-heavy programs. Conductor mode draws the whole train, so it is the
+  heaviest.
+- **A train's handles or buttons don't work.** Its folder name must match a kit folder in `bin_release\Data\VrKit\`
+  exactly, spaces included.
+- **The R142's left door panel is grey.** Do step 2.
+- **Check everything without the headset:** `bin_release\OpenBve.exe /vrselftest=1 "/route=…" "/train=…"` runs an
+  automatic test on the desktop and writes `VR self-test: ok/FAIL` lines to the log.

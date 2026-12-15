@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenBVE VR kit for the 1994-1996 R32 Phase II (SMEE, step 12). Nothing in the train's own folder is changed. DESIGN §17.16.
+     The master controller, brake handle and reverser key are found by the handle scanner (step 6); the key is pinched. -->
+<VrCab version="1" division="B">
+  <!-- The horn is a pull cord over the windscreen (3D Cab/Cab.b3d, picture HornCord.png): take its handle and pull it
+       down; it blows while it's down and springs back up when you let go. -->
+  <Cord control="40" name="horn cord" from="3D Cab/Cab.b3d" texture="HornCord.png" travel="0.035" action="Command:HornPrimary" />
+  <!-- The panel on the cab's left wall (a photo, ControlPanel.png): BUZZER signals the conductor (the train's buzzer
+       sound, held while pushed). The rest are pushable but do nothing yet: the sim has no cab-light, energy, main-light or
+       HVAC controls. The two toggles (CAB LIGHT, ENERGY CONS.) are left as they are. -->
+  <Button control="10" name="BUZZER"              from="3D Cab/Cab.b3d" at="0.5910,2.7487,8.7484" radius="0.012" push="-1,0,0" travel="0.003" action="Command:HornSecondary" mode="hold" />
+  <Button control="11" name="RESET"               from="3D Cab/Cab.b3d" at="0.5910,2.7487,8.8040" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
+  <Button control="12" name="MAIN LIGHT ON"       from="3D Cab/Cab.b3d" at="0.5910,2.5577,8.7484" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
+  <Button control="13" name="MAIN LIGHT OFF"      from="3D Cab/Cab.b3d" at="0.5910,2.5577,8.8040" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
+  <Button control="14" name="HVAC ON"             from="3D Cab/Cab.b3d" at="0.5910,2.4857,8.7484" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
+  <Button control="15" name="HVAC OFF"            from="3D Cab/Cab.b3d" at="0.5910,2.4857,8.8040" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
+</VrCab>

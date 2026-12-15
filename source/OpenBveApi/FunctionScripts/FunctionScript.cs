@@ -805,6 +805,13 @@ namespace OpenBveApi.FunctionScripting
 							if (n >= InstructionSet.Length) Array.Resize(ref InstructionSet, InstructionSet.Length << 1);
 							InstructionSet[n] = Instructions.SafetyPluginState;
 							n++; break;
+						case "vrcontrol":
+						case "vrstate":
+							// OpenBVE VR: a VR control's position (pushed-in depth 0-1, switch position) or a VR system's output
+							if (s < 1) throw new InvalidOperationException(Arguments[i] + " requires at least 1 argument on the stack in function script " + Expression);
+							if (n >= InstructionSet.Length) Array.Resize(ref InstructionSet, InstructionSet.Length << 1);
+							InstructionSet[n] = Arguments[i] == "vrcontrol" ? Instructions.VrControl : Instructions.VrState;
+							n++; break;
 							// train: timetable
 						case "timetable":
 							if (n >= InstructionSet.Length) Array.Resize(ref InstructionSet, InstructionSet.Length << 1);

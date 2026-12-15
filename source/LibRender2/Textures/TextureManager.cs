@@ -29,6 +29,13 @@ namespace LibRender2.Textures
 		/// <summary>Total time spent decoding texture files, in milliseconds.</summary>
 		public static long TextureDecodeTime;
 
+		/// <summary>OpenBVE VR: when above 0, every texture loads with trilinear mipmaps, this much anisotropic filtering and
+		/// a small negative mip bias, whatever the quality options say. The headset sees the cab's small text (the TOD)
+		/// at an angle and close up, where the desktop's bilinear setting blurs it. The saved options don't change.</summary>
+		public static int VrAnisotropy;
+		/// <summary>OpenBVE VR: mip level bias used with VrAnisotropy (negative = sharper).</summary>
+		public static float VrLodBias = -0.5f;
+
 		/// <summary>Number of texture upload requests handled.</summary>
 		public static long UploadCount;
 
@@ -276,6 +283,11 @@ namespace LibRender2.Textures
 
 		private bool LoadTextureInternal(ref Texture handle, OpenGlTextureWrapMode wrap, int currentTicks, InterpolationMode Interpolation, int AnisotropicFilteringLevel)
 		{
+			if (VrAnisotropy > 0)
+			{
+				Interpolation = InterpolationMode.AnisotropicFiltering;
+				AnisotropicFilteringLevel = VrAnisotropy;
+			}
 			Texture texture = null;
 			//Don't try to load a texture to a null handle, this is a seriously bad idea....
 			if (handle == null || handle.OpenGlTextures == null)
@@ -628,6 +640,10 @@ namespace LibRender2.Textures
 					if (Interpolation == InterpolationMode.AnisotropicFiltering && AnisotropicFilteringLevel > 0)
 					{
 						GL.TexParameter(TextureTarget.Texture2D, (TextureParameterName)ExtTextureFilterAnisotropic.TextureMaxAnisotropyExt, AnisotropicFilteringLevel);
+					}
+					if (VrAnisotropy > 0 && VrLodBias != 0)
+					{
+						GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureLodBias, VrLodBias);
 					}
 					
 					if (handle.Transparency == TextureTransparencyType.Opaque)
