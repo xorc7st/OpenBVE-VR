@@ -39,7 +39,14 @@ git clone https://github.com/xorc7st/OpenBVE-VR.git
 cd OpenBVE-VR
 ```
 
-Build it. Use the MSBuild that came with Visual Studio; this is its default path for the Build Tools:
+Download the NuGet packages OpenBVE uses (the first time only; it needs the internet). Use the MSBuild that came
+with Visual Studio; this is its default path for the Build Tools:
+
+```powershell
+& "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe" OpenBVE.sln -t:Restore -p:RestorePackagesConfig=true -v:minimal -nologo
+```
+
+Then build it:
 
 ```powershell
 & "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe" OpenBVE.sln -p:Configuration=Release "-p:Platform=Any CPU" -m -v:minimal -nologo
