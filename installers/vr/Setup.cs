@@ -28,14 +28,14 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("OpenBVE VR Setup")]
 [assembly: AssemblyProduct("OpenBVE VR")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 namespace OpenBveVrSetup
 {
 	internal static class Program
 	{
 		internal const string Product = "OpenBVE VR";
-		internal const string Version = "1.0.0";
+		internal const string Version = "1.0.1";
 		internal const string R142 = "R142 Route System Update v1.0.1";
 
 		[STAThread]
@@ -647,6 +647,7 @@ namespace OpenBveVrSetup
 				catch (Exception ex) { error = ex.Message; }
 			}
 			Version latest = Parse(tag);
+			Log(here, "installed " + installed + ", latest " + (tag ?? "?") + (zip == null ? "" : " (" + zip + ")") + (error == null ? "" : ", check failed: " + error) + (check ? "" : ", check off (update.cfg)"));
 			int code = 0;
 			if (latest != null && zip != null && latest > installed)
 			{
@@ -667,6 +668,11 @@ namespace OpenBveVrSetup
 				Process.Start(new ProcessStartInfo(Path.Combine(here, "OpenBve.exe"), "/vr=1") { WorkingDirectory = here });
 			}
 			return code;
+		}
+
+		internal static void Log(string here, string line)
+		{
+			try { File.AppendAllText(Path.Combine(here, @"UserData\Settings\update.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + "\r\n"); } catch { }
 		}
 
 		internal static Version Installed(string here)
@@ -808,12 +814,14 @@ namespace OpenBveVrSetup
 			}
 			try { Directory.Delete(work, true); } catch { }
 			Ok = true;
+			Updater.Log(here, "updated to " + version);
 			if (tell) MessageBox.Show(this, "OpenBVE VR is now " + version + ".", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
 			Close();
 		}
 
 		private void Fail(string why)
 		{
+			Updater.Log(here, "update failed: " + why);
 			MessageBox.Show(this, "The update didn't work, so nothing was changed that would stop the game from running:\n\n" + why + "\n\nYou can also download it from github.com/xorc7st/OpenBVE-VR/releases.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			Close();
 		}
