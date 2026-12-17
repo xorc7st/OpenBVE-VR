@@ -10,6 +10,7 @@ namespace OpenBveVr
 	{
 		internal const int InstanceCreateInfo = 3;
 		internal const int SystemGetInfo = 4;
+		internal const int SystemProperties = 5;
 		internal const int ViewLocateInfo = 6;
 		internal const int View = 7;
 		internal const int SessionCreateInfo = 8;
@@ -51,6 +52,9 @@ namespace OpenBveVr
 		internal const int GraphicsBindingOpenGLWin32KHR = 1000023000;
 		internal const int SwapchainImageOpenGLKHR = 1000023004;
 		internal const int GraphicsRequirementsOpenGLKHR = 1000023005;
+		internal const int GraphicsBindingD3D11KHR = 1000027000;
+		internal const int SwapchainImageD3D11KHR = 1000027001;
+		internal const int GraphicsRequirementsD3D11KHR = 1000027002;
 	}
 
 	internal enum XrSessionState
@@ -72,6 +76,7 @@ namespace OpenBveVr
 		internal const long InfiniteDuration = 0x7fffffffffffffff;
 		internal const int EventUnavailable = 4;
 		internal const string OpenGLExtension = "XR_KHR_opengl_enable";
+		internal const string D3D11Extension = "XR_KHR_D3D11_enable";
 		internal const int ActionTypeBoolean = 1;
 		internal const int ActionTypeFloat = 2;
 		internal const int ActionTypeVector2f = 3;
@@ -139,6 +144,44 @@ namespace OpenBveVr
 		internal IntPtr next;
 		internal ulong minApiVersionSupported;
 		internal ulong maxApiVersionSupported;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal unsafe struct XrSystemProperties
+	{
+		internal int type;
+		internal IntPtr next;
+		internal ulong systemId;
+		internal uint vendorId;
+		internal fixed byte systemName[256];
+		internal uint maxSwapchainImageHeight, maxSwapchainImageWidth, maxLayerCount;
+		internal uint orientationTracking, positionTracking;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal struct XrGraphicsRequirementsD3D11KHR
+	{
+		internal int type;
+		internal IntPtr next;
+		/// <summary>The adapter's LUID (low part, then high part).</summary>
+		internal long adapterLuid;
+		internal int minFeatureLevel;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal struct XrGraphicsBindingD3D11KHR
+	{
+		internal int type;
+		internal IntPtr next;
+		internal IntPtr device;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal struct XrSwapchainImageD3D11KHR
+	{
+		internal int type;
+		internal IntPtr next;
+		internal IntPtr texture;
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -513,6 +556,7 @@ namespace OpenBveVr
 		[DllImport(Lib)] internal static extern int xrGetInstanceProcAddr(ulong instance, [MarshalAs(UnmanagedType.LPStr)] string name, out IntPtr function);
 		[DllImport(Lib)] internal static extern int xrResultToString(ulong instance, int result, byte* buffer);
 		[DllImport(Lib)] internal static extern int xrGetSystem(ulong instance, ref XrSystemGetInfo info, out ulong systemId);
+		[DllImport(Lib)] internal static extern int xrGetSystemProperties(ulong instance, ulong systemId, ref XrSystemProperties properties);
 		[DllImport(Lib)] internal static extern int xrEnumerateViewConfigurationViews(ulong instance, ulong systemId, int viewConfigurationType, uint capacity, out uint count, XrViewConfigurationView* views);
 		[DllImport(Lib)] internal static extern int xrCreateSession(ulong instance, ref XrSessionCreateInfo info, out ulong session);
 		[DllImport(Lib)] internal static extern int xrDestroySession(ulong session);
@@ -524,6 +568,7 @@ namespace OpenBveVr
 		[DllImport(Lib)] internal static extern int xrCreateSwapchain(ulong session, ref XrSwapchainCreateInfo info, out ulong swapchain);
 		[DllImport(Lib)] internal static extern int xrDestroySwapchain(ulong swapchain);
 		[DllImport(Lib)] internal static extern int xrEnumerateSwapchainImages(ulong swapchain, uint capacity, out uint count, XrSwapchainImageOpenGLKHR* images);
+		[DllImport(Lib, EntryPoint = "xrEnumerateSwapchainImages")] internal static extern int xrEnumerateSwapchainImagesD3D11(ulong swapchain, uint capacity, out uint count, XrSwapchainImageD3D11KHR* images);
 		[DllImport(Lib)] internal static extern int xrAcquireSwapchainImage(ulong swapchain, ref XrBaseInfo info, out uint index);
 		[DllImport(Lib)] internal static extern int xrWaitSwapchainImage(ulong swapchain, ref XrSwapchainImageWaitInfo info);
 		[DllImport(Lib)] internal static extern int xrReleaseSwapchainImage(ulong swapchain, ref XrBaseInfo info);
@@ -552,6 +597,9 @@ namespace OpenBveVr
 		/// <summary>xrGetOpenGLGraphicsRequirementsKHR is an extension function, so it is looked up at run time.</summary>
 		[UnmanagedFunctionPointer(CallingConvention.Winapi)]
 		internal delegate int GetOpenGLGraphicsRequirementsKHR(ulong instance, ulong systemId, ref XrGraphicsRequirementsOpenGLKHR requirements);
+
+		[UnmanagedFunctionPointer(CallingConvention.Winapi)]
+		internal delegate int GetD3D11GraphicsRequirementsKHR(ulong instance, ulong systemId, ref XrGraphicsRequirementsD3D11KHR requirements);
 
 		internal static string VersionString(ulong v) => $"{v >> 48}.{(v >> 32) & 0xffff}.{v & 0xffffffff}";
 

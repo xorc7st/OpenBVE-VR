@@ -69,6 +69,9 @@ namespace OpenBve.Graphics
 
 		/// <summary>Self-test only: overrides the right hand's fingertip (pointing).</summary>
 		internal static Vector3? FakeTip;
+		/// <summary>Self-test only: when set, FakeTip is in this car's frame and follows it, as a real hand does (the
+		/// camera, and so the hands, ride with the car; a stopped train shuffles a little each frame: DESIGN §17.25).</summary>
+		internal static CarBase FakeTipCar;
 		/// <summary>How far each hand was pushed back this frame so it stops at a button's bottom (world, metres).</summary>
 		internal static readonly Vector3[] HandStop = new Vector3[2];
 
@@ -99,7 +102,7 @@ namespace OpenBve.Graphics
 				if (FakeTip != null)
 				{
 					shown = pointing[h] = h == 1;
-					tips[h] = FakeTip.Value;
+					tips[h] = FakeTipCar != null ? VrWalk.FromCar(FakeTipCar, FakeTip.Value) : FakeTip.Value;
 				}
 				pointing[h] &= shown && live;
 			}
@@ -293,7 +296,9 @@ namespace OpenBve.Graphics
 			if (b.Def.Keyed && !VrKey.OnAt(b.Def.Lock)) down = false;
 			if (down != b.CommandDown)
 			{
-				if (b.Def.Command != OpenBveApi.Interface.Translations.Command.None) VrCabControls.Set(b.Def.Command, down);
+				// The conductor's BUZZER only signals the T/O (VrConductor sounds it): the driver's button's command is the
+				// train's own secondary horn, which on the R142A is its "stand clear" recording (DESIGN §17.25).
+				if (b.Def.Command != OpenBveApi.Interface.Translations.Command.None && !b.Def.Signal) VrCabControls.Set(b.Def.Command, down);
 				if (b.Def.Signal) VrConductor.Buzzer(train, down);
 				b.CommandDown = down;
 			}

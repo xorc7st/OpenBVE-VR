@@ -6,7 +6,7 @@ description: Turn a picture of a cab panel into a 3D panel with working, clickab
 # Panel from a photo (OpenBVE VR)
 
 Builds, from one picture of a panel, a CSV model (the photo on a plate, chrome bezels with caps textured from the
-photo, lamp lenses, a lock barrel, screw heads) and the vr.xml lines that make each item work in the headset. The
+photo, lamp lenses, screw heads; the game models the key switch itself) and the vr.xml lines that make each item work in the headset. The
 game lifts each cap and lens out of the model at load, so they move, click, light and need the door key exactly like
 the train's own modelled panels. docs/DESIGN-LOG.md §17.19 has the background.
 
@@ -50,8 +50,9 @@ accuracy of 2-3 px is plenty. Per item:
 - **button**: the cap's centre and radius (`r_px`: the cap itself, inside the chrome), the bezel's outer radius
   (`bezel_px`).
 - **lamp**: centre and radius of the lens.
-- **keyhole**: the slot's centre (`px`, where the key goes in), the lock plate's box (`plate_px`), the round barrel's
-  centre and radius (`disc_px`, `disc_r_px`).
+- **keyhole**: the slot's centre (`px`, where the key goes in). The game puts its modelled key switch there
+  (VrKeySwitch, DESIGN §17.26); give the vr.xml line `lockplate=` (the painted plate's side in metres) if the painted
+  switch is bigger than 55 mm. `plate_px`/`disc_px`/`disc_r_px` are only used with `"model": true` (the old flat disc).
 - **screw**: centre and radius (optional; it adds a lot of the look).
 Read the labels too: they name the items (`name`) and say what each does (`action`).
 

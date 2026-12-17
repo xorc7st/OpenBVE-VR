@@ -2,7 +2,7 @@
 
 Builds a 3D, clickable cab panel from a photo of it, for OpenBVE VR (DESIGN §17.19):
   - a CSV model (OpenBVE's CSV object format) in the cab's own coordinates: the photo on a flat plate, raised button
-    caps in chrome bezels, lamp lenses, a lock barrel round the keyhole and screw heads, each cap and lens textured
+    caps in chrome bezels, lamp lenses, screw heads (the key switch is modelled by the game), each cap and lens textured
     with its own patch of the photo so it looks as the photo does;
   - the lines for the train's vr.xml: an <Attach> for the model, a <Button> or <Lamp> for each item (lifted out of the
     model by the game at load, so they move and light), and a <DoorPanel> for the keyhole;
@@ -311,12 +311,15 @@ def build(spec, overlay=None):
                 it['control'], it['name'], os.path.basename(out), fmt(at), r * 1.05, fmt(push), it.get('light', ''), col[0], col[1], col[2]))
             report.append((it['name'], at))
         elif k == 'keyhole':
-            x0, y0, x1, y1 = it['plate_px']
-            box_on(csv, fr, tex, x0, y0, x1, y1, 0.0, 0.003, [150, 150, 150])
-            dx, dy = it.get('disc_px', it['px'])
-            dr = it.get('disc_r_px', min(x1 - x0, y1 - y0) * 0.45) * fr.s
-            disc(csv, fr, tex, dx, dy, dr, 0.004, 0.003, [140, 140, 140])
-            hole = fr.p(a, b, 0.007)
+            # the game models the key switch on every keyhole (VrKeySwitch, DESIGN §17.26): here only with "model": true,
+            # the old photo-textured plate and disc
+            if it.get('model'):
+                x0, y0, x1, y1 = it['plate_px']
+                box_on(csv, fr, tex, x0, y0, x1, y1, 0.0, 0.003, [150, 150, 150])
+                dx, dy = it.get('disc_px', it['px'])
+                dr = it.get('disc_r_px', min(x1 - x0, y1 - y0) * 0.45) * fr.s
+                disc(csv, fr, tex, dx, dy, dr, 0.004, 0.003, [140, 140, 140])
+            hole = fr.p(a, b, 0.007 if it.get('model') else 0.0)
             xml.append('<DoorPanel name="%s" keyhole="%s" keypart="%s" keyin="%s" keyreach="%.2f" />' % (
                 it.get('name', 'door panel'), fmt(hole), os.path.basename(out), fmt(push), it.get('reach', 0.2)))
             report.append(('keyhole', hole))

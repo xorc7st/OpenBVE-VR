@@ -1,7 +1,10 @@
 // OpenBVE VR: one OpenXR session on top of OpenBVE's OpenGL context.
 // It owns the instance, the session, the LOCAL space, one swapchain per eye and the frame loop.
+// The runtime gets the eyes as OpenGL images when it takes OpenGL (Meta's, SteamVR's), else as Direct3D 11 images
+// through D3D11Bridge (Windows Mixed Reality's own runtime, Virtual Desktop's VDXR) (DESIGN §17.23).
 // It knows nothing about trains or routes: the game asks it for eye poses and gets a framebuffer per eye.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
@@ -27,7 +30,20 @@ namespace OpenBveVr
 			internal int MsaaFbo;
 			internal int MsaaColor;
 			internal int MsaaDepth;
+			/// <summary>Direct3D 11 runtimes: the swapchain's images (ID3D11Texture2D), the eye's own OpenGL colour
+			/// texture (in TargetFbo) and the texture shared with Direct3D it is copied through.</summary>
+			internal IntPtr[] D3DImages;
+			internal int ColorTex;
+			internal D3D11Bridge.SharedTexture Shared;
 		}
+
+		private D3D11Bridge d3d;
+		/// <summary>The OpenGL format the eyes are drawn in (the swapchain's own with OpenGL; RGBA8 with Direct3D 11).</summary>
+		private long glColorFormat;
+		/// <summary>How the eyes reach the runtime: "OpenGL" or "Direct3D 11".</summary>
+		public string GraphicsApi { get; private set; } = "OpenGL";
+		/// <summary>The OpenXR extensions enabled on the instance.</summary>
+		internal readonly HashSet<string> EnabledExtensions = new HashSet<string>();
 
 		private readonly LogFunction log;
 		private ulong instance;
@@ -48,6 +64,8 @@ namespace OpenBveVr
 		private readonly bool[] gpuQueryPending = new bool[3];
 		private int gpuQueryIndex;
 
+		/// <summary>The headset's name as the runtime gives it, e.g. "Oculus Quest2" or "Index".</summary>
+		public string SystemName { get; private set; } = "";
 		/// <summary>The runtime's name and version, e.g. "Oculus 1.112.0".</summary>
 		public string RuntimeName { get; private set; } = "";
 		/// <summary>The session state the runtime last reported.</summary>
@@ -87,7 +105,8 @@ namespace OpenBveVr
 		/// <param name="hglrc">The current OpenGL context.</param>
 		/// <param name="msaa">Requested MSAA samples per eye (0, 2, 4 or 8).</param>
 		/// <param name="log">Where to write log lines.</param>
-		public static VrSession Create(IntPtr hdc, IntPtr hglrc, int msaa, LogFunction log)
+		/// <param name="graphics">"auto" (OpenGL when the runtime takes it, else Direct3D 11), "opengl" or "d3d11".</param>
+		public static VrSession Create(IntPtr hdc, IntPtr hglrc, int msaa, LogFunction log, string graphics = "auto")
 		{
 			if (IntPtr.Size != 8)
 			{
@@ -97,7 +116,7 @@ namespace OpenBveVr
 			VrSession s = new VrSession(log);
 			try
 			{
-				if (s.Initialize(hdc, hglrc, msaa))
+				if (s.Initialize(hdc, hglrc, msaa, (graphics ?? "auto").Trim().ToLowerInvariant()))
 				{
 					return s;
 				}
@@ -134,15 +153,15 @@ namespace OpenBveVr
 			return result.ToString();
 		}
 
-		private bool Initialize(IntPtr hdc, IntPtr hglrc, int msaa)
+		private bool Initialize(IntPtr hdc, IntPtr hglrc, int msaa, string graphics)
 		{
-			// 1. The runtime must offer OpenGL.
+			// 1. The runtime must take OpenGL, or Direct3D 11 (drawn with OpenGL and handed over through D3D11Bridge).
 			if (!Check(Xr.xrEnumerateInstanceExtensionProperties(IntPtr.Zero, 0, out uint extensionCount, null), "listing extensions"))
 			{
 				return false;
 			}
 			XrExtensionProperties[] extensions = new XrExtensionProperties[extensionCount];
-			bool hasOpenGl = false;
+			HashSet<string> available = new HashSet<string>();
 			fixed (XrExtensionProperties* p = extensions)
 			{
 				for (int i = 0; i < extensionCount; i++)
@@ -155,28 +174,59 @@ namespace OpenBveVr
 				}
 				for (int i = 0; i < extensionCount; i++)
 				{
-					if (Xr.ReadString(p[i].extensionName, 128) == XrConst.OpenGLExtension)
-					{
-						hasOpenGl = true;
-					}
+					available.Add(Xr.ReadString(p[i].extensionName, 128));
 				}
 			}
-			if (!hasOpenGl)
+			bool hasOpenGl = available.Contains(XrConst.OpenGLExtension), hasD3D11 = available.Contains(XrConst.D3D11Extension);
+			bool useD3D;
+			if (graphics == "d3d11" || graphics == "direct3d" || graphics == "d3d")
 			{
-				log("VR: the OpenXR runtime does not support OpenGL (" + XrConst.OpenGLExtension + ").");
-				return false;
+				useD3D = hasD3D11;
+				if (!hasD3D11)
+				{
+					log("VR: vr.cfg asks for Direct3D 11, but the OpenXR runtime doesn't take it.");
+					return false;
+				}
 			}
+			else if (graphics == "opengl" || graphics == "gl")
+			{
+				useD3D = false;
+				if (!hasOpenGl)
+				{
+					log("VR: vr.cfg asks for OpenGL, but the OpenXR runtime doesn't take it.");
+					return false;
+				}
+			}
+			else
+			{
+				useD3D = !hasOpenGl && hasD3D11;
+				if (!hasOpenGl && !hasD3D11)
+				{
+					log("VR: the OpenXR runtime takes neither OpenGL nor Direct3D 11. Set SteamVR or your headset's own PC app as the OpenXR runtime.");
+					return false;
+				}
+			}
+			GraphicsApi = useD3D ? "Direct3D 11" : "OpenGL";
 
-			// 2. Instance
-			IntPtr extensionName = Marshal.StringToHGlobalAnsi(XrConst.OpenGLExtension);
-			IntPtr extensionNames = Marshal.AllocHGlobal(IntPtr.Size);
+			// 2. Instance, with the graphics extension and every controller extension the runtime has
+			List<string> enable = new List<string> { useD3D ? XrConst.D3D11Extension : XrConst.OpenGLExtension };
+			foreach (string e in VrInput.ControllerExtensions)
+			{
+				if (available.Contains(e)) enable.Add(e);
+			}
+			IntPtr[] extensionName = new IntPtr[enable.Count];
+			IntPtr extensionNames = Marshal.AllocHGlobal(IntPtr.Size * enable.Count);
 			try
 			{
-				Marshal.WriteIntPtr(extensionNames, extensionName);
+				for (int i = 0; i < enable.Count; i++)
+				{
+					extensionName[i] = Marshal.StringToHGlobalAnsi(enable[i]);
+					Marshal.WriteIntPtr(extensionNames, i * IntPtr.Size, extensionName[i]);
+				}
 				XrInstanceCreateInfo createInfo = new XrInstanceCreateInfo
 				{
 					type = XrType.InstanceCreateInfo,
-					enabledExtensionCount = 1,
+					enabledExtensionCount = (uint)enable.Count,
 					enabledExtensionNames = extensionNames
 				};
 				Xr.WriteString(createInfo.applicationInfo.applicationName, 128, "OpenBVE VR");
@@ -191,21 +241,25 @@ namespace OpenBveVr
 			finally
 			{
 				Marshal.FreeHGlobal(extensionNames);
-				Marshal.FreeHGlobal(extensionName);
+				foreach (IntPtr n in extensionName)
+				{
+					if (n != IntPtr.Zero) Marshal.FreeHGlobal(n);
+				}
 			}
+			foreach (string e in enable) EnabledExtensions.Add(e);
 			XrInstanceProperties properties = new XrInstanceProperties { type = 32 };
 			if (Xr.xrGetInstanceProperties(instance, ref properties) >= 0)
 			{
 				RuntimeName = Xr.ReadString(properties.runtimeName, 128) + " " + Xr.VersionString(properties.runtimeVersion);
 			}
-			log("VR: OpenXR runtime " + RuntimeName);
+			log("VR: OpenXR runtime " + RuntimeName + "; eyes handed over as " + GraphicsApi + "; extensions " + string.Join(", ", enable));
 
 			// 3. Headset
 			XrSystemGetInfo systemInfo = new XrSystemGetInfo { type = XrType.SystemGetInfo, formFactor = XrConst.FormFactorHeadMountedDisplay };
 			int r = Xr.xrGetSystem(instance, ref systemInfo, out systemId);
 			if (r == -35)
 			{
-				log("VR: no headset found. Connect the Quest with Link or Air Link, then start again.");
+				log("VR: no headset found. Connect the headset and start its PC app (Meta Quest Link, SteamVR, Virtual Desktop, ...), then start again.");
 				return false;
 			}
 			if (!Check(r, "finding the headset"))
@@ -213,23 +267,52 @@ namespace OpenBveVr
 				return false;
 			}
 
-			// 4. OpenGL version check (required before creating the session)
-			if (!Check(Xr.xrGetInstanceProcAddr(instance, "xrGetOpenGLGraphicsRequirementsKHR", out IntPtr fn), "looking up xrGetOpenGLGraphicsRequirementsKHR"))
+			XrSystemProperties systemProperties = new XrSystemProperties { type = XrType.SystemProperties };
+			if (Xr.xrGetSystemProperties(instance, systemId, ref systemProperties) >= 0)
 			{
-				return false;
+				SystemName = Xr.ReadString(systemProperties.systemName, 256);
+				log("VR: headset " + SystemName);
 			}
-			Xr.GetOpenGLGraphicsRequirementsKHR getRequirements = Marshal.GetDelegateForFunctionPointer<Xr.GetOpenGLGraphicsRequirementsKHR>(fn);
-			XrGraphicsRequirementsOpenGLKHR requirements = new XrGraphicsRequirementsOpenGLKHR { type = XrType.GraphicsRequirementsOpenGLKHR };
-			if (!Check(getRequirements(instance, systemId, ref requirements), "reading the OpenGL requirements"))
+
+			// 4. Graphics requirements (required before creating the session)
+			if (useD3D)
 			{
-				return false;
+				if (!Check(Xr.xrGetInstanceProcAddr(instance, "xrGetD3D11GraphicsRequirementsKHR", out IntPtr d3dFn), "looking up xrGetD3D11GraphicsRequirementsKHR"))
+				{
+					return false;
+				}
+				Xr.GetD3D11GraphicsRequirementsKHR getD3D = Marshal.GetDelegateForFunctionPointer<Xr.GetD3D11GraphicsRequirementsKHR>(d3dFn);
+				XrGraphicsRequirementsD3D11KHR d3dRequirements = new XrGraphicsRequirementsD3D11KHR { type = XrType.GraphicsRequirementsD3D11KHR };
+				if (!Check(getD3D(instance, systemId, ref d3dRequirements), "reading the Direct3D 11 requirements"))
+				{
+					return false;
+				}
+				log("VR: OpenGL " + GL.GetInteger(GetPName.MajorVersion) + "." + GL.GetInteger(GetPName.MinorVersion) + " on " + GL.GetString(StringName.Renderer) + ", handed over through Direct3D 11.");
+				d3d = D3D11Bridge.Create(d3dRequirements.adapterLuid, d3dRequirements.minFeatureLevel, log);
+				if (d3d == null)
+				{
+					return false;
+				}
 			}
-			int glMajor = GL.GetInteger(GetPName.MajorVersion);
-			int glMinor = GL.GetInteger(GetPName.MinorVersion);
-			log("VR: OpenGL " + glMajor + "." + glMinor + " on " + GL.GetString(StringName.Renderer) + "; runtime wants " + Xr.VersionString(requirements.minApiVersionSupported) + " to " + Xr.VersionString(requirements.maxApiVersionSupported));
-			if (XrConst.MakeVersion((ulong)glMajor, (ulong)glMinor, 0) < (requirements.minApiVersionSupported & 0xffffffff00000000))
+			else
 			{
-				log("VR: warning: this OpenGL version is older than the runtime asks for. Trying anyway.");
+				if (!Check(Xr.xrGetInstanceProcAddr(instance, "xrGetOpenGLGraphicsRequirementsKHR", out IntPtr fn), "looking up xrGetOpenGLGraphicsRequirementsKHR"))
+				{
+					return false;
+				}
+				Xr.GetOpenGLGraphicsRequirementsKHR getRequirements = Marshal.GetDelegateForFunctionPointer<Xr.GetOpenGLGraphicsRequirementsKHR>(fn);
+				XrGraphicsRequirementsOpenGLKHR requirements = new XrGraphicsRequirementsOpenGLKHR { type = XrType.GraphicsRequirementsOpenGLKHR };
+				if (!Check(getRequirements(instance, systemId, ref requirements), "reading the OpenGL requirements"))
+				{
+					return false;
+				}
+				int glMajor = GL.GetInteger(GetPName.MajorVersion);
+				int glMinor = GL.GetInteger(GetPName.MinorVersion);
+				log("VR: OpenGL " + glMajor + "." + glMinor + " on " + GL.GetString(StringName.Renderer) + "; runtime wants " + Xr.VersionString(requirements.minApiVersionSupported) + " to " + Xr.VersionString(requirements.maxApiVersionSupported));
+				if (XrConst.MakeVersion((ulong)glMajor, (ulong)glMinor, 0) < (requirements.minApiVersionSupported & 0xffffffff00000000))
+				{
+					log("VR: warning: this OpenGL version is older than the runtime asks for. Trying anyway.");
+				}
 			}
 
 			// 5. Eye sizes
@@ -252,7 +335,8 @@ namespace OpenBveVr
 
 			// 6. Session on OpenBVE's context
 			XrGraphicsBindingOpenGLWin32KHR binding = new XrGraphicsBindingOpenGLWin32KHR { type = XrType.GraphicsBindingOpenGLWin32KHR, hDC = hdc, hGLRC = hglrc };
-			XrSessionCreateInfo sessionInfo = new XrSessionCreateInfo { type = XrType.SessionCreateInfo, next = (IntPtr)(&binding), systemId = systemId };
+			XrGraphicsBindingD3D11KHR d3dBinding = new XrGraphicsBindingD3D11KHR { type = XrType.GraphicsBindingD3D11KHR, device = d3d != null ? d3d.Device : IntPtr.Zero };
+			XrSessionCreateInfo sessionInfo = new XrSessionCreateInfo { type = XrType.SessionCreateInfo, next = d3d != null ? (IntPtr)(&d3dBinding) : (IntPtr)(&binding), systemId = systemId };
 			if (!Check(Xr.xrCreateSession(instance, ref sessionInfo, out session), "creating the VR session"))
 			{
 				return false;
@@ -266,7 +350,7 @@ namespace OpenBveVr
 			}
 
 			// 7b. Controllers. Failing here is not fatal: the headset view still works without hands.
-			Input = new VrInput(instance, session, localSpace, log);
+			Input = new VrInput(instance, session, localSpace, log, EnabledExtensions);
 
 			// 8. Swapchain format: sRGB storage so OpenBVE's colours look the same as on the monitor.
 			if (!Check(Xr.xrEnumerateSwapchainFormats(session, 0, out uint formatCount, null), "listing swapchain formats"))
@@ -279,7 +363,28 @@ namespace OpenBveVr
 				Xr.xrEnumerateSwapchainFormats(session, formatCount, out formatCount, f);
 			}
 			const long srgb8Alpha8 = 0x8C43, rgba8 = 0x8058;
-			SwapchainFormat = Array.IndexOf(formats, srgb8Alpha8) >= 0 ? srgb8Alpha8 : Array.IndexOf(formats, rgba8) >= 0 ? rgba8 : formats[0];
+			if (d3d != null)
+			{
+				// DXGI formats: R8G8B8A8 or B8G8R8A8, sRGB first. The eyes are drawn in plain RGBA8 and the bytes copied
+				// as they are, so (as with OpenGL) the runtime reads OpenBVE's colours as sRGB, as the monitor does.
+				long[] wanted = { 29, 91, 28, 87 };
+				SwapchainFormat = -1;
+				foreach (long f in wanted)
+				{
+					if (Array.IndexOf(formats, f) >= 0) { SwapchainFormat = f; break; }
+				}
+				if (SwapchainFormat < 0)
+				{
+					log("VR: the runtime offers no 8-bit RGBA Direct3D format.");
+					return false;
+				}
+				glColorFormat = rgba8;
+			}
+			else
+			{
+				SwapchainFormat = Array.IndexOf(formats, srgb8Alpha8) >= 0 ? srgb8Alpha8 : Array.IndexOf(formats, rgba8) >= 0 ? rgba8 : formats[0];
+				glColorFormat = SwapchainFormat;
+			}
 
 			int maxSamples = GL.GetInteger(GetPName.MaxSamples);
 			Msaa = msaa <= 1 ? 0 : Math.Min(msaa, maxSamples);
@@ -294,7 +399,7 @@ namespace OpenBveVr
 					return false;
 				}
 			}
-			log("VR: eyes " + eyes[0].Width + "x" + eyes[0].Height + ", MSAA " + (Msaa == 0 ? "off" : Msaa + "x") + ", format 0x" + SwapchainFormat.ToString("X"));
+			log("VR: eyes " + eyes[0].Width + "x" + eyes[0].Height + ", MSAA " + (Msaa == 0 ? "off" : Msaa + "x") + ", format " + (d3d != null ? "DXGI " + SwapchainFormat : "0x" + SwapchainFormat.ToString("X")) + " (" + GraphicsApi + ")");
 
 			// 10. Buffers handed to the runtime every frame
 			eventBuffer = (byte*)Marshal.AllocHGlobal(4016);
@@ -322,6 +427,10 @@ namespace OpenBveVr
 			if (!Check(Xr.xrCreateSwapchain(session, ref info, out eye.Swapchain), "creating the swapchain for eye " + index))
 			{
 				return false;
+			}
+			if (d3d != null)
+			{
+				return CreateEyeD3D(eye, index);
 			}
 			Xr.xrEnumerateSwapchainImages(eye.Swapchain, 0, out uint imageCount, null);
 			XrSwapchainImageOpenGLKHR[] images = new XrSwapchainImageOpenGLKHR[imageCount];
@@ -353,13 +462,63 @@ namespace OpenBveVr
 				GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, eye.TargetDepth);
 			}
 			bool ok = CheckFramebuffer("eye " + index);
-			if (ok && Msaa > 0)
+			return ok && CreateMsaa(eye, index);
+		}
+
+		/// <summary>Direct3D 11 runtimes: the swapchain's images, and the eye's own colour texture and the shared texture.</summary>
+		private bool CreateEyeD3D(Eye eye, int index)
+		{
+			Xr.xrEnumerateSwapchainImagesD3D11(eye.Swapchain, 0, out uint imageCount, null);
+			XrSwapchainImageD3D11KHR[] images = new XrSwapchainImageD3D11KHR[imageCount];
+			fixed (XrSwapchainImageD3D11KHR* p = images)
+			{
+				for (int i = 0; i < imageCount; i++)
+				{
+					p[i].type = XrType.SwapchainImageD3D11KHR;
+				}
+				if (!Check(Xr.xrEnumerateSwapchainImagesD3D11(eye.Swapchain, imageCount, out imageCount, p), "reading swapchain images"))
+				{
+					return false;
+				}
+			}
+			eye.D3DImages = new IntPtr[imageCount];
+			for (int i = 0; i < imageCount; i++)
+			{
+				eye.D3DImages[i] = images[i].texture;
+			}
+			eye.Shared = d3d.CreateShared(eye.Width, eye.Height, SwapchainFormat);
+			if (eye.Shared == null)
+			{
+				return false;
+			}
+			eye.ColorTex = GL.GenTexture();
+			GL.BindTexture(TextureTarget.Texture2D, eye.ColorTex);
+			GL.TexStorage2D(TextureTarget2d.Texture2D, 1, (SizedInternalFormat)(int)glColorFormat, eye.Width, eye.Height);
+			GL.BindTexture(TextureTarget.Texture2D, 0);
+			eye.TargetFbo = GL.GenFramebuffer();
+			GL.BindFramebuffer(FramebufferTarget.Framebuffer, eye.TargetFbo);
+			GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, eye.ColorTex, 0);
+			if (Msaa == 0)
+			{
+				eye.TargetDepth = GL.GenRenderbuffer();
+				GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, eye.TargetDepth);
+				GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Depth32fStencil8, eye.Width, eye.Height);
+				GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, eye.TargetDepth);
+			}
+			bool ok = CheckFramebuffer("eye " + index);
+			return ok && CreateMsaa(eye, index);
+		}
+
+		private bool CreateMsaa(Eye eye, int index)
+		{
+			bool ok = true;
+			if (Msaa > 0)
 			{
 				eye.MsaaFbo = GL.GenFramebuffer();
 				GL.BindFramebuffer(FramebufferTarget.Framebuffer, eye.MsaaFbo);
 				eye.MsaaColor = GL.GenRenderbuffer();
 				GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, eye.MsaaColor);
-				GL.RenderbufferStorageMultisample(RenderbufferTarget.Renderbuffer, Msaa, (RenderbufferStorage)(int)SwapchainFormat, eye.Width, eye.Height);
+				GL.RenderbufferStorageMultisample(RenderbufferTarget.Renderbuffer, Msaa, (RenderbufferStorage)(int)glColorFormat, eye.Width, eye.Height);
 				GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, eye.MsaaColor);
 				eye.MsaaDepth = GL.GenRenderbuffer();
 				GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, eye.MsaaDepth);
@@ -564,8 +723,11 @@ namespace OpenBveVr
 			XrSwapchainImageWaitInfo wait = new XrSwapchainImageWaitInfo { type = XrType.SwapchainImageWaitInfo, timeout = XrConst.InfiniteDuration };
 			Xr.xrWaitSwapchainImage(eye.Swapchain, ref wait);
 
-			GL.BindFramebuffer(FramebufferTarget.Framebuffer, eye.TargetFbo);
-			GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, (int)eye.Images[eye.CurrentImage], 0);
+			if (eye.Images != null)
+			{
+				GL.BindFramebuffer(FramebufferTarget.Framebuffer, eye.TargetFbo);
+				GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, (int)eye.Images[eye.CurrentImage], 0);
+			}
 			int fbo = Msaa > 0 ? eye.MsaaFbo : eye.TargetFbo;
 			GL.BindFramebuffer(FramebufferTarget.Framebuffer, fbo);
 			GL.Viewport(0, 0, eye.Width, eye.Height);
@@ -603,6 +765,10 @@ namespace OpenBveVr
 				GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, eye.TargetFbo);
 				GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0);
 				GL.BlitFramebuffer(x, y, x + w, y + h, 0, 0, mirrorWidth, mirrorHeight, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
+			}
+			if (eye.Shared != null)
+			{
+				d3d.Present(eye.Shared, eye.TargetFbo, eye.Width, eye.Height, eye.D3DImages[eye.CurrentImage]);
 			}
 			GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
 			XrBaseInfo release = new XrBaseInfo { type = XrType.SwapchainImageReleaseInfo };
@@ -670,6 +836,8 @@ namespace OpenBveVr
 					if (eye.MsaaFbo != 0) GL.DeleteFramebuffer(eye.MsaaFbo);
 					if (eye.MsaaColor != 0) GL.DeleteRenderbuffer(eye.MsaaColor);
 					if (eye.MsaaDepth != 0) GL.DeleteRenderbuffer(eye.MsaaDepth);
+					if (eye.ColorTex != 0) GL.DeleteTexture(eye.ColorTex);
+					d3d?.DestroyShared(eye.Shared);
 					if (eye.Swapchain != 0) Xr.xrDestroySwapchain(eye.Swapchain);
 				}
 				eyes = null;
@@ -691,11 +859,26 @@ namespace OpenBveVr
 				session = 0;
 			}
 			if (instance != 0) { Xr.xrDestroyInstance(instance); instance = 0; }
+			if (d3d != null) { d3d.Dispose(); d3d = null; }
 			if (eventBuffer != null) { Marshal.FreeHGlobal((IntPtr)eventBuffer); eventBuffer = null; }
 			if (layerViews != null) { Marshal.FreeHGlobal((IntPtr)layerViews); layerViews = null; }
 			if (layer != null) { Marshal.FreeHGlobal((IntPtr)layer); layer = null; }
 			if (layerList != null) { Marshal.FreeHGlobal((IntPtr)layerList); layerList = null; }
 			IsRunning = false;
+		}
+
+		/// <summary>Self-test (no headset needed): the OpenGL-to-Direct3D 11 bridge used for runtimes that only take
+		/// Direct3D. Null when it works, else what went wrong. Needs the OpenGL context current.</summary>
+		public static string TestDirect3DBridge(LogFunction log)
+		{
+			try
+			{
+				return D3D11Bridge.SelfTest(log);
+			}
+			catch (Exception ex)
+			{
+				return "threw " + ex.Message;
+			}
 		}
 
 		/// <summary>The window's device context and OpenGL context, read on the render thread.</summary>

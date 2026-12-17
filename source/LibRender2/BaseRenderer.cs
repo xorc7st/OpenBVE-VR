@@ -1572,6 +1572,18 @@ namespace LibRender2
 		/// <summary>Draws a face using the current shader</summary>
 		/// <param name="state">The FaceState to draw</param>
 		/// <param name="isDebugTouchMode">Whether debug touch mode</param>
+		/// <summary>OpenBVE VR: a still texture already on the card is only marked as used (as the texture manager would), not
+		/// looked up again: each draw's texture load started a timer, thousands of times a frame (DESIGN §17.21).</summary>
+		private static bool TextureReady(Texture texture, int wrap)
+		{
+			if (texture.MultipleFrames || texture.OpenGlTextures == null || !texture.OpenGlTextures[wrap].Valid)
+			{
+				return false;
+			}
+			texture.LastAccess = OpenBveApi.CPreciseTimer.GetClockTicks();
+			return true;
+		}
+
 		public void RenderFace(FaceState state, bool isDebugTouchMode = false)
 		{
 			RenderFace(CurrentShader as Shader, state.Object, state.Face, isDebugTouchMode);
@@ -1723,7 +1735,7 @@ namespace LibRender2
 			{
 				// texture
 				// ReSharper disable once PossibleInvalidOperationException
-				if (material.DaytimeTexture != null && currentHost.LoadTexture(ref material.DaytimeTexture, (OpenGlTextureWrapMode)material.WrapMode))
+				if (material.DaytimeTexture != null && (TextureReady(material.DaytimeTexture, (int)material.WrapMode) || currentHost.LoadTexture(ref material.DaytimeTexture, (OpenGlTextureWrapMode)material.WrapMode)))
 				{
 					if (LastBoundTexture != material.DaytimeTexture.OpenGlTextures[(int)material.WrapMode])
 					{
@@ -1798,7 +1810,7 @@ namespace LibRender2
 			}
 
 			// nighttime polygon
-			if (blendFactor != 0 && material.NighttimeTexture != null && material.NighttimeTexture != material.DaytimeTexture && currentHost.LoadTexture(ref material.NighttimeTexture, (OpenGlTextureWrapMode)material.WrapMode))
+			if (blendFactor != 0 && material.NighttimeTexture != null && material.NighttimeTexture != material.DaytimeTexture && (TextureReady(material.NighttimeTexture, (int)material.WrapMode) || currentHost.LoadTexture(ref material.NighttimeTexture, (OpenGlTextureWrapMode)material.WrapMode)))
 			{
 				// texture
 				if (LastBoundTexture != material.NighttimeTexture.OpenGlTextures[(int)material.WrapMode])
@@ -2750,7 +2762,7 @@ namespace LibRender2
 
 			// daytime polygon
 			{
-				if (material.DaytimeTexture != null && currentHost.LoadTexture(ref material.DaytimeTexture, (OpenGlTextureWrapMode)material.WrapMode))
+				if (material.DaytimeTexture != null && (TextureReady(material.DaytimeTexture, (int)material.WrapMode) || currentHost.LoadTexture(ref material.DaytimeTexture, (OpenGlTextureWrapMode)material.WrapMode)))
 				{
 					if (LastBoundTexture != material.DaytimeTexture.OpenGlTextures[(int)material.WrapMode])
 					{
@@ -2794,7 +2806,7 @@ namespace LibRender2
 			}
 
 			// nighttime polygon
-			if (blendFactor != 0 && material.NighttimeTexture != null && material.NighttimeTexture != material.DaytimeTexture && currentHost.LoadTexture(ref material.NighttimeTexture, (OpenGlTextureWrapMode)material.WrapMode))
+			if (blendFactor != 0 && material.NighttimeTexture != null && material.NighttimeTexture != material.DaytimeTexture && (TextureReady(material.NighttimeTexture, (int)material.WrapMode) || currentHost.LoadTexture(ref material.NighttimeTexture, (OpenGlTextureWrapMode)material.WrapMode)))
 			{
 				if (LastBoundTexture != material.NighttimeTexture.OpenGlTextures[(int)material.WrapMode])
 				{

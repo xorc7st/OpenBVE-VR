@@ -364,7 +364,7 @@ namespace OpenBve.Graphics
 			hoverIndex = -1;
 			if (input == null || !input.Ready) return Hit.None;
 			Hit clicked = Hit.None;
-			double dt = 1.0 / 72.0;
+			double dt = session.DisplayPeriodMs > 1.0 ? Math.Min(0.05, session.DisplayPeriodMs / 1000.0) : 1.0 / 72.0;
 			for (int h = 0; h < 2; h++)
 			{
 				VrHandState s = input.Hand(h);

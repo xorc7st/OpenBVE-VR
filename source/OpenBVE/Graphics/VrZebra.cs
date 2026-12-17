@@ -64,7 +64,9 @@ namespace OpenBve.Graphics
 			Vector3 from = Fake?.Eye ?? eye;
 
 			// a stop begins: which board is this one's?
-			bool stopped = Math.Abs(train.CurrentSpeed) < 0.3 / 3.6 && train.Station >= 0;
+			// a stop lasts until the train is really moving again (over 2 km/h, or off the station): a train creeping at
+			// about 0.3 km/h (the AI easing up to a red starter) used to start a fresh stop every frame (DESIGN §17.25)
+			bool stopped = train.Station >= 0 && Math.Abs(train.CurrentSpeed) < (atStop ? 2.0 : 0.3) / 3.6;
 			if (stopped && !atStop)
 			{
 				Seen = false;
@@ -74,7 +76,7 @@ namespace OpenBve.Graphics
 					Log(string.Format(CultureInfo.InvariantCulture, "stopped with a conductor's board {0:0.0} m away ({1}).", (Expected.Position - from).Norm(), System.IO.Path.GetFileName(Expected.File)));
 				}
 			}
-			atStop = stopped;
+			atStop = stopped; // OpenBVE VR
 			bool doors = DoorsOpen(train);
 			if (atStop && doors && !doorsWere && Expected != null && !Seen)
 			{

@@ -2,7 +2,9 @@
 
 **Drive and conduct NYC Subway trains in virtual reality.** OpenBVE VR is
 [OpenBVE](https://github.com/leezer3/OpenBVE), the open-source train simulator, with a VR layer added. Put on a
-headset (made on a Meta Quest 2 over Link, through OpenXR) and you stand in the 3D cab with your own hands.
+headset and you stand in the 3D cab with your own hands. It uses standard OpenXR, so it is meant for every major PC-VR
+headset: Meta Quest and Rift, Valve Index, HTC Vive, Windows Mixed Reality and Reverb G2, Pico, Pimax and others
+(made on a Meta Quest 2 over Link; the list is in [INSTALL.md](INSTALL.md)).
 
 - **Drive with your hands.** Grip the real handles in the cab: one hand on an NTT combined handle (R142, R142A,
   R211A), both hands on an SMEE car's master controller and brake (R32, R62a).
@@ -14,12 +16,12 @@ headset (made on a Meta Quest 2 over Link, through OpenXR) and you stand in the 
   half of the train, or a partial close), signal the operator with the buzzer, pull the window down, lean out, and
   point at the zebra boards.
 - **A start menu inside the headset** to pick the train, the route and driver or conductor.
-- **72 fps** held in the headset on a mid-range PC (RTX 3060 Ti).
+- **The headset's own frame rate** (72 fps on a Quest 2), on a mid-range PC (RTX 3060 Ti).
 
 Without a headset it's still the normal OpenBVE.
 
 > **Status:** early and "semi working". Tested by one person on a Quest 2, with the trains listed in
-> [INSTALL.md](INSTALL.md). Expect rough edges.
+> [INSTALL.md](INSTALL.md); other headsets are supported but not tested yet. Expect rough edges.
 
 ## Get started
 
@@ -40,7 +42,7 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 
 | Where | What |
 |---|---|
-| `source/OpenBveVr/` | A new project that talks to the headset through **OpenXR**: the session and the per-eye frames (`VrSession`), the Touch controllers (`VrInput`), a small hand-written OpenXR binding (`OpenXr`), the hand model loader (`GlbSkinnedMesh`) and the Khronos OpenXR loader DLL |
+| `source/OpenBveVr/` | A new project that talks to the headset through **OpenXR**: the session and the per-eye frames (`VrSession`), the controllers of every major headset (`VrInput`), the Direct3D 11 hand-over for runtimes without OpenGL (`D3D11Bridge`), a small hand-written OpenXR binding (`OpenXr`), the hand model loader (`GlbSkinnedMesh`) and the Khronos OpenXR loader DLL |
 | `source/OpenBVE/Graphics/VrRenderer.cs` | Draws the scene once per eye into the headset; mirror, snap turn, walking speed, player size, settings, performance stats |
 | `VrHands.cs` | Your hands, posed from the controllers |
 | `VrCabHandle.cs` | Finds a cab's handles by scanning its animations, and lets you drive by gripping them (NTT and SMEE) |
@@ -61,7 +63,7 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 
 | Area | File | Change |
 |---|---|---|
-| Start-up | `OpenBVE/System/Program.cs`, `Program/CommandLine.cs` | `/vr`, `/vrrole`, `/vrselftest`, `/vrmenu`, `/vrmenupreview`, `/vrmsaa`, `/vrmirror`, `/vrstats`; the headset menu instead of the desktop one |
+| Start-up | `OpenBVE/System/Program.cs`, `Program/CommandLine.cs` | `/vr`, `/vrrole`, `/vrselftest`, `/vrmenu`, `/vrmenupreview`, `/vrgraphics`, `/vrmsaa`, `/vrmirror`, `/vrstats`; the headset menu instead of the desktop one |
 | Main loop | `OpenBVE/System/GameWindow.cs` | Hands each frame to the VR renderer; start menu and loading bar in the headset; frame timing |
 | Rendering | `OpenBVE/Graphics/NewRenderer.cs` | The cab shares the scenery's depth instead of being an overlay; per-eye view; hands drawn |
 | | `LibRender2/BaseRenderer.cs` | Reversed float depth, so distant scenery doesn't flicker |

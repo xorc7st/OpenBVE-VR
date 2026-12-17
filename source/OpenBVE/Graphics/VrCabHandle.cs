@@ -34,6 +34,9 @@ namespace OpenBve.Graphics
 		internal static double NotchSpacing = 0.03;
 		/// <summary>How close (metres, before player size) the hand must be to a handle's grip to take it.</summary>
 		private const double GrabReach = 0.12;
+		/// <summary>A separate reverser key (SMEE) is taken by the pinch between thumb and finger, anywhere along the key
+		/// within this (metres, before player size); it wins over the master controller beside it (DESIGN §17.24).</summary>
+		private const double KeyReach = 0.05;
 		private const float GripOn = 0.60f, GripOff = 0.20f;
 		/// <summary>The grip must stay open this long (seconds) before the hand lets go: the Touch grip sensor dips for
 		/// a moment when you push the controller.</summary>
@@ -65,6 +68,8 @@ namespace OpenBve.Graphics
 			internal Vector3 LastHand;      // push: hand position measured from the pivot
 			internal double LastHandAngle;  // turn: hand angle about the axis
 			internal int Direction = 1;     // push: +1 if hand forward = higher position
+			internal double KeyAcross = 1;  // reverser key: thumb on top (+1) or underneath (-1), chosen at the grab
+			internal double KeyAlong = 1;   // reverser key: hand past the bow (+1) or over the key towards its pivot (-1)
 			internal string Name => Role == Role.Combined ? "handle" : Role == Role.Power ? "master controller" : Role == Role.Brake ? "brake handle" : "reverser";
 		}
 
@@ -146,7 +151,9 @@ namespace OpenBve.Graphics
 					LetGo(h, true);
 					continue;
 				}
-				gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out Vector3 p, out _, out _, out _);
+				gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out Vector3 p, out Vector3 hx, out Vector3 hy, out Vector3 hz);
+				// where the thumb and finger meet: a reverser key is taken and turned there, not at the palm
+				VrHands.KeyPinchAt(h, p, hx, hy, hz, playerScale, out Vector3 pinch, out _, out _);
 				if (holding[h] != null && !down)
 				{
 					LetGo(h, true);
@@ -154,23 +161,17 @@ namespace OpenBve.Graphics
 				}
 				if (pressed && holding[h] == null)
 				{
-					// Take the nearest handle within reach.
-					CabHandle best = null;
-					double bestDistance = GrabReach * playerScale;
-					foreach (CabHandle c in handles)
-					{
-						double d = (p - ModelToWorld(CurrentMatrix(c), c.GripLocal)).Norm();
-						if (d < bestDistance)
-						{
-							bestDistance = d;
-							best = c;
-						}
-					}
+					CabHandle best = Nearest(p, pinch, playerScale, out string miss);
 					if (best != null)
 					{
 						if (best.Holder >= 0) LetGo(best.Holder, false); // the other hand takes over; the handle stays put
-						Grab(h, best, p, forward);
+						Grab(h, best, HandPoint(best, p, pinch), forward);
+						if (best.Role == Role.Reverser) ChooseKeyHold(best, h, playerScale, hx, hy, hz);
 						input.Vibrate(h, 0.25f, 0.02);
+					}
+					else if (miss != null)
+					{
+						Log("VR: " + (h == 0 ? "left" : "right") + " grip " + miss + ".");
 					}
 				}
 				CabHandle held = holding[h];
@@ -179,7 +180,8 @@ namespace OpenBve.Graphics
 					continue;
 				}
 				Matrix4D m = CurrentMatrix(held);
-				double index = held.Motion == Motion.Push ? PushIndex(held, m, p, forward) : TurnIndex(held, m, p);
+				Vector3 hp = HandPoint(held, p, pinch);
+				double index = held.Motion == Motion.Push ? PushIndex(held, m, hp, forward) : TurnIndex(held, m, hp);
 				int target = held.Position;
 				if (index > held.Position + 0.6) target = (int)Math.Floor(index + 0.4);
 				else if (index < held.Position - 0.6) target = (int)Math.Ceiling(index - 0.4);
@@ -208,8 +210,17 @@ namespace OpenBve.Graphics
 					gz = -gz;
 					gy = -gy;
 				}
-				// a separate reverser (the SMEE key) is pinched, not gripped in the fist
-				VrHands.SetLock(h, ModelToWorld(m, held.GripLocal), gx, gy, gz, PoseFor(held));
+				if (held.Role == Role.Reverser)
+				{
+					// a separate reverser (the SMEE key) is pinched by its bow, as the door key is: thumb on top of the flat
+					// key, the finger under it, the key running from the pinch to its pivot
+					KeyHold(held, m, h, playerScale, out Vector3 kp, out Vector3 kx, out Vector3 ky, out Vector3 kz);
+					VrHands.SetLock(h, kp, kx, ky, kz, PoseFor(held));
+				}
+				else
+				{
+					VrHands.SetLock(h, ModelToWorld(m, held.GripLocal), gx, gy, gz, PoseFor(held));
+				}
 
 				if (UsesStick(h))
 				{
@@ -222,6 +233,93 @@ namespace OpenBve.Graphics
 			VrHandState leftHand = input.Hand(0), rightHand = input.Hand(1);
 			SetDoorButton(input, 0, OpenBveApi.Interface.Translations.Command.DoorsLeft, leftHand.PoseValid && leftHand.Primary && !leftHand.Secondary);
 			SetDoorButton(input, 1, OpenBveApi.Interface.Translations.Command.DoorsRight, rightHand.PoseValid && rightHand.Primary);
+		}
+
+		/// <summary>The handle a grip here takes: a reverser key when the pinch is on it (anywhere along it), else the nearest
+		/// grip within reach of the palm. When none, what was nearest and how far, for the log (null if nothing was near).</summary>
+		private static CabHandle Nearest(Vector3 palm, Vector3 pinch, double scale, out string miss)
+		{
+			miss = null;
+			foreach (CabHandle c in handles)
+			{
+				if (c.Role == Role.Reverser && KeyDistance(c, pinch) < KeyReach * scale) return c;
+			}
+			CabHandle best = null, near = null;
+			double bestDistance = GrabReach * scale, nearDistance = 0, nearReach = 0, nearExcess = double.MaxValue;
+			foreach (CabHandle c in handles)
+			{
+				double d = (palm - ModelToWorld(CurrentMatrix(c), c.GripLocal)).Norm();
+				if (d < bestDistance)
+				{
+					bestDistance = d;
+					best = c;
+				}
+				// for the log: the handle the hand came nearest to taking (a key measured from the pinch)
+				bool key = c.Role == Role.Reverser;
+				double dm = key ? KeyDistance(c, pinch) : d, reach = (key ? KeyReach : GrabReach) * scale;
+				if (dm - reach < nearExcess)
+				{
+					nearExcess = dm - reach;
+					near = c;
+					nearDistance = dm;
+					nearReach = reach;
+				}
+			}
+			if (best == null && near != null && nearExcess < 0.25 * scale)
+			{
+				miss = string.Format(CultureInfo.InvariantCulture, "missed: the {0} was {1:0.000} m away (takes {2:0.000} m)",
+					near.Role == Role.Reverser ? "reverser key (from the pinch)" : near.Name, nearDistance, nearReach);
+			}
+			return best;
+		}
+
+		/// <summary>A reverser key: from the pinch point to the nearest point of the key, its pivot to its bow.</summary>
+		private static double KeyDistance(CabHandle c, Vector3 pinch)
+		{
+			Matrix4D m = CurrentMatrix(c);
+			Vector3 a = ModelToWorld(m, Vector3.Zero), b = ModelToWorld(m, c.GripLocal);
+			Vector3 ab = b - a;
+			double t = ab.NormSquared() > 1e-12 ? Math.Max(0.0, Math.Min(1.0, Vector3.Dot(pinch - a, ab) / ab.NormSquared())) : 0.0;
+			return (pinch - (a + t * ab)).Norm();
+		}
+
+		/// <summary>The point of the hand that works this handle: the pinch for a reverser key, else the palm.</summary>
+		private static Vector3 HandPoint(CabHandle c, Vector3 palm, Vector3 pinch) => c.Role == Role.Reverser ? pinch : palm;
+
+		/// <summary>The grip pose that pinches a reverser key by its bow, the way chosen at the grab.</summary>
+		private static void KeyHold(CabHandle c, Matrix4D m, int h, double scale, out Vector3 p, out Vector3 gx, out Vector3 gy, out Vector3 gz)
+		{
+			KeyHold(c, m, h, scale, c.KeyAcross, c.KeyAlong, out p, out gx, out gy, out gz);
+		}
+
+		private static void KeyHold(CabHandle c, Matrix4D m, int h, double scale, double across, double along, out Vector3 p, out Vector3 gx, out Vector3 gy, out Vector3 gz)
+		{
+			Vector3 up = Vector3.Normalize(DirectionToWorld(m, new Vector3(0, 1, 0)));
+			Vector3 toPivot = -Vector3.Normalize(DirectionToWorld(m, c.BarLocal));
+			VrHands.GripForKeyPinch(h, ModelToWorld(m, c.GripLocal), up * across, toPivot * along, scale, out p, out gx, out gy, out gz);
+		}
+
+		/// <summary>Of the four ways to pinch a reverser key (thumb on top or underneath; the hand past the bow or over the
+		/// key), the one nearest how the real hand is turned as it takes it, as the door key does (DESIGN §17.24).</summary>
+		private static void ChooseKeyHold(CabHandle c, int h, double scale, Vector3 hx, Vector3 hy, Vector3 hz)
+		{
+			Matrix4D m = CurrentMatrix(c);
+			double best = double.MinValue;
+			foreach (double across in new[] { 1.0, -1.0 })
+			{
+				foreach (double along in new[] { 1.0, -1.0 })
+				{
+					KeyHold(c, m, h, scale, across, along, out _, out Vector3 cx, out Vector3 cy, out Vector3 cz);
+					double match = Vector3.Dot(cx, hx) + Vector3.Dot(cy, hy) + Vector3.Dot(cz, hz);
+					if (match > best)
+					{
+						best = match;
+						c.KeyAcross = across;
+						c.KeyAlong = along;
+					}
+				}
+			}
+			Log("VR: the hand pinches the reverser key with the thumb " + (c.KeyAcross > 0 ? "on top" : "underneath") + ", " + (c.KeyAlong > 0 ? "past the key's end" : "over the key") + ".");
 		}
 
 		// ---- moving a held handle ----
@@ -328,7 +426,7 @@ namespace OpenBve.Graphics
 		/// <summary>This hand is on a handle (so a cord or window can't take it too).</summary>
 		internal static bool Holds(int hand) => hand >= 0 && hand < 2 && holding[hand] != null;
 		/// <summary>How the hand closes on it: a separate reverser (the SMEE key) is pinched, everything else gripped.</summary>
-		private static double[] PoseFor(CabHandle c) => c.Role == Role.Reverser ? VrHands.Pinch : VrHands.Fist;
+		private static double[] PoseFor(CabHandle c) => c.Role == Role.Reverser ? VrHands.KeyPinch : VrHands.Fist;
 
 		private static void LetGoAll()
 		{
@@ -615,11 +713,42 @@ namespace OpenBve.Graphics
 					log((ok ? "ok   " : "FAIL ") + c.Name + ": hand at the " + PositionName(train, c, i) + " grip reads " + index.ToString("0.00", CultureInfo.InvariantCulture) + " (want " + i + ").");
 				}
 				// 5. How the hand closes on it.
-				bool pinch = PoseFor(c) == VrHands.Pinch;
+				bool pinch = PoseFor(c) == VrHands.KeyPinch;
 				if (pinch != (c.Role == Role.Reverser)) failures++;
 				log((pinch == (c.Role == Role.Reverser) ? "ok   " : "FAIL ") + c.Name + ": held " + (pinch ? "pinched between thumb and index (a key)." : "in the fist."));
 				// 6. The hand's reach from the pivot (sanity: tens of centimetres at most).
 				log("     " + c.Name + ": pivot to grip " + ((Grip(c.Angle[start]) - centre) - Vector3.Dot(Grip(c.Angle[start]) - centre, axis) * axis).Norm().ToString("0.000", CultureInfo.InvariantCulture) + " m.");
+				if (c.Role == Role.Reverser)
+				{
+					// 7. A key is taken by the pinch anywhere along it, ahead of the master controller beside it (DESIGN §17.24):
+					// a hand posed as it holds the door key, pinching the middle of the key and then its bow.
+					foreach (double along in new[] { 0.5, 1.0 })
+					{
+						Vector3 at = ModelToWorld(m, c.GripLocal * along);
+						Vector3 up = Vector3.Normalize(DirectionToWorld(m, new Vector3(0, 1, 0)));
+						VrHands.GripForKeyPinch(0, at, up, -Vector3.Normalize(DirectionToWorld(m, c.BarLocal)), 1.0, out Vector3 palm, out Vector3 hx, out Vector3 hy, out Vector3 hz);
+						VrHands.KeyPinchAt(0, palm, hx, hy, hz, 1.0, out Vector3 pinchAt, out _, out _);
+						CabHandle got = Nearest(palm, pinchAt, 1.0, out _);
+						if (along >= 1.0)
+						{
+							// 8. The drawn hand is turned as the real one: each of the four ways, held that way, is chosen
+							foreach (double a1 in new[] { 1.0, -1.0 })
+							{
+								foreach (double a2 in new[] { 1.0, -1.0 })
+								{
+									KeyHold(c, m, 0, 1.0, a1, a2, out _, out Vector3 rx, out Vector3 ry, out Vector3 rz);
+									ChooseKeyHold(c, 0, 1.0, rx, ry, rz);
+									bool same = c.KeyAcross == a1 && c.KeyAlong == a2;
+									if (!same) failures++;
+									log((same ? "ok   " : "FAIL ") + "a left hand turned thumb " + (a1 > 0 ? "up" : "down") + (a2 > 0 ? ", past the key's end" : ", over the key") + " is drawn turned the same way.");
+								}
+							}
+						}
+						bool ok = got == c;
+						if (!ok) failures++;
+						log((ok ? "ok   " : "FAIL ") + "a left hand pinching the reverser key " + (along < 1.0 ? "half way along" : "by its bow") + " takes " + (got == null ? "nothing" : "the " + got.Name) + ".");
+					}
+				}
 			}
 			return failures;
 		}
@@ -754,6 +883,9 @@ namespace OpenBve.Graphics
 		}
 
 		private static Vector3 Radial(Vector3 p, Vector3 axis) => p - Vector3.Dot(p, axis) * axis;
+
+		/// <summary>Does this animation read the power, brake or reverser handle (a cab part that moves with them)?</summary>
+		internal static bool ReadsHandle(AnimationScript script) => RoleOf(script) != null;
 
 		private static Role? RoleOf(AnimationScript script)
 		{

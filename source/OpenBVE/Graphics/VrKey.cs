@@ -72,6 +72,8 @@ namespace OpenBve.Graphics
 		{
 			internal Vector3 Position, X, Y, Z;
 			internal double Grip;
+			/// <summary>When set, the hand is in this car's frame and rides with it, as a real one does (DESIGN §17.25).</summary>
+			internal global::TrainManager.Car.CarBase Car;
 		}
 		internal static FakeHand? Fake;
 
@@ -96,7 +98,9 @@ namespace OpenBve.Graphics
 		private static AnimatedObject part;
 		private static double baseAngle, lastRoll, wristTurn;
 		private static int rollAxis;
-		private static Vector3 grabPosition;
+		/// <summary>Where the hand took hold, from the keyhole's mouth: kept relative to the lock, which rides with its car,
+		/// not in the world, so a train moving on doesn't read as a pull on a lock facing along it (DESIGN §17.25).</summary>
+		private static Vector3 grabFromHole;
 		private static readonly bool[] gripping = new bool[2];
 		/// <summary>In the lock, each hand's thumb is on the key's +y face (1) or its -y face (-1); `choose`: pick it at the
 		/// next frame, to match the real hand.</summary>
@@ -113,8 +117,12 @@ namespace OpenBve.Graphics
 		internal static bool Keyhole(TrainBase train, int i, out Vector3 hole, out Vector3 inward, out Vector3 up) =>
 			VrConductor.Active ? VrConductor.Keyhole(train, i, out hole, out inward, out up) : VrDoorPanel.Keyhole(train, i, out hole, out inward, out up);
 
+		/// <summary>The key's turn in the lock, as drawn (the modelled barrel turns with it: VrKeySwitch).</summary>
+		internal static double LockAngle => baseAngle + Turn;
+
 		internal static void Reset()
 		{
+			VrKeySwitch.Reset();
 			part = null;
 			At = Where.Belt;
 			Holder = -1;
@@ -150,6 +158,7 @@ namespace OpenBve.Graphics
 		internal static void Update(VrInput input, VrHands.GripToWorld gripToWorld, Vector3 headPosition, Vector3 headRight, Vector3 headBack, Vector3 up, double playerScale)
 		{
 			TrainBase train = TrainManager.PlayerTrain;
+			VrKeySwitch.Update(); // the barrel turns with the key (last frame's turn)
 			if (!InUse || part?.internalObject == null || train == null)
 			{
 				return;
@@ -167,6 +176,13 @@ namespace OpenBve.Graphics
 					if (h == 0) continue;
 					FakeHand f = Fake.Value;
 					p = f.Position; gx[h] = f.X; gy[h] = f.Y; gz[h] = f.Z;
+					if (f.Car != null)
+					{
+						p = VrWalk.FromCar(f.Car, f.Position);
+						gx[h] = VrWalk.FromCar(f.Car, f.Position + f.X) - p;
+						gy[h] = VrWalk.FromCar(f.Car, f.Position + f.Y) - p;
+						gz[h] = VrWalk.FromCar(f.Car, f.Position + f.Z) - p;
+					}
 					grip = f.Grip;
 				}
 				else
@@ -253,7 +269,7 @@ namespace OpenBve.Graphics
 							baseAngle = 0.0;
 							Turn = 0.0;
 							Setting = Switch.Off;
-							Grab(h, hold[h], gx[h], gy[h], inward, x0, y0);
+							Grab(h, hold[h], hole, gx[h], gy[h], inward, x0, y0);
 							Inserts++;
 							input?.Vibrate(h, 0.8f, 0.025);
 							Clack(train, mouth);
@@ -293,7 +309,7 @@ namespace OpenBve.Graphics
 						Turn = d * Step + Math.Max(-Give, Math.Min(Give, wrist - d * Step));
 						InLock(hole, inward, x0, y0, out o, out kx, out ky, out kz);
 						Vector3 at = o + kx * HoldPoint.X + ky * HoldPoint.Y + kz * HoldPoint.Z;
-						if (d == 0 && Vector3.Dot(hold[h] - grabPosition, -inward) > PullOut)
+						if (d == 0 && Vector3.Dot(hold[h] - hole - grabFromHole, -inward) > PullOut)
 						{
 							At = Where.Hand;
 							Turn = 0.0;
@@ -317,7 +333,7 @@ namespace OpenBve.Graphics
 						{
 							if (valid[g] && rising[g] && (hold[g] - at).Norm() < GrabReach)
 							{
-								Grab(g, hold[g], gx[g], gy[g], inward, x0, y0);
+								Grab(g, hold[g], hole, gx[g], gy[g], inward, x0, y0);
 								input?.Vibrate(g, 0.4f, 0.015);
 								break;
 							}
@@ -342,6 +358,7 @@ namespace OpenBve.Graphics
 				Log("key switch at " + Setting.ToString().ToUpperInvariant() + (Setting == Switch.On ? ": the door panel works the train's doors." : Setting == Switch.Crew ? ": the door panel works only its own car's doors." : ": the door panel is off."));
 			}
 			Place(o, kx, ky, kz);
+			VrKeySwitch.Update(); // and the barrel with it, this frame (a snap to ON had it a frame behind)
 
 			// the hands: pinching the key while they hold it; in the lock the hand turns with it
 			for (int h = 0; h < 2; h++)
@@ -437,7 +454,7 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>Takes hold of the key in the lock: its turn follows the wrist's roll from here.</summary>
-		private static void Grab(int h, Vector3 position, Vector3 gx, Vector3 gy, Vector3 inward, Vector3 x0, Vector3 y0)
+		private static void Grab(int h, Vector3 position, Vector3 hole, Vector3 gx, Vector3 gy, Vector3 inward, Vector3 x0, Vector3 y0)
 		{
 			Holder = h;
 			choose[h] = true;
@@ -445,7 +462,7 @@ namespace OpenBve.Graphics
 			rollAxis = Math.Abs(Vector3.Dot(gx, inward)) <= Math.Abs(Vector3.Dot(gy, inward)) ? 0 : 1;
 			lastRoll = Roll(h, gx, gy, inward, x0, y0);
 			wristTurn = Turn;
-			grabPosition = position;
+			grabFromHole = position - hole;
 		}
 
 		private static double Roll(int h, Vector3 gx, Vector3 gy, Vector3 inward, Vector3 x0, Vector3 y0)

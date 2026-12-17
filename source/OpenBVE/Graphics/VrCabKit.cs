@@ -297,6 +297,7 @@ namespace OpenBve.Graphics
 			{
 				VrKey.Build(train, -1, VrDoorPanel.KeyModel); // the driver's door key, on the belt
 			}
+			VrKeySwitch.Build(train); // a modelled key switch on each keyhole (DESIGN §17.26)
 			foreach (XmlElement e in windows)
 			{
 				VrWindow.Configure(train, e);
@@ -321,12 +322,16 @@ namespace OpenBve.Graphics
 			/// the conductor's car; the right one -1, the cars behind it; 0 the middle one), from its place in the car
 			/// (after Flip). The user's 4th headset test: "the left most buttons open cars 1-5 and the right most buttons
 			/// open cars 6-10".</summary>
+			/// <summary>The line between the panel's two columns, where the key switch isn't on it (the R62a's sits over
+			/// the right-hand column; DESIGN §17.25). Null: the keyhole.</summary>
+			internal Vector3? Middle;
+
 			internal void Doors(Vector3 at, Vector3 push, out int side, out int half)
 			{
 				side = push.X > 0.0 ? 1 : 0;
 				// facing the panel (looking along push, up +y), your right is up x push
 				Vector3 right = new Vector3(push.Z, 0.0, -push.X);
-				double across = Vector3.Dot(at - Keyhole, right);
+				double across = Vector3.Dot(at - (Middle ?? Keyhole), right);
 				half = across < -0.015 ? 1 : across > 0.015 ? -1 : 0;
 			}
 		}

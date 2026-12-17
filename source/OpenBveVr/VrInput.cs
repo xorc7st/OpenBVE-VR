@@ -1,6 +1,10 @@
-// OpenBVE VR: Touch controller input through OpenXR actions.
-// One action set, bound for the Oculus Touch profile (Quest 2 over Link / Air Link).
+// OpenBVE VR: controller input through OpenXR actions.
+// One action set, with suggested bindings for every major PC VR controller (DESIGN §17.23): Meta Touch (Quest, Rift),
+// Valve Index, HTC Vive wands, Windows Mixed Reality and HP Reverb G2, Samsung Odyssey, Vive Cosmos and Focus 3,
+// Pico 4, and the plain "simple controller" any runtime has. The game reads the same actions whatever the controller:
+// grip, trigger, the lower and upper buttons (A/X, B/Y), the stick and its click.
 using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace OpenBveVr
@@ -37,9 +41,20 @@ namespace OpenBveVr
 		public bool Menu;
 	}
 
-	/// <summary>The two Touch controllers.</summary>
+	/// <summary>The two controllers.</summary>
 	public sealed unsafe class VrInput : IDisposable
 	{
+		/// <summary>OpenXR extensions for controllers that aren't in the core spec: enabled on the instance when the runtime
+		/// has them, so their bindings below can be suggested.</summary>
+		internal static readonly string[] ControllerExtensions =
+		{
+			"XR_EXT_hp_mixed_reality_controller",
+			"XR_EXT_samsung_odyssey_controller",
+			"XR_HTC_vive_cosmos_controller_interaction",
+			"XR_HTC_vive_focus3_controller_interaction",
+			"XR_BD_controller_interaction",
+		};
+		private readonly HashSet<string> extensions;
 		private readonly VrSession.LogFunction log;
 		private readonly ulong instance;
 		private readonly ulong session;
@@ -59,8 +74,9 @@ namespace OpenBveVr
 		/// <summary>The controller state from the last Update: 0 = left, 1 = right.</summary>
 		public VrHandState Hand(int index) => hands[index];
 
-		internal VrInput(ulong instance, ulong session, ulong playSpace, VrSession.LogFunction log)
+		internal VrInput(ulong instance, ulong session, ulong playSpace, VrSession.LogFunction log, HashSet<string> extensions)
 		{
+			this.extensions = extensions ?? new HashSet<string>();
 			this.instance = instance;
 			this.session = session;
 			this.playSpace = playSpace;
@@ -141,46 +157,25 @@ namespace OpenBveVr
 			menu = CreateAction("menu", "Menu", XrConst.ActionTypeBoolean);
 			haptic = CreateAction("haptic", "Vibration", XrConst.ActionTypeVibration);
 
-			// Oculus Touch: Quest 2, Quest Pro and Rift S controllers over Link.
-			string[] side = { "/user/hand/left", "/user/hand/right" };
-			var b = new System.Collections.Generic.List<XrActionSuggestedBinding>();
-			void Bind(ulong action, string path) => b.Add(new XrActionSuggestedBinding { action = action, binding = Path(path) });
-			for (int h = 0; h < 2; h++)
+			int accepted = 0;
+			List<string> refused = new List<string>();
+			foreach (Profile profile in Profiles())
 			{
-				string s = side[h];
-				Bind(gripPose, s + "/input/grip/pose");
-				Bind(aimPose, s + "/input/aim/pose");
-				Bind(squeeze, s + "/input/squeeze/value");
-				Bind(trigger, s + "/input/trigger/value");
-				Bind(triggerTouch, s + "/input/trigger/touch");
-				Bind(thumbTouch, s + "/input/thumbrest/touch");
-				Bind(thumbTouch, s + "/input/thumbstick/touch");
-				Bind(thumbTouch, s + (h == 0 ? "/input/x/touch" : "/input/a/touch"));
-				Bind(thumbTouch, s + (h == 0 ? "/input/y/touch" : "/input/b/touch"));
-				Bind(primary, s + (h == 0 ? "/input/x/click" : "/input/a/click"));
-				Bind(secondary, s + (h == 0 ? "/input/y/click" : "/input/b/click"));
-				Bind(stickClick, s + "/input/thumbstick/click");
-				Bind(stick, s + "/input/thumbstick");
-				Bind(haptic, s + "/output/haptic");
-			}
-			Bind(menu, "/user/hand/left/input/menu/click");
-
-			XrActionSuggestedBinding[] bindings = b.ToArray();
-			fixed (XrActionSuggestedBinding* p = bindings)
-			{
-				XrInteractionProfileSuggestedBinding suggest = new XrInteractionProfileSuggestedBinding
+				if (profile.Extension != null && !extensions.Contains(profile.Extension))
 				{
-					type = XrType.InteractionProfileSuggestedBinding,
-					interactionProfile = Path("/interaction_profiles/oculus/touch_controller"),
-					countSuggestedBindings = (uint)bindings.Length,
-					suggestedBindings = p
-				};
-				int r = Xr.xrSuggestInteractionProfileBindings(instance, ref suggest);
-				if (r < 0)
-				{
-					log("VR: the runtime refused the Touch controller bindings (" + r + ").");
-					return false;
+					continue;
 				}
+				string why = Suggest(profile);
+				if (why == null) accepted++;
+				else refused.Add(profile.Name + " (" + why + ")");
+			}
+			if (refused.Count > 0)
+			{
+				log("VR: the runtime refused the bindings for " + string.Join(", ", refused) + ".");
+			}
+			if (accepted == 0)
+			{
+				return false;
 			}
 
 			ulong set = actionSet;
@@ -212,8 +207,132 @@ namespace OpenBveVr
 					log("VR: could not create the pointing space (the menu points from the grip instead).");
 				}
 			}
-			log("VR: Touch controller actions ready.");
+			log("VR: controller actions ready (" + accepted + " controller types bound).");
 			return true;
+		}
+
+		/// <summary>One controller type's suggested bindings: (action, hand: 0 left, 1 right, -1 both, input path).</summary>
+		private sealed class Profile
+		{
+			internal string Name, Path, Extension;
+			internal readonly List<KeyValuePair<ulong, string>> Bindings = new List<KeyValuePair<ulong, string>>();
+			private Profile Add(ulong action, int hand, string input)
+			{
+				if (hand <= 0) Bindings.Add(new KeyValuePair<ulong, string>(action, "/user/hand/left" + input));
+				if (hand != 0) Bindings.Add(new KeyValuePair<ulong, string>(action, "/user/hand/right" + input));
+				return this;
+			}
+			internal Profile Both(ulong action, string input) => Add(action, -1, input);
+			internal Profile Left(ulong action, string input) => Add(action, 0, input);
+			internal Profile Right(ulong action, string input) => Add(action, 1, input);
+		}
+
+		/// <summary>Every controller type, with the game's actions on the buttons it has. The jobs: grip holds, the trigger
+		/// presses and points; the lower button (A/X) works the doors on trains without a door panel; the left upper button
+		/// (Y) held changes player size and walking speed; the left stick (or trackpad) walks and its click held sits or
+		/// stands; the right stick turns. Controllers without A/B/X/Y use their menu button and trackpad click instead.</summary>
+		private IEnumerable<Profile> Profiles()
+		{
+			Profile P(string name, string path, string extension = null) =>
+				new Profile { Name = name, Path = path, Extension = extension }
+					.Both(gripPose, "/input/grip/pose").Both(aimPose, "/input/aim/pose").Both(haptic, "/output/haptic");
+
+			// Meta Touch: Quest 1/2/3/Pro and Rift S over Link, Air Link, Virtual Desktop or SteamVR.
+			yield return P("Meta Touch", "/interaction_profiles/oculus/touch_controller")
+				.Both(squeeze, "/input/squeeze/value").Both(trigger, "/input/trigger/value").Both(triggerTouch, "/input/trigger/touch")
+				.Both(thumbTouch, "/input/thumbrest/touch").Both(thumbTouch, "/input/thumbstick/touch")
+				.Left(thumbTouch, "/input/x/touch").Left(thumbTouch, "/input/y/touch").Right(thumbTouch, "/input/a/touch").Right(thumbTouch, "/input/b/touch")
+				.Left(primary, "/input/x/click").Left(secondary, "/input/y/click").Right(primary, "/input/a/click").Right(secondary, "/input/b/click")
+				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick").Left(menu, "/input/menu/click");
+
+			// Valve Index (Knuckles): A and B on each hand, a stick and a trackpad.
+			yield return P("Valve Index", "/interaction_profiles/valve/index_controller")
+				.Both(squeeze, "/input/squeeze/value").Both(trigger, "/input/trigger/value").Both(triggerTouch, "/input/trigger/touch")
+				.Both(thumbTouch, "/input/thumbstick/touch").Both(thumbTouch, "/input/trackpad/touch").Both(thumbTouch, "/input/a/touch").Both(thumbTouch, "/input/b/touch")
+				.Both(primary, "/input/a/click").Both(secondary, "/input/b/click")
+				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick");
+
+			// HTC Vive / Vive Pro wands: a trackpad instead of a stick, a menu button instead of A/B/X/Y.
+			yield return P("HTC Vive", "/interaction_profiles/htc/vive_controller")
+				.Both(squeeze, "/input/squeeze/click").Both(trigger, "/input/trigger/value")
+				.Both(thumbTouch, "/input/trackpad/touch").Both(stick, "/input/trackpad").Both(stickClick, "/input/trackpad/click")
+				.Left(secondary, "/input/menu/click").Left(menu, "/input/menu/click").Right(primary, "/input/menu/click");
+
+			// Windows Mixed Reality (and Samsung Odyssey): a stick and a trackpad, a menu button.
+			foreach (string[] wmr in new[]
+			{
+				new[] { "Windows Mixed Reality", "/interaction_profiles/microsoft/motion_controller", null },
+				new[] { "Samsung Odyssey", "/interaction_profiles/samsung/odyssey_controller", "XR_EXT_samsung_odyssey_controller" },
+			})
+			{
+				yield return P(wmr[0], wmr[1], wmr[2])
+					.Both(squeeze, "/input/squeeze/click").Both(trigger, "/input/trigger/value")
+					.Both(stick, "/input/thumbstick").Both(stickClick, "/input/thumbstick/click")
+					.Both(thumbTouch, "/input/trackpad/touch").Both(primary, "/input/trackpad/click")
+					.Both(secondary, "/input/menu/click").Left(menu, "/input/menu/click");
+			}
+
+			// HP Reverb G2: A/B/X/Y and a stick, like Touch, without the touch sensors.
+			yield return P("HP Reverb G2", "/interaction_profiles/hp/mixed_reality_controller", "XR_EXT_hp_mixed_reality_controller")
+				.Both(squeeze, "/input/squeeze/value").Both(trigger, "/input/trigger/value")
+				.Left(primary, "/input/x/click").Left(secondary, "/input/y/click").Right(primary, "/input/a/click").Right(secondary, "/input/b/click")
+				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick").Both(menu, "/input/menu/click");
+
+			// HTC Vive Cosmos.
+			yield return P("HTC Vive Cosmos", "/interaction_profiles/htc/vive_cosmos_controller", "XR_HTC_vive_cosmos_controller_interaction")
+				.Both(squeeze, "/input/squeeze/click").Both(trigger, "/input/trigger/value").Both(thumbTouch, "/input/thumbstick/touch")
+				.Left(primary, "/input/x/click").Left(secondary, "/input/y/click").Right(primary, "/input/a/click").Right(secondary, "/input/b/click")
+				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick").Left(menu, "/input/menu/click");
+
+			// HTC Vive Focus 3 / XR Elite.
+			yield return P("HTC Vive Focus 3", "/interaction_profiles/htc/vive_focus3_controller", "XR_HTC_vive_focus3_controller_interaction")
+				.Both(squeeze, "/input/squeeze/click").Both(trigger, "/input/trigger/value").Both(triggerTouch, "/input/trigger/touch")
+				.Both(thumbTouch, "/input/thumbstick/touch").Both(thumbTouch, "/input/thumbrest/touch")
+				.Left(primary, "/input/x/click").Left(secondary, "/input/y/click").Right(primary, "/input/a/click").Right(secondary, "/input/b/click")
+				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick").Left(menu, "/input/menu/click");
+
+			// Pico 4 (on a runtime that has it; over SteamVR it shows as Touch).
+			yield return P("Pico 4", "/interaction_profiles/bytedance/pico4_controller", "XR_BD_controller_interaction")
+				.Both(squeeze, "/input/squeeze/value").Both(trigger, "/input/trigger/value").Both(triggerTouch, "/input/trigger/touch")
+				.Both(thumbTouch, "/input/thumbstick/touch")
+				.Left(thumbTouch, "/input/x/touch").Left(thumbTouch, "/input/y/touch").Right(thumbTouch, "/input/a/touch").Right(thumbTouch, "/input/b/touch")
+				.Left(primary, "/input/x/click").Left(secondary, "/input/y/click").Right(primary, "/input/a/click").Right(secondary, "/input/b/click")
+				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick").Left(menu, "/input/menu/click");
+
+			// Anything else: the core "simple controller" (a select button and a menu button) every runtime maps.
+			yield return P("simple controller", "/interaction_profiles/khr/simple_controller")
+				.Both(trigger, "/input/select/click").Both(menu, "/input/menu/click");
+		}
+
+		/// <summary>Suggests one controller type's bindings. Returns null when the runtime takes them, else why not.</summary>
+		private string Suggest(Profile profile)
+		{
+			XrActionSuggestedBinding[] bindings = new XrActionSuggestedBinding[profile.Bindings.Count];
+			ulong profilePath;
+			try
+			{
+				for (int i = 0; i < bindings.Length; i++)
+				{
+					bindings[i] = new XrActionSuggestedBinding { action = profile.Bindings[i].Key, binding = Path(profile.Bindings[i].Value) };
+				}
+				profilePath = Path(profile.Path);
+			}
+			catch (InvalidOperationException ex)
+			{
+				return ex.Message;
+			}
+			fixed (XrActionSuggestedBinding* p = bindings)
+			{
+				XrInteractionProfileSuggestedBinding suggest = new XrInteractionProfileSuggestedBinding
+				{
+					type = XrType.InteractionProfileSuggestedBinding,
+					interactionProfile = profilePath,
+					countSuggestedBindings = (uint)bindings.Length,
+					suggestedBindings = p
+				};
+				int r = Xr.xrSuggestInteractionProfileBindings(instance, ref suggest);
+				return r >= 0 ? null : "error " + r;
+			}
 		}
 
 		private float GetFloat(ulong action, int h)

@@ -187,6 +187,48 @@ namespace OpenBve.Graphics
 			return Derive(source, new[] { new ObjectState(part) { Translation = sourceState.Translation } }, null, "vr-lift:" + name);
 		}
 
+		/// <summary>Lifts everything of the cab part `file` lying wholly inside the box min..max (the part's own coordinates;
+		/// only what's drawn with `texture`, if given) out as a part of its own, with the source's animation and position: a
+		/// window sash built into the cab's wall (VrWindow, DESIGN §17.25). Null if nothing is inside.</summary>
+		internal static AnimatedObject CutBox(TrainBase train, int car, string file, Vector3 min, Vector3 max, string texture, string name)
+		{
+			AnimatedObject source = VrCabButtons.FindPart(train, car, file, -1);
+			if (source?.States == null || source.States.Length == 0)
+			{
+				Program.FileSystem.AppendToLogFile("VR: " + name + ": no cab part " + file + " to lift it from.");
+				return null;
+			}
+			ObjectState sourceState = source.States[Math.Max(0, Math.Min(source.States.Length - 1, source.CurrentState))];
+			if (sourceState.Prototype?.Mesh?.Faces == null || sourceState.Prototype.Mesh.Vertices == null) return null;
+			OwnCopy(source, sourceState);
+			Mesh mesh = sourceState.Prototype.Mesh;
+			Func<ushort, bool> usesMaterial = null;
+			if (!string.IsNullOrEmpty(texture))
+			{
+				bool[] uses = new bool[mesh.Materials.Length];
+				for (int i = 0; i < uses.Length; i++)
+				{
+					string path = (mesh.Materials[i].DaytimeTexture?.Origin as OpenBveApi.Textures.PathOrigin)?.Path;
+					uses[i] = path != null && string.Equals(System.IO.Path.GetFileName(path), texture, StringComparison.OrdinalIgnoreCase);
+				}
+				usesMaterial = m => m < uses.Length && uses[m];
+			}
+			List<Triangle> found = Collect(mesh, v =>
+			{
+				Vector3 c = mesh.Vertices[v.Index].Coordinates;
+				return c.X >= min.X && c.X <= max.X && c.Y >= min.Y && c.Y <= max.Y && c.Z >= min.Z && c.Z <= max.Z;
+			}, true, usesMaterial);
+			if (found.Count == 0)
+			{
+				Program.FileSystem.AppendToLogFile("VR: " + name + ": nothing of " + file + " inside its box; not lifted.");
+				return null;
+			}
+			changed[mesh] = sourceState.Prototype.Dynamic;
+			StaticObject part = Build(mesh, found, null, false, new Vector3(0, 0, 1));
+			Program.FileSystem.AppendToLogFile("VR: lifted " + name + " out of " + file + ": " + found.Count + " triangle(s) inside its box.");
+			return Derive(source, new[] { new ObjectState(part) { Translation = sourceState.Translation } }, null, "vr-lift:" + name);
+		}
+
 		/// <summary>How far a painted button's cap stands out of the wall (it can't be pushed further in than this).</summary>
 		internal const double PaintedProud = 0.004;
 		private const double PaintedLampProud = 0.0012;

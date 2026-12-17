@@ -75,6 +75,8 @@ namespace OpenBve.Graphics
 			internal Vector3 At, In = new Vector3(1, 0, 0), Up = new Vector3(0, 1, 0);
 			internal double Reach = 0.2;
 			internal AnimatedObject Panel;
+			/// <summary>The modelled key switch's escutcheon side and rosette radius (vr.xml lockplate=, lockdisc=; VrKeySwitch).</summary>
+			internal double PlateSize = VrKeySwitch.DefaultPlate, DiscRadius = VrKeySwitch.DefaultDisc;
 		}
 
 		internal static readonly System.Collections.Generic.List<Lock> Locks = new System.Collections.Generic.List<Lock>();
@@ -85,6 +87,8 @@ namespace OpenBve.Graphics
 		internal static string KeyModel = "";
 
 		internal static bool Closing(int side) => pending.Exists(p => p.Side == side);
+		/// <summary>CLOSE waits (a chime, an announcement, a delay) before the doors shut; not on a train with none (the R32's).</summary>
+		internal static bool Warns => closeDelay > 0.0 || warning != null || announce != null;
 		internal static bool WarningPlaying => warningSource != null && warningSource.IsPlaying();
 
 		/// <summary>Which keyed panel this driver's-cab button (lifted from `from` at `at`) is on: its keyhole's number, or -1.</summary>
@@ -134,7 +138,9 @@ namespace OpenBve.Graphics
 				At = VrCabKit.Vec(e, "keyhole", Vector3.Zero),
 				In = Vector3.Normalize(VrCabKit.Vec(e, "keyin", new Vector3(1, 0, 0))),
 				Part = e.GetAttribute("keypart"),
-				Reach = VrCabKit.Num(e, "keyreach", 0.2)
+				Reach = VrCabKit.Num(e, "keyreach", 0.2),
+				PlateSize = VrCabKit.Num(e, "lockplate", VrKeySwitch.DefaultPlate),
+				DiscRadius = VrCabKit.Num(e, "lockdisc", VrKeySwitch.DefaultDisc)
 			});
 		}
 

@@ -15,9 +15,10 @@
   <Button control="12" name="right OPEN"            from="New cab/cab.b3d" at="1.0907,2.5299,-0.9986" radius="0.013" push="0.960,0.102,0.262" travel="0.003" action="Door:OpenRight" />
   <Button control="13" name="right CLOSE"           from="New cab/cab.b3d" at="1.0954,2.4854,-0.9986" radius="0.013" push="0.960,0.102,0.262" travel="0.003" action="Door:CloseRight" />
   <Button control="14" name="BUZZER"                from="New cab/cab.b3d" at="1.0726,2.5297,-0.9322" radius="0.013" push="0.960,0.102,0.262" travel="0.003" action="Command:HornSecondary" mode="hold" />
-  <!-- Pushable, but they do nothing yet: the sim has no door zones, shuttle or recycle. -->
-  <Button control="15" name="left PARTIAL CLOSE"    from="New cab/cab.b3d" at="1.0990,2.5926,-0.8525" radius="0.013" push="0.993,0.118,0" travel="0.003" action="None" />
-  <Button control="16" name="right PARTIAL CLOSE"   from="New cab/cab.b3d" at="1.0990,2.5926,-0.9904" radius="0.013" push="0.993,0.118,0" travel="0.003" action="None" />
+  <!-- PARTIAL CLOSE shuts one leaf of each doorway on its side (as on the R142); SHUTTLE, DEZONING and LOCAL RECYCLE are
+       pushable but do nothing yet: the sim has no door zones, shuttle or recycle. -->
+  <Button control="15" name="left PARTIAL CLOSE"    from="New cab/cab.b3d" at="1.0990,2.5926,-0.8525" radius="0.013" push="0.993,0.118,0" travel="0.003" action="Door:PartialLeft" />
+  <Button control="16" name="right PARTIAL CLOSE"   from="New cab/cab.b3d" at="1.0990,2.5926,-0.9904" radius="0.013" push="0.993,0.118,0" travel="0.003" action="Door:PartialRight" />
   <Button control="17" name="SHUTTLE"               from="New cab/cab.b3d" at="1.0990,2.5926,-0.9210" radius="0.013" push="0.993,0.118,0" travel="0.003" action="None" />
   <Button control="18" name="DEZONING"              from="New cab/cab.b3d" at="1.0895,2.3564,-0.9267" radius="0.013" push="0.960,0.102,0.262" travel="0.003" action="None" />
   <Button control="19" name="LOCAL RECYCLE"         from="New cab/cab.b3d" at="1.0777,2.4852,-0.9332" radius="0.013" push="0.960,0.102,0.262" travel="0.003" action="None" />
@@ -25,6 +26,45 @@
   <Lamp control="20" name="left ZONE LIGHT"   from="New cab/cab.b3d" at="1.0945,2.6308,-0.8525" radius="0.014" push="0.993,0.118,0" light="doorsleft" color="255,50,35" />
   <Lamp control="21" name="DOOR ENABLE"       from="New cab/cab.b3d" at="1.0945,2.6308,-0.9210" radius="0.014" push="0.993,0.118,0" light="doorenable" color="255,50,35" />
   <Lamp control="22" name="right ZONE LIGHT"  from="New cab/cab.b3d" at="1.0945,2.6308,-0.9904" radius="0.014" push="0.993,0.118,0" light="doorsright" color="255,50,35" />
+  <!-- The door panel at the cab's front LEFT corner (DESIGN §17.25), for platforms on the left: the cab shows it only
+       as part of a photo (CBTC_Box_And_MDC.png) on the box beside the windscreen, turned back towards the cab, and bent
+       in two, so a flat 3D one is built from that photo by vr-dev/tools/panel_from_photo (spec
+       specs/R211A-left-door-panel.json) 5 mm in front of it (its model's coordinates are the cab's: z + 9.2). Laid out as
+       the right one (left column = left-side doors), with its own keyhole: the key works whichever panel it's turned
+       in, and only that one. -->
+  <Attach object="LeftDoorPanel.csv" position="0,0,9.2" />
+  <Lamp control="60" name="left ZONE LIGHT" from="LeftDoorPanel.csv" at="-1.1552,2.452,-0.6679" radius="0.0135" push="-0.3779,0,0.9258" light="doorsleft" color="255,50,35" />
+  <Lamp control="61" name="DOOR ENABLE" from="LeftDoorPanel.csv" at="-1.097,2.452,-0.6442" radius="0.0135" push="-0.3779,0,0.9258" light="doorenable" color="255,50,35" />
+  <Lamp control="62" name="right ZONE LIGHT" from="LeftDoorPanel.csv" at="-1.0391,2.452,-0.6205" radius="0.0135" push="-0.3779,0,0.9258" light="doorsright" color="255,50,35" />
+  <DoorPanel name="left door panel" keyhole="-1.0979,2.3393,-0.6467" keypart="LeftDoorPanel.csv" keyin="-0.3779,0,0.9258" keyreach="0.20" />
+  <Button control="50" name="left OPEN" from="LeftDoorPanel.csv" at="-1.1536,2.2681,-0.6667" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="Door:OpenLeft" />
+  <Button control="51" name="left CLOSE" from="LeftDoorPanel.csv" at="-1.1536,2.2246,-0.6667" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="Door:CloseLeft" />
+  <Button control="52" name="right OPEN" from="LeftDoorPanel.csv" at="-1.0382,2.2748,-0.6196" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="Door:OpenRight" />
+  <Button control="53" name="right CLOSE" from="LeftDoorPanel.csv" at="-1.0382,2.2325,-0.6196" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="Door:CloseRight" />
+  <Button control="54" name="BUZZER" from="LeftDoorPanel.csv" at="-1.095,2.2728,-0.6428" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="Command:HornSecondary" mode="hold" />
+  <Button control="55" name="left PARTIAL CLOSE" from="LeftDoorPanel.csv" at="-1.1547,2.4077,-0.6672" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="Door:PartialLeft" />
+  <Button control="56" name="right PARTIAL CLOSE" from="LeftDoorPanel.csv" at="-1.0385,2.4085,-0.6198" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="Door:PartialRight" />
+  <Button control="57" name="SHUTTLE" from="LeftDoorPanel.csv" at="-1.0979,2.4077,-0.644" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="None" />
+  <Button control="58" name="DEZONING" from="LeftDoorPanel.csv" at="-1.04,2.3405,-0.6204" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="None" />
+  <Button control="59" name="LOCAL RECYCLE" from="LeftDoorPanel.csv" at="-1.095,2.2285,-0.6428" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="None" />
+  <!-- Conductor mode (/vrrole=conductor, DESIGN §17.25): both door panels are copied into the cab of car 5 (car 4
+       counting from 0: a reversed car, so they're mirrored), whose body has the same cab. Every button and lamp on them
+       gets a twin there (controls + 100) that works only with the key turned in that panel's keyhole: each panel works
+       the doors on its own side of the train, its left column cars 1-5 and its right column cars 6-10. The T/O (the AI)
+       buzzes twice once the doors are shut; buzz back twice and the train leaves. -->
+  <Conductor car="4" mirror="true" name="conductor's right panel" panel="New cab/cab.b3d" onto="New cab/cab.b3d" min="0.95,2.20,-1.10" max="1.25,3.05,-0.55" face="1,0,0" plate="1.19"
+             keyhole="1.0746,2.4171,-0.9471" buzzerbutton="BUZZER" signal="2" controls="100"
+             buzzer="Sounds/Buzzer.wav" key="../Common/VaporKey.csv">
+    <Panel name="conductor's left panel" panel="LeftDoorPanel.csv" min="-1.26,2.04,-0.73" max="-0.94,2.83,-0.54" face="-0.3779,0,0.9258" keyhole="-1.0979,2.3393,-0.6467" />
+  </Conductor>
+  <!-- Cab side windows (DESIGN §17.25): the right-hand drop sash is built into the cab's wall (New cab/cab.b3d, the 3D
+       frame drawn with Right_Wall.png in the opening's top half), so it's lifted out by its box and pulled down by hand,
+       0.42 m to the opening's sill. The left-hand window is only a see-through photo on the leaning wall (Left_Wall.png),
+       narrower (0.41 m against 0.50) and 0.33 m further forward, so no copy of this sash fits it; car 5's cab (Body/New
+       cab/Cab.b3d) has both windows painted the same way. Those stay as they are: there's no glass, so you lean out
+       through them all the same. -->
+  <Window part="New cab/cab.b3d" min="1.19,2.345,-1.665" max="1.27,2.812,-1.15" travel="0.42" control="30" other="none" conductor="none" />
+
   <!-- The TOD (step 11, DESIGN §17.15): this cab's middle screen (New cab/Cab.b3d, texture ScreenMid.png; the panel puts
        the cab at z + 9.2) is a photo of an operating screen. The R142's working TOD (pages, 48 touch zones on 7 screens, and its route system plugin
        BVEC_ATS, which runs from the R142's folder in place of this train's own OS_ATS) is fitted onto that photo's

@@ -35,6 +35,8 @@ namespace OpenBve.Graphics
 		internal static bool Requested;
 		/// <summary>The train's vr.xml has a conductor's panel, and it was made.</summary>
 		internal static bool Configured;
+		/// <summary>The train's vr.xml has a &lt;Conductor&gt; (whether or not its panel could be made).</summary>
+		internal static bool Wanted;
 		internal static bool Active => Requested && Configured;
 
 		/// <summary>The conductor's car (0-based) and whether it runs reversed (its panel is mirrored).</summary>
@@ -50,6 +52,8 @@ namespace OpenBve.Graphics
 			internal AnimatedObject Part;
 			internal VrCabKit.TwinPlace Twin;
 			internal Vector3 Hole, In, Up = new Vector3(0, 1, 0);
+			/// <summary>The modelled key switch's escutcheon side and rosette radius (lockplate=, lockdisc=; VrKeySwitch).</summary>
+			internal double PlateSize = VrKeySwitch.DefaultPlate, DiscRadius = VrKeySwitch.DefaultDisc;
 			/// <summary>Its vr.xml element while it waits for its panel to be in the cab (an &lt;Attach&gt;ed one).</summary>
 			internal XmlElement Def;
 		}
@@ -104,6 +108,7 @@ namespace OpenBve.Graphics
 		internal static void Reset()
 		{
 			Configured = false;
+			Wanted = false;
 			Car = -1;
 			Mirrored = false;
 			Panels.Clear();
@@ -128,6 +133,7 @@ namespace OpenBve.Graphics
 		/// lifted out of the driver's panel.</summary>
 		internal static void Configure(TrainBase train, XmlElement e, string kitFolder)
 		{
+			Wanted = true;
 			int car = (int)VrCabKit.Num(e, "car", -1);
 			if (car < 0 || car >= train.Cars.Length)
 			{
@@ -138,7 +144,11 @@ namespace OpenBve.Graphics
 			string onto = e.GetAttribute("onto");
 			int controls = (int)VrCabKit.Num(e, "controls", 100);
 			string buzzer = e.HasAttribute("buzzerbutton") ? e.GetAttribute("buzzerbutton") : "BUZZER";
-			Post first = AddPanel(train, e, car, onto, controls, buzzer, null, e.HasAttribute("name") ? e.GetAttribute("name") : "conductor's panel");
+			// mirror="true|false": whether the copy must be turned round (the car runs reversed), when the car's own cab model
+			// has too few corners near the panel to tell (a wall that is one big photo, as on the R142A; DESIGN §17.25)
+			bool? mirror = null;
+			if (e.HasAttribute("mirror")) mirror = string.Equals(e.GetAttribute("mirror"), "true", StringComparison.OrdinalIgnoreCase);
+			Post first = AddPanel(train, e, car, onto, controls, buzzer, mirror, e.HasAttribute("name") ? e.GetAttribute("name") : "conductor's panel");
 			if (first == null)
 			{
 				return;
@@ -241,7 +251,9 @@ namespace OpenBve.Graphics
 				Index = replace >= 0 ? replace : Panels.Count
 			};
 			twin.Keyhole = twin.Flip(VrCabKit.Vec(e, "keyhole", Vector3.Zero));
-			Post post = new Post { Name = name, File = file, Min = min, Max = max, Part = copy.Part, Twin = twin, Hole = twin.Keyhole, In = twin.Flip(face) };
+			if (e.HasAttribute("middle")) twin.Middle = twin.Flip(VrCabKit.Vec(e, "middle", Vector3.Zero));
+			Post post = new Post { Name = name, File = file, Min = min, Max = max, Part = copy.Part, Twin = twin, Hole = twin.Keyhole, In = twin.Flip(face),
+				PlateSize = VrCabKit.Num(e, "lockplate", VrKeySwitch.DefaultPlate), DiscRadius = VrCabKit.Num(e, "lockdisc", VrKeySwitch.DefaultDisc) };
 			if (replace >= 0) Panels[replace] = post;
 			else Panels.Add(post);
 			return post;

@@ -71,6 +71,18 @@ namespace OpenBve.Graphics
 			string file = e.GetAttribute("part");
 			double travel = VrCabKit.Num(e, "travel", 0.6);
 			int control = (int)VrCabKit.Num(e, "control", 30);
+			bool boxed = e.HasAttribute("min") && e.HasAttribute("max");
+			Vector3 boxMin = VrCabKit.Vec(e, "min", Vector3.Zero), boxMax = VrCabKit.Vec(e, "max", Vector3.Zero);
+			if (boxed)
+			{
+				// the sash is built into a wall (the R211A's): lift what's inside the box out as a part of its own, which
+				// then stands for it here (its copies are made from it)
+				AnimatedObject lifted = VrCabLift.CutBox(train, -1, file, boxMin, boxMax,
+					e.HasAttribute("texture") ? e.GetAttribute("texture") : null, "driver's cab window sash");
+				if (lifted == null) return;
+				VrCabKit.AddTo(train, -1, new List<AnimatedObject> { lifted });
+				file = lifted.StateFiles[0];
+			}
 			AnimatedObject own = VrCabButtons.FindPart(train, -1, file, -1);
 			if (own?.States == null || own.States.Length == 0)
 			{
@@ -85,21 +97,33 @@ namespace OpenBve.Graphics
 			}
 			Add(train, own, -1, control, travel, was, "driver's cab window");
 			// the other side: the cab's own sash there (other=), or a mirror image of this one
-			AnimatedObject other = e.HasAttribute("other") ? VrCabButtons.FindPart(train, -1, e.GetAttribute("other"), -1) : null;
+			// other="none": the other side's opening is only a see-through photo of a different window, which no copy of this
+			// sash fits (the R211A's); likewise conductor="none" (DESIGN §17.25)
+			bool noOther = string.Equals(e.GetAttribute("other"), "none", StringComparison.OrdinalIgnoreCase);
+			bool noConductor = string.Equals(e.GetAttribute("conductor"), "none", StringComparison.OrdinalIgnoreCase);
+			AnimatedObject other = e.HasAttribute("other") && !noOther ? VrCabButtons.FindPart(train, -1, e.GetAttribute("other"), -1) : null;
 			if (other?.States != null && other.States.Length > 0)
 			{
 				double otherWas = other.TranslateZFunction == null ? 0.0 : Math.Max(0.0, Math.Min(travel, other.TranslateZFunction.LastResult * other.TranslateZDirection.Norm()));
 				Add(train, other, -1, control + 1, travel, otherWas, "driver's cab window (other side)");
 			}
-			else
+			else if (!noOther)
 			{
 				if (e.HasAttribute("other")) Program.FileSystem.AppendToLogFile("VR: window " + e.GetAttribute("other") + " isn't in the driver's cab; mirroring " + file + " instead.");
 				Add(train, VrCabLift.CopyWhole(train, file, -1, null, true, false, "driver's cab window (other side)"), -1, control + 1, travel, 0.0, "driver's cab window (other side)");
 			}
-			if (VrConductor.Configured)
+			if (VrConductor.Configured && !noConductor)
 			{
 				string onto = e.HasAttribute("conductor") ? e.GetAttribute("conductor") : file;
 				int car = VrConductor.Car;
+				if (boxed)
+				{
+					// that car's cab has the same sash built into its wall: take it out (the copies below replace it). A
+					// reversed car's models were turned round at load, so the box is too.
+					Vector3 lo = VrConductor.Mirrored ? new Vector3(-boxMax.X, boxMin.Y, -boxMax.Z) : boxMin;
+					Vector3 hi = VrConductor.Mirrored ? new Vector3(-boxMin.X, boxMax.Y, -boxMin.Z) : boxMax;
+					VrCabLift.CutBox(train, car, onto, lo, hi, e.HasAttribute("texture") ? e.GetAttribute("texture") : null, "conductor's cab's own window sash");
+				}
 				List<AnimatedObject> parts = new List<AnimatedObject>();
 				AnimatedObject a = VrCabLift.CopyWhole(train, file, car, onto, false, VrConductor.Mirrored, "conductor's cab window");
 				AnimatedObject b = VrCabLift.CopyWhole(train, file, car, onto, true, VrConductor.Mirrored, "conductor's cab window (other side)");

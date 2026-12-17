@@ -1,0 +1,237 @@
+{
+ "name": "R211A left door panel",
+ "photo": "C:/Users/aiden/OneDrive/Desktop/Desktop/OpenBVE/Train/Kawasaki R211A 2025/Body/New cab/CBTC_Box_And_MDC.png",
+ "texture": "LeftDoorPanel.png",
+ "out": "assets/VrKit/Kawasaki R211A 2025/LeftDoorPanel.csv",
+ "frame": {
+  "anchor_px": [
+   167,
+   654
+  ],
+  "anchor": [
+   -1.1005,
+   2.3393,
+   -0.6402
+  ],
+  "right": [
+   0.926,
+   0,
+   0.378
+  ],
+  "up": [
+   0,
+   1,
+   0
+  ],
+  "normal": [
+   0.378,
+   0,
+   -0.926
+  ],
+  "mm_per_px": 0.989
+ },
+ "plate": {
+  "left": -0.116,
+  "right": 0.117,
+  "bottom": -0.245,
+  "top": 0.455,
+  "depth": 0.006,
+  "fill": "auto",
+  "crop_px": [
+   52,
+   268,
+   284,
+   858
+  ]
+ },
+ "items": [
+  {
+   "kind": "lamp",
+   "name": "left ZONE LIGHT",
+   "px": [
+    105.2,
+    540
+   ],
+   "r_px": 13,
+   "control": 60,
+   "light": "doorsleft",
+   "color": [
+    255,
+    50,
+    35
+   ]
+  },
+  {
+   "kind": "lamp",
+   "name": "DOOR ENABLE",
+   "px": [
+    168.8,
+    540
+   ],
+   "r_px": 13,
+   "control": 61,
+   "light": "doorenable",
+   "color": [
+    255,
+    50,
+    35
+   ]
+  },
+  {
+   "kind": "lamp",
+   "name": "right ZONE LIGHT",
+   "px": [
+    232,
+    540
+   ],
+   "r_px": 13,
+   "control": 62,
+   "light": "doorsright",
+   "color": [
+    255,
+    50,
+    35
+   ]
+  },
+  {
+   "kind": "keyhole",
+   "name": "left door panel",
+   "px": [
+    167,
+    654
+   ],
+   "plate_px": [
+    140,
+    628,
+    199,
+    679
+   ],
+   "disc_px": [
+    168,
+    650
+   ],
+   "disc_r_px": 22
+  },
+  {
+   "kind": "button",
+   "name": "left OPEN",
+   "px": [
+    107.2,
+    726
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 50,
+   "action": "Door:OpenLeft"
+  },
+  {
+   "kind": "button",
+   "name": "left CLOSE",
+   "px": [
+    107.2,
+    770
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 51,
+   "action": "Door:CloseLeft"
+  },
+  {
+   "kind": "button",
+   "name": "right OPEN",
+   "px": [
+    233.2,
+    719.2
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 52,
+   "action": "Door:OpenRight"
+  },
+  {
+   "kind": "button",
+   "name": "right CLOSE",
+   "px": [
+    233.2,
+    762
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 53,
+   "action": "Door:CloseRight"
+  },
+  {
+   "kind": "button",
+   "name": "BUZZER",
+   "px": [
+    171.2,
+    721.2
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 54,
+   "action": "Command:HornSecondary",
+   "mode": "hold"
+  },
+  {
+   "kind": "button",
+   "name": "left PARTIAL CLOSE",
+   "px": [
+    106,
+    584.8
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 55,
+   "action": "Door:PartialLeft"
+  },
+  {
+   "kind": "button",
+   "name": "right PARTIAL CLOSE",
+   "px": [
+    232.8,
+    584
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 56,
+   "action": "Door:PartialRight"
+  },
+  {
+   "kind": "button",
+   "name": "SHUTTLE",
+   "px": [
+    168,
+    584.8
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 57,
+   "action": "None"
+  },
+  {
+   "kind": "button",
+   "name": "DEZONING",
+   "px": [
+    231.2,
+    652.8
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 58,
+   "action": "None"
+  },
+  {
+   "kind": "button",
+   "name": "LOCAL RECYCLE",
+   "px": [
+    171.2,
+    766
+   ],
+   "r_px": 11,
+   "bezel_px": 15,
+   "control": 59,
+   "action": "None"
+  }
+ ]
+}

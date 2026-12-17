@@ -1,0 +1,157 @@
+{
+ "name": "R32 left door panel",
+ "photo": "C:/Users/aiden/AppData/Local/Temp/claude/s/120149110864/scratchpad/r32_panel_photo.png",
+ "texture": "LeftDoorPanel.png",
+ "out": "assets/VrKit/2007-2010 R32 Phase I/LeftDoorPanel.csv",
+ "frame": {
+  "anchor_px": [
+   294.0,
+   540.0
+  ],
+  "anchor": [
+   -1.4,
+   2.3828,
+   7.935
+  ],
+  "right": [
+   0,
+   0,
+   1
+  ],
+  "up": [
+   0,
+   1,
+   0
+  ],
+  "normal": [
+   1,
+   0,
+   0
+  ],
+  "mm_per_px": 0.4248
+ },
+ "plate": {
+  "left": -0.097704,
+  "right": 0.1045008,
+  "bottom": -0.23488,
+  "top": 0.21653,
+  "depth": 0.006,
+  "fill": "auto",
+  "crop_px": [
+   64,
+   30.2,
+   540,
+   1092.9
+  ]
+ },
+ "items": [
+  {
+   "kind": "lamp",
+   "name": "DOOR ENABLE",
+   "px": [
+    288,
+    220.3
+   ],
+   "r_px": 24,
+   "control": 80,
+   "light": "doorenable",
+   "color": [
+    255,
+    40,
+    30
+   ]
+  },
+  {
+   "kind": "keyhole",
+   "name": "left door panel",
+   "px": [
+    294.0,
+    540.0
+   ],
+   "plate_px": [
+    215.0,
+    469.8,
+    365.0,
+    604.8
+   ],
+   "disc_px": [
+    292,
+    537.8
+   ],
+   "disc_r_px": 64
+  },
+  {
+   "kind": "button",
+   "name": "left OPEN (rear cars)",
+   "px": [
+    210.0,
+    790.5
+   ],
+   "r_px": 28,
+   "bezel_px": 38.0,
+   "control": 70,
+   "action": "Door:OpenLeft"
+  },
+  {
+   "kind": "button",
+   "name": "left CLOSE (rear cars)",
+   "px": [
+    212,
+    365.0
+   ],
+   "r_px": 28,
+   "bezel_px": 38.0,
+   "control": 71,
+   "action": "Door:CloseLeft"
+  },
+  {
+   "kind": "button",
+   "name": "left OPEN (front cars)",
+   "px": [
+    343.0,
+    790.5
+   ],
+   "r_px": 28,
+   "bezel_px": 38.0,
+   "control": 72,
+   "action": "Door:OpenLeft"
+  },
+  {
+   "kind": "button",
+   "name": "left CLOSE (front cars)",
+   "px": [
+    350.0,
+    365.0
+   ],
+   "r_px": 28,
+   "bezel_px": 38.0,
+   "control": 73,
+   "action": "Door:CloseLeft"
+  },
+  {
+   "kind": "button",
+   "name": "BUZZER",
+   "px": [
+    208,
+    961.1
+   ],
+   "r_px": 28,
+   "bezel_px": 38.0,
+   "control": 74,
+   "action": "Command:HornSecondary",
+   "mode": "hold"
+  },
+  {
+   "kind": "button",
+   "name": "SPARE",
+   "px": [
+    343.0,
+    961.1
+   ],
+   "r_px": 28,
+   "bezel_px": 38.0,
+   "control": 75,
+   "action": "None"
+  }
+ ]
+}

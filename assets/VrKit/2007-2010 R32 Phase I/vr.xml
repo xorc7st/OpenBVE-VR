@@ -14,4 +14,41 @@
   <Button control="13" name="MAIN LIGHT OFF"      from="3D Cab/Cab.b3d" at="0.5910,2.5577,8.8040" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
   <Button control="14" name="HVAC ON"             from="3D Cab/Cab.b3d" at="0.5910,2.4857,8.7484" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
   <Button control="15" name="HVAC OFF"            from="3D Cab/Cab.b3d" at="0.5910,2.4857,8.8040" radius="0.012" push="-1,0,0" travel="0.003" action="None" />
+  <!-- The door panels (DESIGN §17.25). SMEE cars have one for each side at the cab end: the right one is a photo on the
+       cab's right wall beside the side window (3D Cab/Cab.b3d, CabWallWindow1.png at x 1.42), its caps and lamp made
+       where they are painted; the left one (in the car's front left corner, over the corner seat, where the R32's own
+       model has a blank wall) is built from that same photo by vr-dev/tools/panel_from_photo (spec
+       specs/R32-left-door-panel.json). Each works its own side's doors, and only with the door key in its key switch,
+       turned ("PUSH KEY AND TURN"). The panel's buttons aren't labelled in the photo: read as the R62a's labelled one,
+       the row above the key is CLOSE and the row below it OPEN; the bottom row is SIGNAL (the buzzer, to the T/O) and a
+       spare. Looking at a panel, the column nearer the front works the cars ahead of it (in conductor mode). The red lamp
+       is lit while the panel is switched on. The R32 has no door chime: CLOSE shuts the doors straight away. -->
+  <Doors manual="true" closedelay="0" keyhole="1.42,2.3828,7.9249" keypart="3D Cab/Cab.b3d" keyin="1,0,0" lockplate="0.06" key="../Common/VaporKey.csv" />
+  <Lamp control="60" name="DOOR ENABLE"             from="3D Cab/Cab.b3d" at="1.42,2.5185,7.9275" radius="0.010" push="1,0,0" light="doorenable" color="255,40,30" />
+  <Button control="50" name="right OPEN (front cars)"  from="3D Cab/Cab.b3d" at="1.42,2.2763,7.9606" radius="0.012" push="1,0,0" travel="0.003" action="Door:OpenRight" />
+  <Button control="51" name="right CLOSE (front cars)" from="3D Cab/Cab.b3d" at="1.42,2.4571,7.9597" radius="0.012" push="1,0,0" travel="0.003" action="Door:CloseRight" />
+  <Button control="52" name="right OPEN (rear cars)"   from="3D Cab/Cab.b3d" at="1.42,2.2763,7.9041" radius="0.012" push="1,0,0" travel="0.003" action="Door:OpenRight" />
+  <Button control="53" name="right CLOSE (rear cars)"  from="3D Cab/Cab.b3d" at="1.42,2.4571,7.9011" radius="0.012" push="1,0,0" travel="0.003" action="Door:CloseRight" />
+  <Button control="54" name="SIGNAL"                   from="3D Cab/Cab.b3d" at="1.42,2.2038,7.9614" radius="0.012" push="1,0,0" travel="0.003" action="Command:HornSecondary" mode="hold" />
+  <Button control="55" name="SPARE"                    from="3D Cab/Cab.b3d" at="1.42,2.2038,7.9041" radius="0.012" push="1,0,0" travel="0.003" action="None" />
+  <Attach object="LeftDoorPanel.csv" position="0,0,0" />
+  <Lamp control="80" name="DOOR ENABLE" from="LeftDoorPanel.csv" at="-1.395,2.5186,7.9325" radius="0.0107" push="-1,0,0" light="doorenable" color="255,40,30" />
+  <DoorPanel name="left door panel" keyhole="-1.393,2.3828,7.935" keypart="LeftDoorPanel.csv" keyin="-1,0,0" keyreach="0.20" lockplate="0.06" />
+  <Button control="70" name="left OPEN (rear cars)" from="LeftDoorPanel.csv" at="-1.3955,2.2764,7.8993" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:OpenLeft" />
+  <Button control="71" name="left CLOSE (rear cars)" from="LeftDoorPanel.csv" at="-1.3955,2.4571,7.9002" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:CloseLeft" />
+  <Button control="72" name="left OPEN (front cars)" from="LeftDoorPanel.csv" at="-1.3955,2.2764,7.9558" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:OpenLeft" />
+  <Button control="73" name="left CLOSE (front cars)" from="LeftDoorPanel.csv" at="-1.3955,2.4571,7.9588" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:CloseLeft" />
+  <Button control="74" name="SIGNAL" from="LeftDoorPanel.csv" at="-1.3955,2.2039,7.8985" radius="0.0123" push="-1,0,0" travel="0.0040" action="Command:HornSecondary" mode="hold" />
+  <Button control="75" name="SPARE" from="LeftDoorPanel.csv" at="-1.3955,2.2039,7.9558" radius="0.0123" push="-1,0,0" travel="0.0040" action="None" />
+
+  <!-- Conductor mode (DESIGN §17.25): in the middle car, at its cab end (car 5 of 8, 3718 A, which runs forward). That car's own cab model
+       (R32 Exterior/Interior/Cab/Cab.b3d) has the same right-wall photo, so the right panel's copy is that wall again;
+       the left panel is copied in as in the driver's car. Its SIGNAL buzzes the T/O (Buzzer.wav): two short buzzes, and
+       the T/O answers with two. -->
+  <Conductor car="4" mirror="false" name="conductor's right panel" panel="3D Cab/Cab.b3d" onto="R32 Exterior/Interior/Cab/Cab.b3d"
+             min="1.41,1.14,7.79" max="1.43,3.03,8.68" face="1,0,0"
+             keyhole="1.42,2.3828,7.9249" lockplate="0.06" buzzerbutton="SIGNAL" signal="2" controls="100"
+             buzzer="Sounds/Buzzer.wav" key="../Common/VaporKey.csv">
+    <Panel name="conductor's left panel" panel="LeftDoorPanel.csv" min="-1.42,2.00,7.75" max="-1.38,2.70,8.10" face="-1,0,0" keyhole="-1.393,2.3828,7.935" lockplate="0.06" />
+  </Conductor>
 </VrCab>

@@ -30,10 +30,23 @@ download doesn't.
 ## What you need
 
 - **Windows 10 or 11, 64-bit**, with a graphics card that runs PC-VR. It was built on an RTX 3060 Ti with 16 GB RAM;
-  slower cards may not hold 72 fps.
-- **A PC-VR headset with OpenXR.** It is made and tested on a **Meta Quest 2** over **Quest Link** (cable or Air Link).
-  Virtual Desktop or SteamVR should work too, since it only uses standard OpenXR, but they haven't been tested.
-- **Touch controllers.** Hand tracking isn't supported yet.
+  slower cards may not hold the headset's frame rate (72 fps on a Quest 2, 90 on most others).
+- **A PC-VR headset with OpenXR**, and its controllers (hand tracking isn't supported yet). It is made and tested on a
+  **Meta Quest 2** over **Quest Link**. It talks only standard OpenXR, so the other major headsets should work too;
+  these haven't been tested yet:
+
+  | Headset | Runtime to make active (step 4) | Controllers |
+  |---|---|---|
+  | Meta Quest 1/2/3/3S/Pro, Rift S | Meta Quest Link (cable or Air Link), Virtual Desktop, or SteamVR | Touch |
+  | Valve Index, Bigscreen Beyond | SteamVR | Index (Knuckles) |
+  | HTC Vive, Vive Pro | SteamVR | Vive wands |
+  | HTC Vive Cosmos, Focus 3, XR Elite | VIVE's PC app or SteamVR | Cosmos / Focus 3 |
+  | HP Reverb G2, Samsung Odyssey, other Windows Mixed Reality | Windows Mixed Reality, or SteamVR | WMR / Reverb G2 / Odyssey |
+  | Pico 4, Pico Neo 3 | PICO Connect / Streaming Assistant (SteamVR), or Virtual Desktop | Pico (shows as Touch on SteamVR) |
+  | Pimax, Varjo | Pimax / Varjo's runtime, or SteamVR | the headset's own, or Index |
+
+  Runtimes that don't take OpenGL (Windows Mixed Reality's own, Virtual Desktop's VDXR) get the picture through
+  Direct3D 11 instead; that needs a driver that shares OpenGL with Direct3D (NVIDIA, AMD and Intel do).
 - **Visual Studio 2022** (Community is fine) or the free **Build Tools for Visual Studio 2022**, with the
   **.NET desktop build tools** workload and the **.NET Framework 4.8 targeting pack**.
 - **Git**, to download the source.
@@ -113,9 +126,19 @@ OpenBVE's own default folders.
 
 ## 4. Set up the headset
 
-1. Install the **Meta Quest Link** app on the PC, connect the Quest (cable or Air Link) and start Link.
-2. In the Link app: **Settings → General → OpenXR Runtime → Set Meta Quest Link as active**. If you use SteamVR or
-   Virtual Desktop instead, make that the active OpenXR runtime.
+Start the headset's PC app and make it the **active OpenXR runtime** (only one can be):
+
+- **Meta Quest / Rift (Link or Air Link):** in the Meta Quest Link app, **Settings → General → OpenXR Runtime → Set
+  Meta Quest Link as active**.
+- **SteamVR (Index, Vive, Pico, Bigscreen, and any headset through SteamVR):** in SteamVR, **Settings → OpenXR →
+  Set SteamVR as OpenXR runtime** (on older versions: Settings → Developer).
+- **Virtual Desktop (Quest, Pico):** in the Virtual Desktop Streamer, choose **OpenXR runtime: VDXR** (or let it use
+  SteamVR).
+- **Windows Mixed Reality (Reverb G2, Odyssey…):** the Mixed Reality Portal sets its runtime itself. Windows 11 24H2
+  removed WMR; there, use SteamVR with the "Windows Mixed Reality for SteamVR" add-on.
+- **Pimax, Varjo, VIVE:** their own PC app's OpenXR setting, or SteamVR.
+
+The log (`VR:` lines) says which runtime and headset it found, and which controller profile each hand uses.
 
 ## 5. Play
 
@@ -129,13 +152,24 @@ headset on.
   `OpenBve.exe /vr=1 "/route=C:\…\route.csv" "/train=C:\…\TrainFolder"`, and add `/vrrole=conductor` for conductor
   mode.
 
-### Controls (Quest Touch)
+### Controls
+
+Shown with Touch's names. On other controllers the same jobs are on these buttons:
+
+| Touch | Index | Vive wands | Windows MR | Reverb G2, Cosmos, Focus 3, Pico |
+|---|---|---|---|---|
+| Grip | Grip (squeeze) | Grip | Grip | Grip |
+| Trigger | Trigger | Trigger | Trigger | Trigger |
+| Stick / stick click | Stick / stick click | Trackpad / trackpad click | Stick / stick click | Stick / stick click |
+| A / X (lower button) | A | right Menu | Trackpad click | A / X |
+| Y (upper button) | left B | left Menu | Menu | Y |
 
 | Do this | To |
 |---|---|
 | **Grip** near a handle | take hold of it; push and pull to drive (NTT: forward = power, back = brake) |
 | **Index finger off the trigger** | point; push buttons and touch the TOD with your fingertip |
 | **Grip** at your hip | take the door key; turn it in a door panel's keyhole (OFF / ON / CREW) |
+| **Grip** with your fingertips on the reverser key (SMEE: R32, R62a) | pinch it; swing it to forward / neutral / reverse (or, holding the master controller, flick that hand's stick forward or back) |
 | **Left stick** | walk (standing up) |
 | **Hold left stick click (0.6 s)** | sit in the driver's seat / stand up |
 | **Right stick left / right** | snap turn (30°) |
@@ -146,9 +180,10 @@ headset on.
 | **Point at the zebra board** (conductor) | acknowledge it at a stop |
 
 **Conductor mode:** you start at the conductor's post in car 5 with the key on your belt. Turn the key to ON in a door
-panel, and use OPEN / CLOSE. Facing the panel, the left column works the cars to your left and the right column the
-cars to your right. PARTIAL CLOSE shuts one leaf of each doorway. Give the ready signal with the BUZZER (two long). The
-train operator leaves once the doors are shut and you've signalled, or 6 s later.
+panel, and use OPEN / CLOSE. Each panel works the doors on its own side of the train; on either panel the left column
+works cars 1–5 and the right column cars 6–10. PARTIAL CLOSE shuts one leaf of each doorway. Give the ready signal with
+two buzzes on the BUZZER once all doors are shut; the train operator buzzes back and leaves (or leaves 6 s after the
+doors shut).
 
 ### Settings
 
@@ -160,14 +195,20 @@ train operator leaves once the doors are shut and you've signalled, or 6 s later
 | `walkSpeed` | walking speed, m/s (0.2–2) | 1.25 |
 | `snapTurn` | degrees per snap turn; 0 = smooth turning | 30 |
 | `farScenery` | how far scenery is drawn, m (0 = OpenBVE's own distance) | 350 |
+| `graphics` | how the picture reaches the headset's runtime: `auto` (OpenGL if it takes it, else Direct3D 11), `opengl` or `d3d11` | auto |
 
-Command-line extras: `/vrmsaa=N` (anti-aliasing samples, default 4), `/vrstats=0` (hide the frame-time numbers),
+Command-line extras: `/vrgraphics=auto|opengl|d3d11` (overrides `graphics` for one run), `/vrmsaa=N` (anti-aliasing samples, default 4), `/vrstats=0` (hide the frame-time numbers),
 `/vrmirror=N` (copy the view to the desktop window every Nth frame, default 3; 0 = never).
 
 ## Troubleshooting
 
-- **The game opens on the desktop, not in the headset.** Link isn't running or isn't the active OpenXR runtime (step 4).
-  The log says why: `log.txt` in the settings folder, lines starting `VR:`.
+- **The game opens on the desktop, not in the headset.** The headset's app isn't running or isn't the active OpenXR
+  runtime (step 4). The log says why: `log.txt` in the settings folder, lines starting `VR:`.
+- **"takes neither OpenGL nor Direct3D 11", or "can't share OpenGL with Direct3D".** Make SteamVR the OpenXR runtime
+  (it takes OpenGL), or update the graphics driver.
+- **A button does nothing on your controller.** The log's `hand profile:` lines name the profile in use; if it is
+  `simple_controller`, the runtime didn't take this controller's bindings (the line before says so). On SteamVR you
+  can rebind under **Settings → Controllers → Manage Controller Bindings**.
 - **Choppy or juddering.** Look in the log for `VR stats (10 s)` lines: fps and missed frames. Lower `/vrmsaa`, turn off
   Air Link's high bitrate, or close other GPU-heavy programs. Conductor mode draws the whole train, so it is the
   heaviest.

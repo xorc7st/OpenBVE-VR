@@ -502,8 +502,6 @@ namespace OpenBve
 			Program.Renderer.Initialize();
 			Program.Renderer.DetermineMaxAFLevel();
 			Interface.CurrentOptions.Save(OpenBveApi.Path.CombineFile(Program.FileSystem.SettingsFolder, "1.5.0/options.cfg"));
-			// OpenBVE VR: still parts with no functions keep their matrices (DESIGN §17.21)
-			OpenBveApi.Objects.AnimatedObject.VrSkipStill = VrRenderer.Requested || VrSelfTest.Requested;
 			HUD.LoadHUD();
 			Program.Renderer.Loading.InitLoading(Program.FileSystem.GetDataFolder("In-game"), typeof(NewRenderer).Assembly.GetName().Version.ToString());
 			Program.Renderer.UpdateViewport(ViewportChangeMode.NoChange);

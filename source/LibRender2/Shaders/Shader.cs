@@ -200,8 +200,6 @@ namespace LibRender2.Shaders
 
 		// OpenBVE VR: the last values sent of the uniforms set for every face (ProgramUniform keeps them in the program)
 		private Matrix4 lastModelView, lastTextureMatrix;
-		/// <summary>Self-test: send every value every time (to measure what the cache saves).</summary>
-		public static bool VrNoUniformCache;
 		private bool haveModelView, haveTextureMatrix;
 
 		private Matrix4 ConvertToMatrix4(Matrix4D mat)
@@ -266,7 +264,7 @@ namespace LibRender2.Shaders
 			Matrix4 matrix = ConvertToMatrix4(ModelViewMatrix);
 			// OpenBVE VR: the same value as last sent (the route's objects are placed in world coordinates, so most share one
 			// matrix): no need to send it again. Per draw call this adds up (DESIGN §17.21).
-			if (haveModelView && matrix == lastModelView && !VrNoUniformCache) return;
+			if (haveModelView && matrix == lastModelView) return;
 			haveModelView = true;
 			lastModelView = matrix;
 
@@ -299,7 +297,7 @@ namespace LibRender2.Shaders
 		public void SetCurrentTextureMatrix(Matrix4D TextureMatrix)
 		{
 			Matrix4 matrix = ConvertToMatrix4(TextureMatrix);
-			if (haveTextureMatrix && matrix == lastTextureMatrix && !VrNoUniformCache) return;
+			if (haveTextureMatrix && matrix == lastTextureMatrix) return;
 			haveTextureMatrix = true;
 			lastTextureMatrix = matrix;
 			GL.ProgramUniformMatrix4(Handle, UniformLayout.CurrentTextureMatrix, false, ref matrix);
@@ -343,7 +341,7 @@ namespace LibRender2.Shaders
 
 		public void SetMaterialAmbient(Color32 MaterialAmbient)
 		{
-			if (haveMaterialAmbient && MaterialAmbient == lastMaterialAmbient && !VrNoUniformCache) return;
+			if (haveMaterialAmbient && MaterialAmbient == lastMaterialAmbient) return;
 			haveMaterialAmbient = true;
 			lastMaterialAmbient = MaterialAmbient;
 			GL.ProgramUniform4(Handle, UniformLayout.MaterialAmbient, MaterialAmbient.R / 255.0f, MaterialAmbient.G / 255.0f, MaterialAmbient.B / 255.0f, MaterialAmbient.A / 255.0f);
@@ -354,7 +352,7 @@ namespace LibRender2.Shaders
 
 		public void SetMaterialDiffuse(Color32 MaterialDiffuse)
 		{
-			if (haveMaterialDiffuse && MaterialDiffuse == lastMaterialDiffuse && !VrNoUniformCache) return;
+			if (haveMaterialDiffuse && MaterialDiffuse == lastMaterialDiffuse) return;
 			haveMaterialDiffuse = true;
 			lastMaterialDiffuse = MaterialDiffuse;
 			GL.ProgramUniform4(Handle, UniformLayout.MaterialDiffuse, MaterialDiffuse.R / 255.0f, MaterialDiffuse.G / 255.0f, MaterialDiffuse.B / 255.0f, MaterialDiffuse.A / 255.0f);
@@ -365,7 +363,7 @@ namespace LibRender2.Shaders
 
 		public void SetMaterialSpecular(Color32 MaterialSpecular)
 		{
-			if (haveMaterialSpecular && MaterialSpecular == lastMaterialSpecular && !VrNoUniformCache) return;
+			if (haveMaterialSpecular && MaterialSpecular == lastMaterialSpecular) return;
 			haveMaterialSpecular = true;
 			lastMaterialSpecular = MaterialSpecular;
 			GL.ProgramUniform4(Handle, UniformLayout.MaterialSpecular, MaterialSpecular.R / 255.0f, MaterialSpecular.G / 255.0f, MaterialSpecular.B / 255.0f, MaterialSpecular.A / 255.0f);
@@ -381,7 +379,7 @@ namespace LibRender2.Shaders
 
 		public void SetMaterialShininess(float materialShininess)
 		{
-			if (materialShininess == lastShininess && !VrNoUniformCache) return;
+			if (materialShininess == lastShininess) return;
 			lastShininess = materialShininess;
 			GL.ProgramUniform1(Handle, UniformLayout.MaterialShininess, materialShininess);
 		}
@@ -390,7 +388,7 @@ namespace LibRender2.Shaders
 
 		public void SetMaterialFlags(MaterialFlags Flags)
 		{
-			if ((int)Flags == lastMaterialFlags && !VrNoUniformCache) return;
+			if ((int)Flags == lastMaterialFlags) return;
 			lastMaterialFlags = (int)Flags;
 			GL.ProgramUniform1(Handle, UniformLayout.MaterialFlags, (int)Flags);
 		}
@@ -444,7 +442,7 @@ namespace LibRender2.Shaders
 
 		public void SetOpacity(float opacity)
 		{
-			if (opacity == lastOpacity && !VrNoUniformCache) return;
+			if (opacity == lastOpacity) return;
 			lastOpacity = opacity;
 			GL.ProgramUniform1(Handle, UniformLayout.Opacity, opacity);
 		}

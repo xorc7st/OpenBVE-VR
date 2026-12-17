@@ -250,41 +250,14 @@ namespace OpenBveApi.Objects
 		/// <param name="EnableDamping">Whether damping is to be applied for this call</param>
 		/// <param name="IsTouch">Whether Animated Object belonging to TouchElement class.</param>
 		/// <param name="Camera"></param>
-		/// <summary>OpenBVE VR: a small part inside a car body (1), or not (2), or not yet known (0); and left out (hidden)
-		/// now. See CarBase.VrDetailReach.</summary>
+		/// <summary>OpenBVE VR: a small part inside a car body (1), furniture (3), or neither (2), or not yet known (0);
+		/// and left out (hidden) now. See CarBase.VrDetailReach.</summary>
 		public byte VrDetail;
 		public bool VrDetailHidden;
-		/// <summary>OpenBVE VR: skip the matrices of a still part with no functions (set while the headset draws).</summary>
-		public static bool VrSkipStill;
-		/// <summary>Self-test: updates of still parts, of parts with functions, and still ones skipped.</summary>
-		public static long VrCountStill, VrCountMoving, VrCountSkipped;
-		private byte vrStill;
-		private bool vrHaveLast;
-		private Vector3 vrLastPosition, vrLastDirection, vrLastUp, vrLastSide;
 
 		public void Update(AbstractTrain Train, int CarIndex, double TrackPosition, Vector3 Position, Vector3 Direction, Vector3 Up, Vector3 Side, bool UpdateFunctions, bool Show, double TimeElapsed, bool EnableDamping, bool IsTouch = false, dynamic Camera = null)
 		{
 			VrDetailHidden = false; // updated: shown again (VR)
-			// OpenBVE VR (DESIGN §17.21): a part with no functions that hasn't moved since its last update (the train standing
-			// at a station) keeps its matrices: only shown or hidden as asked. Most of a car's parts are such.
-			if (vrStill == 0)
-			{
-				vrStill = (byte)(StateFunction == null && TranslateXFunction == null && TranslateYFunction == null && TranslateZFunction == null &&
-				                 RotateXFunction == null && RotateYFunction == null && RotateZFunction == null && ScaleXFunction == null && ScaleYFunction == null && ScaleZFunction == null &&
-				                 TextureShiftXFunction == null && TextureShiftYFunction == null && LEDFunction == null && TrackFollowerFunction == null && ColorFunction == null ? 1 : 2);
-			}
-			if (vrStill == 1) VrCountStill++; else VrCountMoving++;
-			if (VrSkipStill && vrStill == 1 && vrHaveLast && Camera == null && CurrentState >= 0 && internalObject != null &&
-			    Position == vrLastPosition && Direction == vrLastDirection && Up == vrLastUp && Side == vrLastSide)
-			{
-				VrCountSkipped++;
-				if (!IsTouch)
-				{
-					if (Show) currentHost.ShowObject(internalObject, ObjectType.Dynamic);
-					else currentHost.HideObject(internalObject);
-				}
-				return;
-			}
 			// state change
 			if (StateFunction != null & UpdateFunctions)
 			{
@@ -776,14 +749,6 @@ namespace OpenBveApi.Objects
 					color = (int)ColorFunction.ExecuteScript(Train, CarIndex, Position, TrackPosition, SectionIndex, IsPartOfTrain, TimeElapsed, CurrentState);
 				}
 				internalObject.Prototype.Mesh.Materials[0].Color = Colors[color];
-			}
-			if (vrStill == 1)
-			{
-				vrHaveLast = true;
-				vrLastPosition = Position;
-				vrLastDirection = Direction;
-				vrLastUp = Up;
-				vrLastSide = Side;
 			}
 			// visibility changed
 			// TouchElement is handled by another function.

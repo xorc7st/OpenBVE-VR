@@ -261,6 +261,22 @@ namespace OpenBveVrSetup
 			}
 		}
 
+		/// <summary>A friendly name for an OpenXR runtime's manifest file (Meta Quest Link, SteamVR, ...).</summary>
+		internal static string RuntimeName(string manifest)
+		{
+			string f = Path.GetFileName(manifest).ToLowerInvariant();
+			string full = manifest.ToLowerInvariant();
+			if (f.Contains("oculus") || full.Contains("\\oculus\\")) return "Meta Quest Link";
+			if (f.Contains("steamxr") || full.Contains("steamvr")) return "SteamVR";
+			if (f.Contains("mixedreality")) return "Windows Mixed Reality";
+			if (f.Contains("virtualdesktop") || full.Contains("virtual desktop")) return "Virtual Desktop (VDXR)";
+			if (f.Contains("pimax")) return "Pimax";
+			if (f.Contains("varjo")) return "Varjo";
+			if (f.Contains("vive") || full.Contains("\\htc\\")) return "VIVE";
+			if (f.Contains("pico")) return "PICO";
+			return Path.GetFileName(manifest);
+		}
+
 		/// <summary>Reads key=value lines (keys lower case).</summary>
 		internal static Dictionary<string, string> ReadCfg(string file)
 		{
@@ -465,8 +481,8 @@ namespace OpenBveVrSetup
 
 			string runtime = Program.OpenXrRuntime();
 			xr.Text = runtime == null
-				? "No OpenXR runtime is set. For a Quest: install the Meta Quest Link app, then Settings > General > OpenXR Runtime > Set as active."
-				: "Headset runtime (OpenXR): " + Path.GetFileName(runtime);
+				? "No OpenXR runtime is set. Start your headset's PC app (Meta Quest Link, SteamVR, Virtual Desktop...) and set it as the active OpenXR runtime in its settings."
+				: "Headset runtime (OpenXR): " + Program.RuntimeName(runtime);
 			xr.ForeColor = runtime == null ? Color.DarkRed : Color.DimGray;
 			xr.Location = new Point(16, y);
 			xr.Size = new Size(690, 36);
@@ -574,7 +590,7 @@ namespace OpenBveVrSetup
 				{
 					Process.Start(new ProcessStartInfo(Path.Combine(installed, "OpenBve.exe"), "/vr=1") { WorkingDirectory = installed });
 				}
-				MessageBox.Show(this, (foldersOnly ? "Folders saved." : "OpenBVE VR is installed.\n\nStart it from the Start menu or the desktop: OpenBVE VR. Start Quest Link first, then put the headset on: the start menu is in front of you.") + (note == "" ? "" : "\n\n" + note), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+				MessageBox.Show(this, (foldersOnly ? "Folders saved." : "OpenBVE VR is installed.\n\nStart it from the Start menu or the desktop: OpenBVE VR. Start your headset's PC app (Quest Link, SteamVR...) first, then put the headset on: the start menu is in front of you.") + (note == "" ? "" : "\n\n" + note), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
 				Close();
 			}
 			catch (Exception ex)

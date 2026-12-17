@@ -21,7 +21,8 @@ In the headset you:
 - **press real buttons** that move in and click, and **touch the TOD** (the cab screen) with your finger;
 - **walk through the train**, sit down in the driver's seat and get up again;
 - **work the doors** from 3D door panels with a **door key** on your belt;
-- or play **conductor mode**: the AI drives, and you stand at the conductor's post in car 5. You work the doors, give
+- or play **conductor mode** (every train with a kit): the AI drives, and you stand at the conductor's post in the
+  middle of the train. You work the doors, give
   the ready signal, lean out of the window and point at the zebra boards;
 - pick the train, the route and the mode from a **start menu inside the headset**.
 
@@ -66,6 +67,7 @@ source/OpenBVE/Graphics/   the game side
   VrCabLift.cs             lifts a button cap or lamp lens out of a big cab model so it can move
   VrCabTouch.cs, VrTod.cs  touching the TOD; the R142's TOD fitted onto other NTT trains
   VrDoorPanel.cs, VrKey.cs door panels, announcements and chimes; the door key (belt, hips, either hand)
+  VrKeySwitch.cs           the modelled key switch put on every keyhole (the panels' own are mostly photos)
   VrConductor.cs           conductor mode (AI drives; post in car 5; buzzer signals)
   VrWindow.cs, VrZebra.cs  side windows you pull down; pointing at the conductor's boards
   VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
@@ -101,19 +103,27 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 | Conductor mode, windows, zebra boards, the door key | built and tested in the headset |
 | Start menu in the headset | tested once in the headset; works |
 | Log §17.21: the menu laser uses the aim pose, two conductor's panels, partial close, conductor mode hides the driver's cab | tested in the headset (2026-12-15) |
+| R32 cab clean-up (log §17.24): the car body's fixed copies of the controls and the operator figure taken out of your cab; the reverser key taken by the pinch | built and self-tested, **waiting for a headset retest** |
+| Every major headset (log §17.23): bindings for Index, Vive, WMR, Reverb G2, Cosmos, Focus 3, Pico 4; Direct3D 11 hand-over for runtimes without OpenGL; canted-eye culling | built; both paths work on the Quest 2 (D3D 70.6 fps); **not tried on other headsets** |
+| Conductor mode and two door panels on every train (log §17.25): R142A, Apex, R211A, the three R32s and the R62a; the R211A's built-in sash lifted out and pulled down; the key no longer pulls out by itself on a moving train | built and self-tested, **waiting for a headset retest** |
+| A modelled key switch on every keyhole (log §17.26): escutcheon, rosette with the 3 positions, barrel that turns with the key | built and self-tested, **waiting for a headset retest** |
 | Latest batch (log §17.22): fixed door groups (left column cars 1–5, right column 6–10), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
 2025 Kawasaki R142A by Apex, Kawasaki R211A 2025, R32 Phase I/II (three folders), and the R62a Lenox set. Kits are
 matched by **exact train folder name**.
 
-Test routes: copies of Lexington Ave (4) and the A to Coney Island with zebra boards at car 5's window, named
-`… VR.csv`. Routes aren't in this repo; the board positions are in log §17.14 and §17.21.
+Test routes: copies of Lexington Ave (4), the A to Coney Island, the 6 (Pelham Bay) and the Franklin Ave Shuttle
+with zebra boards at the conductor's window, named `… VR.csv`. Routes aren't in this repo; the board positions are in log §17.14 and §17.21.
 
 **Known issues**
 - R211A self-test: walking back stops in car 0 (z −8.16). Its cab model blocks the walk map at the back wall.
-- The R142A, Apex and R211A have only one door panel (no left-wall panel yet). The panel-from-photo tool can make them.
-- Conductor mode only exists on the R142 so far (it needs a `<Conductor>` block in the kit).
+- Windows: only the R142 family's and the R211A's right-hand sash move. The R211A's left window, the R32s' and the
+  R62a's are see-through photos on the wall with no sash to move; you lean out through them all the same.
+- The R32's door panel isn't labelled in its photo: its buttons are read as the R62a's labelled panel (above the key
+  CLOSE, below it OPEN, bottom row SIGNAL and a spare). Needs the owner's check.
+- Zebra boards sit for one train's post: on the A copy the 8-car R32 stops with the board 2.7 m back, and the 4-car
+  Phase II sets find none (they belong on the shuttle).
 
 ## 5. Working on it: build, test, look
 
@@ -210,7 +220,10 @@ higher version. Test with `/update /yes` on an install whose `version.txt` says 
 
 **Conductor mode and zebra boards**
 - On the R142 the conductor's post is in car 5 (index 4, a reversed A car, so its panel is mirrored and its door sides
-  are swapped), 77.42 m behind the train's front.
+  are swapped), 77.42 m behind the train's front. Each kit names its post's car (`<Conductor car>`), and whether that
+  car runs reversed (`mirror`) when its model can't tell. Pick the cab at the middle of the train: on the R62a, whose
+  cars all have their cab at the front, that is car 6.
+- A conductor's panel's columns split at its keyhole, or at `middle=` where the key switch sits over a column.
 - Zebra boards are found by **file name**: a CSV/RW free object whose file contains `conductorsboard`,
   `conductor board` or `zebra`, placed on rail 0. Place the board's *middle* at the stop marker minus the post's
   distance back.
@@ -229,12 +242,13 @@ higher version. Test with `/update /yes` on an install whose `version.txt` says 
 In rough order (log §17.1 has the full step table):
 1. **Headset retest of the §17.22 batch**: door groups by column, the buzzer, full screen in the menu, frame rate
    looking down the El.
-2. **Frame rate, if still short**: draw both eyes in one call (instanced stereo), or merge the route's static objects
+2. **Other headsets**: any headset a tester has besides the Quest 2 (log §17.23).
+3. **Frame rate, if still short**: draw both eyes in one call (instanced stereo), or merge the route's static objects
    by texture within a block (log §17.22).
-3. **Left-wall door panels** for the R142A, Apex and R211A (panel-from-photo), and conductor's panels for them.
-4. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
-5. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn is done).
-6. **Step 15**: OPTO (one-person operation).
-7. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
+4. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
+5. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
+6. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn is done).
+7. **Step 15**: OPTO (one-person operation).
+8. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
 
 Open questions for the owner are in log §21 (SMEE brake positions, deadman type, TOD functions, B Division lines).

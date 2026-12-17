@@ -14,4 +14,45 @@
   <Button control="13" name="MAIN LIGHTING OFF"   from="3D Cab/halfCab.b3d" at="0.5548,2.6970,7.2147" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
   <Button control="14" name="AIR COMFORT ON"      from="3D Cab/halfCab.b3d" at="0.5380,2.7968,7.1628" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
   <Button control="15" name="AIR COMFORT OFF"     from="3D Cab/halfCab.b3d" at="0.5548,2.7968,7.2147" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
+  <!-- The door panels (DESIGN §17.25). The right one is the train's own: a photo (BackPanel.png) on the narrow slanted
+       strip in the cab's back right corner, turned towards the driver (3D Cab/halfCab.b3d); its caps and lamps are made
+       where they are painted. The left one sits where a full cab has it, on the car's left wall just behind the front
+       window, built from the full cab's photo of it (WallSide1.png, which only FullCab.b3d uses, and no car loads) by
+       vr-dev/tools/panel_from_photo (spec specs/R62a-left-door-panel.json). Each works its own side's doors, only with
+       the door key in its key switch, turned. Looking at a panel, the column nearer the front works the cars ahead of it
+       (in conductor mode), and its ZONE LIGHTs show those cars' doors aren't all shut. The R62a has no door chime: CLOSE
+       shuts the doors straight away. -->
+  <Doors manual="true" closedelay="0" keyhole="1.1813,2.4774,6.5009" keypart="3D Cab/halfCab.b3d" keyin="0.873,0,-0.488" key="../Common/VaporKey.csv" />
+  <Lamp control="60" name="ZONE LIGHT (front cars)"   from="3D Cab/halfCab.b3d" at="1.2049,2.5414,6.5431" radius="0.012" push="0.873,0,-0.488" light="doorsright" color="255,60,40" />
+  <Lamp control="61" name="ZONE LIGHT (rear cars)"    from="3D Cab/halfCab.b3d" at="1.1785,2.5414,6.4959" radius="0.012" push="0.873,0,-0.488" light="doorsright" color="255,60,40" />
+  <Lamp control="62" name="ZONE SWITCH"               from="3D Cab/halfCab.b3d" at="1.2135,2.4813,6.5584" radius="0.008" push="0.873,0,-0.488" light="doorenable" color="255,140,40" />
+  <Button control="50" name="right OPEN (front cars)"  from="3D Cab/halfCab.b3d" at="1.2041,2.3878,6.5416" radius="0.013" push="0.873,0,-0.488" travel="0.003" action="Door:OpenRight" />
+  <Button control="51" name="right CLOSE (front cars)" from="3D Cab/halfCab.b3d" at="1.2041,2.3074,6.5416" radius="0.013" push="0.873,0,-0.488" travel="0.003" action="Door:CloseRight" />
+  <Button control="52" name="right OPEN (rear cars)"   from="3D Cab/halfCab.b3d" at="1.1805,2.3878,6.4994" radius="0.013" push="0.873,0,-0.488" travel="0.003" action="Door:OpenRight" />
+  <Button control="53" name="right CLOSE (rear cars)"  from="3D Cab/halfCab.b3d" at="1.1802,2.3074,6.4989" radius="0.013" push="0.873,0,-0.488" travel="0.003" action="Door:CloseRight" />
+  <Button control="54" name="SIGNAL BUZZER"            from="3D Cab/halfCab.b3d" at="1.1920,2.2262,6.5201" radius="0.013" push="0.873,0,-0.488" travel="0.003" action="Command:HornSecondary" mode="hold" />
+  <Attach object="LeftDoorPanel.csv" position="0,0,0" />
+  <Lamp control="80" name="ZONE LIGHT (rear cars)" from="LeftDoorPanel.csv" at="-1.182,2.5499,6.4218" radius="0.0151" push="-1,0,0" light="doorsleft" color="255,60,40" />
+  <Lamp control="81" name="ZONE LIGHT (front cars)" from="LeftDoorPanel.csv" at="-1.182,2.5499,6.4758" radius="0.0151" push="-1,0,0" light="doorsleft" color="255,60,40" />
+  <Lamp control="82" name="ZONE SWITCH" from="LeftDoorPanel.csv" at="-1.182,2.4982,6.4115" radius="0.0113" push="-1,0,0" light="doorenable" color="255,140,40" />
+  <DoorPanel name="left door panel" keyhole="-1.18,2.5,6.465" keypart="LeftDoorPanel.csv" keyin="-1,0,0" keyreach="0.20" />
+  <Button control="70" name="left OPEN (rear cars)" from="LeftDoorPanel.csv" at="-1.1825,2.4267,6.4236" radius="0.0135" push="-1,0,0" travel="0.0040" action="Door:OpenLeft" />
+  <Button control="71" name="left CLOSE (rear cars)" from="LeftDoorPanel.csv" at="-1.1825,2.3663,6.4236" radius="0.0135" push="-1,0,0" travel="0.0040" action="Door:CloseLeft" />
+  <Button control="72" name="left OPEN (front cars)" from="LeftDoorPanel.csv" at="-1.1825,2.4267,6.4776" radius="0.0135" push="-1,0,0" travel="0.0040" action="Door:OpenLeft" />
+  <Button control="73" name="left CLOSE (front cars)" from="LeftDoorPanel.csv" at="-1.1825,2.3663,6.4787" radius="0.0135" push="-1,0,0" travel="0.0040" action="Door:CloseLeft" />
+  <Button control="74" name="SIGNAL BUZZER" from="LeftDoorPanel.csv" at="-1.1825,2.3033,6.4517" radius="0.0135" push="-1,0,0" travel="0.0040" action="Command:HornSecondary" mode="hold" />
+
+  <!-- Conductor mode (DESIGN §17.25): in car 6 of 10 (1903 B, which runs forward), at its cab end: the
+       middle of the train (every R62a car has its cab at its front end, so car 6's is between cars 5 and 6). The key
+       switches sit over one column, so middle= gives the line between the columns (which works the cars ahead, which
+       those behind). That car's own cab
+       (R62a Exterior/Interior/Cab/HalfCab.b3d) has the same back-corner strip, so the right panel's copy is that strip
+       again; the left panel is copied in as in the driver's car. SIGNAL BUZZER buzzes the T/O (Buzzer.wav): two short
+       buzzes, and the T/O answers with two. -->
+  <Conductor car="5" mirror="false" name="conductor's right panel" panel="3D Cab/halfCab.b3d" onto="R62a Exterior/Interior/Cab/HalfCab.b3d"
+             min="1.15,1.10,6.42" max="1.26,3.09,6.60" face="0.873,0,-0.488"
+             keyhole="1.1813,2.4774,6.5009" middle="1.1923,2.4774,6.5205" buzzerbutton="SIGNAL BUZZER" signal="2" controls="100"
+             buzzer="Sounds/Other/Buzzer.wav" key="../Common/VaporKey.csv">
+    <Panel name="conductor's left panel" panel="LeftDoorPanel.csv" min="-1.20,2.05,6.33" max="-1.16,2.70,6.60" face="-1,0,0" keyhole="-1.18,2.5,6.465" middle="-1.18,2.5,6.4506" />
+  </Conductor>
 </VrCab>

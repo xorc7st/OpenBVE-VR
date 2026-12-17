@@ -1,0 +1,177 @@
+{
+ "name": "R62a left door panel",
+ "photo": "C:/Users/aiden/OneDrive/Desktop/Desktop/OpenBVE/Train/1994 - 2001  R62a [Lenox Set]/3D Cab/WallSide1.png",
+ "texture": "LeftDoorPanel.png",
+ "out": "assets/VrKit/1994 - 2001  R62a [Lenox Set]/LeftDoorPanel.csv",
+ "frame": {
+  "anchor_px": [
+   65.7,
+   330
+  ],
+  "anchor": [
+   -1.187,
+   2.5,
+   6.465
+  ],
+  "right": [
+   0,
+   0,
+   1
+  ],
+  "up": [
+   0,
+   1,
+   0
+  ],
+  "normal": [
+   1,
+   0,
+   0
+  ],
+  "mm_per_px": 1.8
+ },
+ "plate": {
+  "left": -0.10026,
+  "right": 0.06713999999999999,
+  "top": 0.1224,
+  "bottom": -0.387,
+  "depth": 0.006,
+  "fill": "auto",
+  "crop_px": [
+   10,
+   262,
+   103,
+   545
+  ]
+ },
+ "items": [
+  {
+   "kind": "lamp",
+   "name": "ZONE LIGHT (rear cars)",
+   "px": [
+    41.7,
+    302.3
+   ],
+   "r_px": 8,
+   "control": 80,
+   "light": "doorsleft",
+   "color": [
+    255,
+    60,
+    40
+   ]
+  },
+  {
+   "kind": "lamp",
+   "name": "ZONE LIGHT (front cars)",
+   "px": [
+    71.7,
+    302.3
+   ],
+   "r_px": 8,
+   "control": 81,
+   "light": "doorsleft",
+   "color": [
+    255,
+    60,
+    40
+   ]
+  },
+  {
+   "kind": "lamp",
+   "name": "ZONE SWITCH",
+   "px": [
+    36,
+    331
+   ],
+   "r_px": 6,
+   "control": 82,
+   "light": "doorenable",
+   "color": [
+    255,
+    140,
+    40
+   ]
+  },
+  {
+   "kind": "keyhole",
+   "name": "left door panel",
+   "px": [
+    65.7,
+    330
+   ],
+   "plate_px": [
+    50,
+    315,
+    82,
+    346
+   ],
+   "disc_px": [
+    65.7,
+    330
+   ],
+   "disc_r_px": 15
+  },
+  {
+   "kind": "button",
+   "name": "left OPEN (rear cars)",
+   "px": [
+    42.7,
+    370.7
+   ],
+   "r_px": 7.3,
+   "bezel_px": 11,
+   "control": 70,
+   "action": "Door:OpenLeft"
+  },
+  {
+   "kind": "button",
+   "name": "left CLOSE (rear cars)",
+   "px": [
+    42.7,
+    404.3
+   ],
+   "r_px": 7.3,
+   "bezel_px": 11,
+   "control": 71,
+   "action": "Door:CloseLeft"
+  },
+  {
+   "kind": "button",
+   "name": "left OPEN (front cars)",
+   "px": [
+    72.7,
+    370.7
+   ],
+   "r_px": 7.3,
+   "bezel_px": 11,
+   "control": 72,
+   "action": "Door:OpenLeft"
+  },
+  {
+   "kind": "button",
+   "name": "left CLOSE (front cars)",
+   "px": [
+    73.3,
+    404.3
+   ],
+   "r_px": 7.3,
+   "bezel_px": 11,
+   "control": 73,
+   "action": "Door:CloseLeft"
+  },
+  {
+   "kind": "button",
+   "name": "SIGNAL BUZZER",
+   "px": [
+    58.3,
+    439.3
+   ],
+   "r_px": 7.3,
+   "bezel_px": 11,
+   "control": 74,
+   "action": "Command:HornSecondary",
+   "mode": "hold"
+  }
+ ]
+}

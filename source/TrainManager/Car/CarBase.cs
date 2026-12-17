@@ -736,6 +736,9 @@ namespace TrainManager.Car
 		public readonly bool[] VrLeafOpening = new bool[2];
 
 		private bool vrExteriorShown;
+		/// <summary>OpenBVE VR: parts switched off in this car check their state every 8th frame (a car you're not in).</summary>
+		private bool vrThrottle;
+		private int vrFrame;
 
 		/// <summary>OpenBVE VR: is this a part inside the car body, left out of a car that far from you? Small parts (strip
 		/// maps, signs, lights: VrDetail 1) are left out of all but the car you're in (and the next one, near its end);
@@ -823,33 +826,13 @@ namespace TrainManager.Car
 		{
 			if (section.Groups.Length > 0)
 			{
-				for (int i = 0; i < section.Groups[0].Elements.Length; i++)
-				{
-					if (detail < 2 && LeaveOut(section.Groups[0].Elements[i], detail)) continue;
-					UpdateCarSectionElement(section, 0, i, p, d, s, CurrentlyVisible, TimeElapsed, ForceUpdate, EnableDamping);
-
-					// brightness change
-					if (section.Groups[0].Elements[i].internalObject != null)
-					{
-						section.Groups[0].Elements[i].internalObject.DaytimeNighttimeBlend = dnb;
-					}
-				}
+				UpdateElements(section, 0, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping, detail);
 			}
 
 			int add = section.CurrentAdditionalGroup + 1;
 			if (add < section.Groups.Length)
 			{
-				for (int i = 0; i < section.Groups[add].Elements.Length; i++)
-				{
-					if (detail < 2 && LeaveOut(section.Groups[add].Elements[i], detail)) continue;
-					UpdateCarSectionElement(section, add, i, p, d, s, CurrentlyVisible, TimeElapsed, ForceUpdate, EnableDamping);
-
-					// brightness change
-					if (section.Groups[add].Elements[i].internalObject != null)
-					{
-						section.Groups[add].Elements[i].internalObject.DaytimeNighttimeBlend = dnb;
-					}
-				}
+				UpdateElements(section, add, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping, detail);
 
 				if (section.Groups[add].TouchElements != null)
 				{
@@ -866,6 +849,51 @@ namespace TrainManager.Car
 			if (section.CurrentAdditionalGroup + 1 < section.Groups.Length)
 			{
 				section.Groups[section.CurrentAdditionalGroup + 1].Keyframes?.Update(TrackPosition, p, d, Up, s, TimeElapsed);
+			}
+		}
+
+		/// <summary>OpenBVE VR: the parts of a group kept at a detail level (indices), worked out when the car's detail last
+		/// changed; a far car's thousands of left-out parts aren't looked at again every frame (DESIGN §17.21).</summary>
+		private readonly Dictionary<(AnimatedObject[], int), int[]> vrKept = new Dictionary<(AnimatedObject[], int), int[]>();
+		/// <summary>OpenBVE VR: this car's detail level changed this frame (left-out parts are hidden again).</summary>
+		private bool vrDetailChanged = true;
+		private int vrLastDetail = -1;
+
+		private void UpdateElements(CarSection section, int g, Vector3 p, Vector3 d, Vector3 s, byte dnb, double TimeElapsed, bool ForceUpdate, bool EnableDamping, int detail)
+		{
+			AnimatedObject[] elements = section.Groups[g].Elements;
+			if (detail < 2)
+			{
+				if (vrDetailChanged || !vrKept.TryGetValue((elements, detail), out int[] keep))
+				{
+					List<int> kept = new List<int>();
+					for (int i = 0; i < elements.Length; i++)
+					{
+						if (!LeaveOut(elements[i], detail)) kept.Add(i);
+					}
+					keep = kept.ToArray();
+					vrKept[(elements, detail)] = keep;
+				}
+				for (int k = 0; k < keep.Length; k++)
+				{
+					UpdateElement(section, g, keep[k], p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping);
+				}
+				return;
+			}
+			for (int i = 0; i < elements.Length; i++)
+			{
+				UpdateElement(section, g, i, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping);
+			}
+		}
+
+		private void UpdateElement(CarSection section, int g, int i, Vector3 p, Vector3 d, Vector3 s, byte dnb, double TimeElapsed, bool ForceUpdate, bool EnableDamping)
+		{
+			UpdateCarSectionElement(section, g, i, p, d, s, CurrentlyVisible, TimeElapsed, ForceUpdate, EnableDamping);
+
+			// brightness change
+			if (section.Groups[g].Elements[i].internalObject != null)
+			{
+				section.Groups[g].Elements[i].internalObject.DaytimeNighttimeBlend = dnb;
 			}
 		}
 
@@ -914,13 +942,19 @@ namespace TrainManager.Car
 				VrDoorsCar = VrOwnDoors ? Index : -1;
 				int far = VrNearCar < 0 ? 0 : Math.Abs(Index - VrNearCar);
 				int detail = VrNearCar < 0 || far <= VrDetailReach || Index == VrDetailExtra ? 2 : far <= VrDetailReach + 1 ? 1 : 0;
+				vrThrottle = detail < 2;
+				vrFrame++;
+				vrDetailChanged = detail != vrLastDetail;
+				vrLastDetail = detail;
 				UpdateSection(exterior, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping, detail);
+				vrThrottle = false;
 				VrDoorsCar = -1;
 				vrExteriorShown = true;
 			}
 			else if (vrExteriorShown)
 			{
 				vrExteriorShown = false;
+				vrLastDetail = -1;
 				if (CurrentCarSection != CarSectionType.Exterior && CarSections.TryGetValue(CarSectionType.Exterior, out CarSection hide))
 				{
 					foreach (ElementsGroup g in hide.Groups)
@@ -998,6 +1032,13 @@ namespace TrainManager.Car
 			if (ForceUpdate)
 			{
 				updatefunctions = true;
+			}
+			else if (updatefunctions && vrThrottle && CarSection.Groups[GroupIndex].Elements[ElementIndex].CurrentState == -1 && ((vrFrame + ElementIndex) & 7) != 0)
+			{
+				// OpenBVE VR (DESIGN §17.21): a part switched off (a sign or light in a state not shown) in a car you're not
+				// in checks whether to come on every 8th frame, in turn (a sixth of a second at most); most of a train's parts are such
+				CarSection.Groups[GroupIndex].Elements[ElementIndex].SecondsSinceLastUpdate += timeDelta;
+				updatefunctions = false;
 			}
 
 			if (VrLeaves != null && VrDoorsCar == Index)

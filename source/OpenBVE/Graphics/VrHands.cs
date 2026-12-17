@@ -487,7 +487,8 @@ namespace OpenBve.Graphics
 				curlIndex[h] += (index - curlIndex[h]) * k;
 				curlFingers[h] += (fingers - curlFingers[h]) * k;
 				thumbRest[h] += (thumb - thumbRest[h]) * k;
-				PoseHand(skin[h], curlIndex[h], curlFingers[h], thumbRest[h], keyPosed[h] && !locked[h] ? KeyThumb() : null);
+				// the door key, or a reverser key on a cab handle (VrCabHandle), takes the key pinch's thumb
+				PoseHand(skin[h], curlIndex[h], curlFingers[h], thumbRest[h], keyPosed[h] && !locked[h] || locked[h] && lockPose[h] == KeyPinch ? KeyThumb() : null);
 
 				Vector3 p, gx, gy, gz;
 				if (locked[h])

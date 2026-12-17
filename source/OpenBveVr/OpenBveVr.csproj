@@ -53,6 +53,7 @@
     <Compile Include="OpenXr.cs" />
     <Compile Include="VrSession.cs" />
     <Compile Include="VrInput.cs" />
+    <Compile Include="D3D11Bridge.cs" />
     <Compile Include="GlbSkinnedMesh.cs" />
   </ItemGroup>
   <ItemGroup>

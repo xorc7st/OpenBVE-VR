@@ -70,6 +70,10 @@ namespace OpenBve
 								Result.AIDriver = true;
 							}
 							break;
+						case "/vrgraphics":
+							// OpenBVE VR: how the eyes reach the runtime: auto, opengl or d3d11 (DESIGN §17.23); overrides vr.cfg
+							Graphics.VrRenderer.GraphicsOverride = value;
+							break;
 						case "/vrmenu":
 							// OpenBVE VR: the start menu in the headset even with /route and /train (DESIGN §17.20)
 							Graphics.VrMenu.Pending = value.ToLowerInvariant() == "true" || value == "1";

@@ -21,6 +21,11 @@ namespace OpenBve.Graphics
 		internal static bool Requested;
 		/// <summary>MSAA samples per eye, from /vrmsaa= (default 4, 0 = off).</summary>
 		internal static int RequestedMsaa = 4;
+		/// <summary>How the eyes reach the runtime (vr.cfg graphics=): auto (OpenGL when the runtime takes it, else
+		/// Direct3D 11), opengl or d3d11 (DESIGN §17.23).</summary>
+		internal static string Graphics = "auto";
+		/// <summary>/vrgraphics= on the command line: overrides vr.cfg for this run.</summary>
+		internal static string GraphicsOverride;
 		/// <summary>Show frame times in the headset, from /vrstats= (default on).</summary>
 		internal static bool ShowStats = true;
 		/// <summary>Refresh the desktop window every Nth headset frame, from /vrmirror= (default 3, i.e. 24 fps; 0 = never).</summary>
@@ -313,13 +318,9 @@ namespace OpenBve.Graphics
 			global::TrainManager.Car.CarBase.VrTrainVisible = oneSpace;
 			global::TrainManager.Car.CarBase.VrOwnDoors = true; // each car's doors show its own state (half-train doors)
 			NearCars(oneSpace, headPosition);
-			// The view both eyes see, for leaving out what neither can (NewRenderer.VrCull): the widest of the two.
-			session.GetEyeFov(0, out double l0, out double r0, out double u0, out double d0);
-			session.GetEyeFov(1, out double l1, out double r1, out double u1, out double d1);
-			renderer.VrCullLeft = Math.Min(l0, l1);
-			renderer.VrCullRight = Math.Max(r0, r1);
-			renderer.VrCullUp = Math.Max(u0, u1);
-			renderer.VrCullDown = Math.Min(d0, d1);
+			// The view both eyes see, for leaving out what neither can (NewRenderer.VrCull): the left eye's view widened to
+			// take in the right eye's, which on canted displays (Pimax) points a little outward (DESIGN §17.23).
+			EyesCull(out renderer.VrCullLeft, out renderer.VrCullRight, out renderer.VrCullUp, out renderer.VrCullDown);
 			renderer.VrCullSet = true;
 			renderer.VrFar = FarScenery;
 			GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne);
@@ -410,8 +411,9 @@ namespace OpenBve.Graphics
 			{
 				LoadSettings();
 			}
-			Log("VR: starting (MSAA " + RequestedMsaa + ", player size " + (PlayerScale * 100).ToString("0", CultureInfo.InvariantCulture) + "%)");
-			session = VrSession.Create(hdc, hglrc, RequestedMsaa, Log);
+			string graphics = string.IsNullOrEmpty(GraphicsOverride) ? Graphics : GraphicsOverride;
+			Log("VR: starting (MSAA " + RequestedMsaa + ", player size " + (PlayerScale * 100).ToString("0", CultureInfo.InvariantCulture) + "%, graphics " + graphics + ")");
+			session = VrSession.Create(hdc, hglrc, RequestedMsaa, Log, graphics);
 			if (session == null)
 			{
 				Log("VR: carrying on without the headset.");
@@ -516,6 +518,39 @@ namespace OpenBve.Graphics
 			if (Math.Abs(angle) > 0.02) Log(string.Format(CultureInfo.InvariantCulture, "VR: view turned {0} {1:0} degrees (with the stick: {2:0} degrees in all).", angle > 0 ? "right" : "left", Math.Abs(angle) * 180 / Math.PI, StickTurn * 180 / Math.PI));
 		}
 
+		/// <summary>The field of view, as edge tangents in the left eye's frame, that holds both eyes' views: the right eye's
+		/// four corner rays, turned into the left eye's frame, widen the left eye's own.</summary>
+		private static void EyesCull(out double left, out double right, out double up, out double down)
+		{
+			session.GetEyeFov(0, out left, out right, out up, out down);
+			session.GetEyeFov(1, out double l1, out double r1, out double u1, out double d1);
+			session.GetEyePose(0, out _, out _, out _, out double ax, out double ay, out double az, out double aw);
+			session.GetEyePose(1, out _, out _, out _, out double bx, out double by, out double bz, out double bw);
+			// q = conj(a) * b: the right eye's turn seen from the left eye
+			double qw = aw * bw + ax * bx + ay * by + az * bz;
+			double qx = aw * bx - ax * bw - ay * bz + az * by;
+			double qy = aw * by + ax * bz - ay * bw - az * bx;
+			double qz = aw * bz - ax * by + ay * bx - az * bw;
+			foreach (double tx in new[] { l1, r1 })
+			{
+				foreach (double ty in new[] { d1, u1 })
+				{
+					Rotate(qx, qy, qz, qw, tx, ty, -1.0, out double x, out double y, out double z);
+					if (-z < 0.05)
+					{
+						// beyond 87 degrees from the left eye's axis: don't leave out anything on that side
+						if (x < 0) left = -20.0; else right = 20.0;
+						if (y < 0) down = -20.0; else up = 20.0;
+						continue;
+					}
+					left = Math.Min(left, x / -z);
+					right = Math.Max(right, x / -z);
+					down = Math.Min(down, y / -z);
+					up = Math.Max(up, y / -z);
+				}
+			}
+		}
+
 		/// <summary>Moves the camera to one eye: the head pose from the headset, measured from the seat position, on top of OpenBVE's driver eye point.</summary>
 		private static void PlaceEye(int eye, CameraProperties camera, Vector3 basePosition, Vector3 baseDirection, Vector3 baseUp, Vector3 baseSide)
 		{
@@ -591,6 +626,12 @@ namespace OpenBve.Graphics
 				foreach (string line in System.IO.File.ReadAllLines(SettingsPath))
 				{
 					string[] kv = line.Split('=');
+					if (kv.Length == 2 && kv[0].Trim().ToLowerInvariant() == "graphics")
+					{
+						string g = kv[1].Trim().ToLowerInvariant();
+						if (g == "auto" || g == "opengl" || g == "d3d11") Graphics = g;
+						continue;
+					}
 					if (kv.Length != 2 || !double.TryParse(kv[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
 					{
 						continue;
@@ -625,7 +666,8 @@ namespace OpenBve.Graphics
 				System.IO.File.WriteAllText(SettingsPath, "; OpenBVE VR settings\r\nplayerSize=" + PlayerScale.ToString("0.000", CultureInfo.InvariantCulture) +
 				                                          "\r\nwalkSpeed=" + WalkSpeed.ToString("0.00", CultureInfo.InvariantCulture) +
 				                                          "\r\n; right stick left/right turns the view: degrees a push (0 = smooth)\r\nsnapTurn=" + SnapTurnDegrees.ToString("0", CultureInfo.InvariantCulture) +
-				                                          "\r\n; scenery farther than this (metres) isn't drawn in the headset, for frame rate (0 = the game's viewing distance)\r\nfarScenery=" + FarScenery.ToString("0", CultureInfo.InvariantCulture) + "\r\n");
+				                                          "\r\n; scenery farther than this (metres) isn't drawn in the headset, for frame rate (0 = the game's viewing distance)\r\nfarScenery=" + FarScenery.ToString("0", CultureInfo.InvariantCulture) +
+				                                          "\r\n; how the eyes reach the headset's runtime: auto, opengl or d3d11\r\ngraphics=" + Graphics + "\r\n");
 			}
 			catch (Exception ex)
 			{

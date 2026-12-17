@@ -1729,3 +1729,189 @@ Asked for after starting conductor mode from the menu (R142, Lexington):
   VR (207 St) the board is 0.0 m along the car from the conductor's eye. It is 1.4 m out and 1.4–1.5 m up: it hangs
   over the platform edge at roof height, above the gap at car 5's cab end. The board is found at the stop, and pointing
   at it counts. The test now keys the panel on the open doors' wall (the A starts with right-side doors).
+
+### 17.22 After the first full headset run (2026-12-15): fixed door groups, the buzzer, the full-screen crash, frame rate
+
+From a 20-minute conductor run on Lexington VR (R142):
+- **Door groups are fixed, not "your left/right".** The owner: "the left most buttons open cars 1-5 and the right most
+  buttons open cars 6-10". Each panel works the doors on its own wall's side of the train. On either panel, its left
+  column (as you face it) works cars 1–5 (up to and including the conductor's car 5), and its right column works
+  cars 6–10. This replaces §17.21's "the cars on your side of you". `TwinPlace.Doors` takes the column from the button's
+  place across the panel; `VrDoorPanel.InScope` is `i <= car` for the left column and `i > car` for the right. The
+  conductor's car no longer opens from both columns.
+- **The T/O answers any two buzzes.** In the headset two short buzzes were taken as "not the signal" (the rule wanted
+  long ones), so the T/O never buzzed back and left on the 6 s auto-go. Now two buzzes of any length, less than 1.5 s
+  apart, once all doors are shut, are the ready signal; one buzz isn't.
+- **Full-screen crash in the menu.** Going full screen before the loading screen was set up popped an empty matrix
+  stack (`BaseRenderer.PopMatrix`); an empty stack is now left alone.
+- **Frame rate.** The headset dropped to 36–45 fps at about 3,000 draw calls (head out, looking down the El) and held
+  72 at about 900. The cuts, measured head out looking to the front at Woodlawn (desktop 960×600, both eyes):
+  - Uniforms that haven't changed since the last face aren't sent again (model-view, texture matrix, material colours,
+    shininess, flags, opacity): both eyes 9.9 ms → about 11.4–12.4 ms without, in one A/B run.
+  - Scenery wholly farther than 350 m isn't drawn in the headset (`vr.cfg` `farScenery=`, 0 = the game's viewing
+    distance). Route faces drawn: 1,858 → 1,399; down an El, hundreds of tie and trestle blocks 300–600 m off were a
+    draw call each per eye. Draw calls 3,044 → 2,800.
+  - Far cars lose their furniture: seats, poles and partitions (`VrDetail` 3: inside the body, smaller than most of the
+    car) are left out of cars two or more away from you; floor, ceiling and walls stay, so a far car still looks like a
+    car through its windows. Small parts (signs, strip maps) stay as before (only the car you're in and the next one).
+  - The train update: of the R142's ~18,500 parts a frame, ~13,000 were looked at every frame only to be left out
+    again. Each car now keeps its list of parts to update per detail level and redoes it only when its detail changes.
+    Parts switched off (a sign or light in a state not shown: 4,800 of the 5,400 updated) in cars you're not in check
+    their state every 8th frame, in turn. Train update 4.5–5.3 ms → 3.3–3.6 ms.
+  - A still texture already on the card isn't looked up again for each draw (`BaseRenderer.TextureReady`; it only
+    marks it used, as the texture manager does). Too small to see in the noise.
+  - Tried and dropped: Intermediate transparency instead of Smooth (no change: the ties are solid; the cost is that
+    every route object is its own mesh, so faces can't be instanced), and skipping still parts' matrices (only one
+    R142 part has no functions).
+  Measurements were noisy (OBS, Chrome and Discord running): the same view varied ~20% between runs.
+- **What's left for frame rate**: drawing is CPU-bound at ~1.8 µs a draw, done twice (once per eye). The two big
+  levers are drawing both eyes in one call (instanced stereo) and merging the route's static objects by texture within
+  a block. Both are larger changes.
+- Self-test: all pass on Lexington VR and A VR (conductor), and the R142, R142A, Apex R142A and R62a (Lexington) and
+  R32 (A) as drivers.
+
+### 17.23 Every major headset (2026-12-15)
+
+The owner: "i wanna add compatibility with all major vr headsets". The VR layer was already plain OpenXR, but it bound
+only Meta Touch controllers and needed a runtime that takes OpenGL. Now:
+- **Controllers.** `VrInput` suggests bindings for Meta Touch, Valve Index, HTC Vive wands, Windows Mixed Reality,
+  Samsung Odyssey, HP Reverb G2, Vive Cosmos, Vive Focus 3, Pico 4 and the core simple controller. The controller
+  extensions (`XR_EXT_hp_mixed_reality_controller`, `XR_EXT_samsung_odyssey_controller`,
+  `XR_HTC_vive_cosmos_controller_interaction`, `XR_HTC_vive_focus3_controller_interaction`,
+  `XR_BD_controller_interaction`) are enabled when the runtime has them. A profile the runtime refuses is logged and
+  skipped; it fails only when none are taken. The game's actions are the same everywhere; controllers without A/B/X/Y
+  use the menu button (Vive: left menu = Y, right menu = A) or trackpad click (WMR: trackpad click = A/X, menu = Y),
+  and Vive's trackpad is the stick.
+- **Graphics.** Runtimes that don't take OpenGL (Windows Mixed Reality's own, Virtual Desktop's VDXR) get the eyes
+  through Direct3D 11 (`D3D11Bridge`): a D3D11 device on the adapter the runtime names (by LUID), one D3D texture per
+  eye shared with OpenGL (`WGL_NV_DX_interop2`), a flipped blit into it (OpenGL rows run bottom-up), then
+  `CopyResource` into the swapchain image. The eyes are drawn in plain RGBA8 and the swapchain is `_SRGB`, so the
+  bytes are read as sRGB, as with OpenGL. `vr.cfg graphics=auto|opengl|d3d11` (`/vrgraphics=` for one run) picks; auto
+  takes OpenGL when offered. The self-test checks the bridge without a headset (a red-top, blue-bottom picture must
+  reach Direct3D's first row as red); it passes on the RTX 3060 Ti.
+- **Canted displays** (Pimax): the view used to leave out what neither eye sees is the left eye's, widened by the
+  right eye's four corner rays turned into the left eye's frame (before, the two FOVs were combined as if parallel).
+- **Frame rate** follows the runtime (xrWaitFrame); the menu's stick timing now uses the headset's frame period
+  instead of 1/72 s. The log names the headset (`xrGetSystemProperties`), the runtime and how the eyes are handed over.
+- Docs: INSTALL.md has a headset/runtime table, per-runtime setup, a button table per controller and troubleshooting;
+  the installer names the active runtime (Meta Quest Link, SteamVR, WMR, VDXR, ...) and its text is no longer
+  Quest-only. INSTALL.md's conductor text was brought up to date with §17.22 (fixed door groups, two buzzes).
+- **Tried on the Quest 2 (2026-12-15):** both paths start, show the game and take the Touch controllers (5 controller
+  types bound; both hands on `oculus/touch_controller`). OpenGL: 71.3 fps at 72 Hz, GPU 3.3 ms. Direct3D 11
+  (`/vrgraphics=d3d11`): 70.6 fps, GPU 11.1 ms. The hand-over costs GPU time, since the interop lock waits for OpenGL
+  to finish, so auto keeps OpenGL wherever the runtime offers it. Key, keyhole, horn and snap turn worked on the D3D path.
+- **Not tested on other headsets yet** (only a Quest 2 here). Hand tracking is not supported.
+
+### 17.24 R32 cab clean-up and the reverser key (2026-12-15)
+
+The owner, after driving the 2007-2010 R32 Phase I on the A: "there are two break handles in the cab, the 2d train
+operator is in the cab ... the master controller leaves some pieces when the reverser is set to forward. also i want
+to be able to move the reverser from the reverser key."
+- **Two brake handles, master controller pieces.** The car body (`Cars/3460 D.animated`) has a cab of its own for the
+  outside view: a fixed brake handle at x 1.10 (the 3D cab's moving one is at 1.18) and an `mc.b3d` with the master
+  controller handle and key built in at one position. One-body (§17.17) only takes out body surfaces that lie on the
+  cab's, so those copies stayed. Now a body part under 1.2 m across that lies wholly within reach of a 3D-cab part
+  moving with the power, brake or reverser handle (`VrOneBody.MovingControls`: the part's size + 12 cm round its
+  pivot) is a copy of the cab's controls and is taken out whole (R32 Phase I: mc.b3d, bc.b3d, brakehandle.b3d,
+  indicator.b3d; R32 Phase II and R62a: MCBlock.b3d, bc.b3d; the NTT trains: none). A first try cut only the triangles
+  near the handles, and the owner saw a void where the body's brake stand had been sliced open; bigger parts (the
+  body's cab shell) are never cut by this.
+- **The operator figure.** The body stands a train operator in the cab (`Driver.b3d`, a flat picture, with a 3D
+  `Ace/Ace.b3d` in the same part, picked by `pluginstate[100]`; the R62a has `Driver/Driver.b3d` on `pluginstate[102]`).
+  In VR you are the operator: a body part with a state file named Driver, Motorman, Operator or TrainOperator is taken
+  out of the driver's car where it lies in the cab (R32 Phase I: 5.37 m²). Other cars keep theirs.
+- **The reverser key.** It was taken by the palm within 12 cm of the key's tip, and the palm is behind the fingers, so
+  reaching for the key with the fingertips didn't take it (the run's log shows only the master controller taken and
+  the reverser flicked with the stick). Now a key is taken by the pinch (thumb and finger, `VrHands.KeyPinchAt`)
+  anywhere along it within 5 cm, ahead of the master controller beside it; it turns with the pinch, and the hand is
+  drawn pinching the key's bow as it holds the door key: of the four ways (thumb on top or underneath, the hand past
+  the key's end or over it), the one nearest the real hand at the grab (the owner saw it drawn backwards when it was
+  always thumb on top, past the end). A missed grip near a handle is logged with the distance. The
+  stick flick while holding the master controller still works.
+- Self-test: "the car body's copies of the moving controls and any operator figure are gone from the cab" (0 m² left),
+  "a left hand pinching the reverser key half way along / by its bow takes the reverser", and "a left hand turned
+  thumb up/down, past the key's end/over the key is drawn turned the same way". All trains and conductor mode pass,
+  but the R211A's known walk-back.
+
+### 17.25 Conductor mode and door panels on every train (2026-12-15)
+
+The owner: "add the conductor capabilities to all other trains and make sure their panels work and windows work
+properly." Until now only the R142 had conductor mode, and only the R142 and R142A had door panels.
+- **R142A (Pre-2020) and the Apex R142A.** A second (left-wall) door panel, lifted from the cab's own photo
+  (`3Dcab/3Dcab.b3d`, CabWall5.png at x -1.1934), with its own keyhole (`<DoorPanel>`); its PARTIAL CLOSE buttons now
+  do the partial close (they did nothing). Conductor mode in car 5 (index 4), which runs reversed. The car body's cab
+  wall there is one big quad, so the copy couldn't tell by itself that the car is turned: a new `mirror="true|false"`
+  on `<Conductor>` says so. The left panel's box first held only two triangles of the wall; it now spans the wall's
+  photo face. The conductor's BUZZER twin no longer fires the train's command too: on the R142A that command is its
+  "stand clear" recording, so the conductor's signal played it.
+- **R211A.** A left door panel built from the photo on the box at the cab's front left corner (CBTC_Box_And_MDC.png,
+  bent and turned back towards the cab) by panel_from_photo (spec `specs/R211A-left-door-panel.json`), 5 mm in front
+  of it. Conductor mode in car 5. **Windows:** the right-hand sash is a 3D frame built into the cab's wall, so
+  `<Window min max>` now lifts what's inside a box out of the part (`VrCabLift.CutBox`) and that becomes the sash
+  (0.42 m travel). The left window is only a see-through photo on the leaning wall, narrower (0.41 m against 0.50) and
+  0.33 m further forward, so no copy of the sash fits it, and car 5's cab has both windows painted:
+  `other="none"` and `conductor="none"` leave those as they are (no glass, so you lean out all the same).
+- **R32 (all three sets).** The right panel is a photo on the cab's right wall beside the side window
+  (CabWallWindow1.png at x 1.42); caps and lamp are made where they're painted. The left one goes in the car's front
+  left corner over the corner seat (blank wall in the model), built from the same photo (spec
+  `specs/R32-left-door-panel.json`; the photo is stretched 8% on the wall, so it's resampled first). The buttons aren't
+  labelled: read as the R62a's labelled panel, above the key is CLOSE, below it OPEN, the bottom row SIGNAL (buzzer to
+  the T/O) and a spare. No door chime (`closedelay="0"`). Conductor mode: car 5 of 8 (3718 A) on Phase I, car 3 of 4
+  (3832 A / 3921 A) on Phase II; the car's own cab model carries the same right-wall photo, so the "copy" is that
+  wall again.
+- **R62a.** The right panel is the train's own, painted on the narrow slanted strip in the cab's back right corner
+  (BackPanel.png). The left one is where a full cab has it, on the car's left wall behind the front window, built
+  from the full cab's photo (WallSide1.png, used only by FullCab.b3d, which no car loads; spec
+  `specs/R62a-left-door-panel.json`). Labelled ZONE LIGHTs, ZONE SWITCH, OPEN, CLOSE, BUZZER. No chime. Conductor in
+  car 5 of 10 (1904 B).
+- **Two bugs found on the way.** (1) The door key remembered where the hand took hold of it in the world, so once the
+  train moved, a lock facing along the train (the R211A's corner box) read the move as a pull and the key came out by
+  itself; the grip is now kept relative to the keyhole, which rides with its car. (2) The self-test's fake finger and
+  fake hand were fixed in the world while a stopped train shuffles 0.8 mm along the track each frame; on a panel
+  facing along the train the button saw the finger move ±0.7 mm (failing the "held back 4 mm" check). Real hands ride
+  with the car; the test's now do too (`VrCabButtons.FakeTipCar`, `VrKey.FakeHand.Car`).
+- **R62a post and columns.** The post is in car 6 (1903 B): every R62a car has its cab at its front, so car 6's is
+  the one between cars 5 and 6, the middle of the train (car 5's was 14 m off the boards). Its key switches sit over
+  the right-hand column, so splitting the columns at the keyhole put both on one side; `middle=` on `<Conductor>` and
+  `<Panel>` gives the line between the columns.
+- **The 6 and the Franklin Ave Shuttle.** VR copies of both routes, with zebra boards at the conductor's window, were
+  made in RouteBuilder in their own session (the 6 for the R142A's post in car 5, 77.42 m back; the shuttle for the
+  4-car R32's in car 3's front cab, 37.9 m back). On the 6 the starter past Pelham Bay Park (6199 m) was red when the
+  conductor gave the ready signal, so the AI crept up to it at 0.2 km/h: (1) a board's stop now ends only over 2 km/h
+  (the creep at the 0.3 km/h line started a fresh stop every frame, so a board was "acknowledged" 5 times); (2) the
+  test's departure check names the signal ahead and waits up to 5 minutes for a red one to clear.
+- Self-test: a kit with a `<Conductor>` whose panel couldn't be made now fails ("the kit's conductor's panel was
+  made"); the first R142A run had copied nothing and still passed. Door checks that only fit the R142's panel (chime
+  before closing, ZONE LIGHTs, PARTIAL CLOSE) run only where the kit has them, and the CREW check uses the OPEN on
+  the panel the key is in.
+
+### 17.26 A modelled key switch on every keyhole (2026-12-16)
+
+The owner, with the R32's cab wall photo (the door panel's key switch painted on): "make a 3d keyhole for it, do the
+same for the other ones that dont already have one." No door panel had a real one: most are photos on the wall, and
+the panels made by panel_from_photo had a photo-textured disc. So the key went into a flat picture.
+- `VrKeySwitch.cs` makes one at load on every keyhole you'll use (the driver's door panels, or in conductor mode the
+  conductor's): a square escutcheon on the wall over the painted switch, with four screws; a chrome rosette with the
+  three positions marked (OFF at the top, ON and CREW a step, 45 degrees, either side, as `VrKey.Step`); and in the
+  middle a barrel with a square keyway turned 45 degrees for the Vapor key's square tip. The barrel turns with the key.
+  It is a CSV the game writes to the temp folder and loads, placed in the panel part's own coordinates, so it rides
+  with the panel (and is mirrored with it on a reversed car's copy).
+- The wall is found by looking along the keyhole into the panel's own model (4 cm either way), as kits put the
+  keyhole anywhere from on the wall to 7 mm out. The keyhole's mouth moves out onto the barrel's face, 9 mm out of
+  the wall, so the key goes into the barrel and the log says how far the wall was.
+- **Faced with the panel's photo** (the owner: "make it use the texture of the existing door panel aswell"): the
+  wall triangle behind the keyhole gives the photo and its coordinates, and each point of the switch takes the
+  photo's colour of the wall point under it. So the painted plate, its marks and the barrel come out raised, where
+  they are painted; the drawn screws and position dots are left off then. The model's CSV names the photo by a path
+  relative to its own folder (OpenBVE's CSV takes no rooted path). The wall search walks the merged triangle lists
+  and strips OpenBVE makes of a model at load (a fan over them found a button's bezel, not the left panel's plate),
+  and every part of the panel's file, and takes the nearest photo-faced surface.
+- Sizes per keyhole: `lockplate=` (the escutcheon's side; 0 for none) and `lockdisc=` (the rosette's radius) on
+  `<Doors>`, `<DoorPanel>`, `<Conductor>` and its `<Panel>`; 55 mm and 21 mm by default, 60 mm plates on the R32s.
+- panel_from_photo no longer models the keyhole (only with `"model": true`); the left panels of the R142, R211A, R32s
+  and R62a were rebuilt without it.
+- Self-test: "every keyhole has a modelled key switch (n of n)", "each key switch is faced with its door panel's own
+  photo" and "the switch's barrel turns with the key". The barrel is turned again after the key moves, as a snap to ON
+  had it a frame behind. All trains pass in both modes but the known two (the R211A's walk-back, the R32 Phase I's
+  board on the A); every keyhole carries its own panel's photo (YBYR, CabWall5, YourStuff, CabWallWindow1,
+  BackPanel and the built LeftDoorPanel photos).

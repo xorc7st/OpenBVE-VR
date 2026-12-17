@@ -1,7 +1,8 @@
 OpenBVE VR
 ==========
 
-Drive and conduct NYC Subway trains in VR. Made for a Meta Quest 2 on PC (Quest Link / Air Link), through OpenXR.
+Drive and conduct NYC Subway trains in VR, on any major PC-VR headset through OpenXR: Meta Quest and Rift, Valve Index,
+HTC Vive, Windows Mixed Reality / Reverb G2, Pico, Pimax, Varjo. Made and tested on a Meta Quest 2 over Quest Link.
 
 INSTALL
 1. Unzip this whole folder (don't run it from inside the zip).
@@ -12,8 +13,10 @@ INSTALL
 4. Click Install. You get Start menu and desktop shortcuts: OpenBVE VR.
 
 PLAY
-- Install the Meta Quest Link app, connect the Quest and start Link.
-  In the Link app: Settings > General > OpenXR Runtime > Set Meta Quest Link as active.
+- Start your headset's PC app and make it the active OpenXR runtime:
+  Meta Quest: Meta Quest Link app > Settings > General > OpenXR Runtime > Set Meta Quest Link as active.
+  SteamVR (Index, Vive, Pico, and any headset through SteamVR): SteamVR > Settings > OpenXR > Set SteamVR as OpenXR runtime.
+  Virtual Desktop: in the Streamer, OpenXR runtime: VDXR.  Windows Mixed Reality: the Mixed Reality Portal does it.
 - Start "OpenBVE VR" and put the headset on. Pick a train, a route, Driver or Conductor, and Start.
 
 UPDATES

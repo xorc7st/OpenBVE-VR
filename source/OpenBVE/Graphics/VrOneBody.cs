@@ -33,6 +33,167 @@ namespace OpenBve.Graphics
 
 		/// <summary>Results of the last Apply, for the self-test and the log.</summary>
 		internal static double RemovedArea, RemovedTriangles, PartsEmptied;
+		/// <summary>Of those: the body's own copies of the cab's moving controls, and the operator figure (m²).</summary>
+		internal static double ControlCopyArea, OperatorArea;
+
+		/// <summary>Beyond a moving cab control's own size, how far round it the body's copies of it are taken out (metres):
+		/// a car body's fixed copy of the brake handle can sit a few centimetres off the cab's (R32: 8 cm).</summary>
+		internal const double ControlMargin = 0.12;
+
+		/// <summary>The cab's parts that move with the power, brake or reverser handle (the cab draws them moving; the body's
+		/// copies of them stay put, and show as a second handle or pieces left behind, DESIGN §17.24): their pivots in the
+		/// car's frame and how far round each the body's copies go.</summary>
+		internal static List<KeyValuePair<Vector3, double>> MovingControls(CarBase car, CarSection interior)
+		{
+			List<KeyValuePair<Vector3, double>> list = new List<KeyValuePair<Vector3, double>>();
+			if (interior?.Groups == null) return list;
+			VrWalk.Frame(car, out Vector3 c, out Vector3 d, out Vector3 u, out Vector3 s);
+			int add = interior.CurrentAdditionalGroup + 1;
+			for (int g = 0; g < interior.Groups.Length; g++)
+			{
+				if (g != 0 && g != add || interior.Groups[g]?.Elements == null) continue;
+				foreach (AnimatedObject o in interior.Groups[g].Elements)
+				{
+					if (o?.internalObject == null || o.States == null) continue;
+					if (!(VrCabHandle.ReadsHandle(o.RotateXFunction) || VrCabHandle.ReadsHandle(o.RotateYFunction) || VrCabHandle.ReadsHandle(o.RotateZFunction) ||
+					      VrCabHandle.ReadsHandle(o.TranslateXFunction) || VrCabHandle.ReadsHandle(o.TranslateYFunction) || VrCabHandle.ReadsHandle(o.TranslateZFunction)))
+					{
+						continue;
+					}
+					double size = 0;
+					foreach (ObjectState st in o.States)
+					{
+						if (st?.Prototype?.Mesh?.Vertices == null) continue;
+						foreach (VertexTemplate v in st.Prototype.Mesh.Vertices) size = Math.Max(size, v.Coordinates.Norm());
+					}
+					if (size <= 0 || size > 0.6) continue; // not a handle-sized part
+					Matrix4D m = o.internalObject.Rotate * o.internalObject.Translation;
+					Vector3 w = VrCabTouch.ModelToWorld(m, Vector3.Zero) - c;
+					list.Add(new KeyValuePair<Vector3, double>(new Vector3(Vector3.Dot(w, s), Vector3.Dot(w, u), Vector3.Dot(w, d)), size + ControlMargin));
+				}
+			}
+			return list;
+		}
+
+		/// <summary>Is this a figure of the train operator (Driver.b3d, Motorman.b3d...): some trains stand one in the cab for
+		/// the outside view. In VR you are the operator (DESIGN §17.24).</summary>
+		internal static bool IsOperator(AnimatedObject o)
+		{
+			if (o?.StateFiles == null) return false;
+			foreach (string f in o.StateFiles)
+			{
+				if (string.IsNullOrEmpty(f)) continue;
+				string n = System.IO.Path.GetFileNameWithoutExtension(f.Replace('\\', '/')).ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+				if (n == "driver" || n == "motorman" || n == "operator" || n == "trainoperator") return true;
+			}
+			return false;
+		}
+
+		/// <summary>Elements of a section in Gather's order (the always-shown group, then the additional group on show).</summary>
+		private static List<AnimatedObject> Elements(CarSection section)
+		{
+			List<AnimatedObject> elements = new List<AnimatedObject>();
+			int add = section.CurrentAdditionalGroup + 1;
+			for (int g = 0; g < section.Groups.Length; g++)
+			{
+				if (g != 0 && g != add) continue;
+				if (section.Groups[g]?.Elements == null) continue;
+				elements.AddRange(section.Groups[g].Elements);
+			}
+			return elements;
+		}
+
+		/// <summary>Within one of the spheres round the cab's moving controls (all three corners)?</summary>
+		private static bool NearControl(List<KeyValuePair<Vector3, double>> controls, Tri t) => NearControl(controls, t.A, t.B, t.C);
+
+		private static bool NearControl(List<KeyValuePair<Vector3, double>> controls, Vector3 a, Vector3 b, Vector3 c)
+		{
+			foreach (var k in controls)
+			{
+				double r2 = k.Value * k.Value;
+				if ((a - k.Key).NormSquared() < r2 && (b - k.Key).NormSquared() < r2 && (c - k.Key).NormSquared() < r2) return true;
+			}
+			return false;
+		}
+
+		/// <summary>A body part (element, state) no bigger than this across (metres) that reaches a moving control is a copy of
+		/// the cab's controls, and goes whole; a bigger one (the body's cab shell) is left as it is, as cutting it round the
+		/// control leaves a hole (DESIGN §17.24).</summary>
+		internal const double ControlCopySize = 1.2;
+
+		/// <summary>The body parts that are copies of the cab's moving controls: small, and wholly within reach of one somewhere.</summary>
+		private static HashSet<(int, int)> ControlCopies(List<Tri> body, List<KeyValuePair<Vector3, double>> controls)
+		{
+			Dictionary<(int, int), Vector3> lo = new Dictionary<(int, int), Vector3>(), hi = new Dictionary<(int, int), Vector3>();
+			HashSet<(int, int)> near = new HashSet<(int, int)>();
+			foreach (Tri t in body)
+			{
+				var key = (t.Element, t.State);
+				foreach (Vector3 p in new[] { t.A, t.B, t.C })
+				{
+					lo[key] = lo.TryGetValue(key, out Vector3 a) ? new Vector3(Math.Min(a.X, p.X), Math.Min(a.Y, p.Y), Math.Min(a.Z, p.Z)) : p;
+					hi[key] = hi.TryGetValue(key, out Vector3 b) ? new Vector3(Math.Max(b.X, p.X), Math.Max(b.Y, p.Y), Math.Max(b.Z, p.Z)) : p;
+				}
+				if (!near.Contains(key) && NearControl(controls, t)) near.Add(key);
+			}
+			HashSet<(int, int)> copies = new HashSet<(int, int)>();
+			foreach (var key in near)
+			{
+				if ((hi[key] - lo[key]).Norm() <= ControlCopySize) copies.Add(key);
+			}
+			return copies;
+		}
+
+		/// <summary>In the cab's box (with 30 cm round it)?</summary>
+		private static bool InBox(Vector3 min, Vector3 max, Tri t)
+		{
+			Vector3 m = (t.A + t.B + t.C) / 3.0;
+			return m.X > min.X - 0.3 && m.X < max.X + 0.3 && m.Y > min.Y - 0.3 && m.Y < max.Y + 0.3 && m.Z > min.Z - 0.3 && m.Z < max.Z + 0.3;
+		}
+
+		/// <summary>Self-test: what of the body's copies of the moving controls and the operator figure is still drawn (m²).</summary>
+		internal static double CopiesLeft(TrainBase train, out string what)
+		{
+			what = "";
+			CarBase car = train.Cars[train.DriverCar];
+			if (!car.CarSections.TryGetValue(CarSectionType.Interior, out CarSection interior) || !car.CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior))
+			{
+				return 0;
+			}
+			List<string> names = new List<string>();
+			List<Tri> cabTris = Gather(car, interior, names, true);
+			Bounds(cabTris, out Vector3 min, out Vector3 max);
+			var controls = MovingControls(car, interior);
+			List<AnimatedObject> elements = Elements(exterior);
+			double left = 0;
+			Dictionary<string, double> by = new Dictionary<string, double>();
+			List<Tri> body = Gather(car, exterior, names, true);
+			HashSet<(int, int)> copies = ControlCopies(body, controls);
+			foreach (Tri t in body)
+			{
+				bool figure = IsOperator(elements[t.Element]) && InBox(min, max, t);
+				if (!figure && !copies.Contains((t.Element, t.State))) continue;
+				left += t.Area;
+				by.TryGetValue(names[t.Part], out double a);
+				by[names[t.Part]] = a + t.Area;
+			}
+			what = string.Join("; ", by.OrderByDescending(k => k.Value).Take(3).Select(k => k.Key + " " + k.Value.ToString("0.0000", CultureInfo.InvariantCulture) + " m²"));
+			return left;
+		}
+
+		private static void Bounds(List<Tri> tris, out Vector3 min, out Vector3 max)
+		{
+			min = new Vector3(double.MaxValue, double.MaxValue, double.MaxValue);
+			max = new Vector3(double.MinValue, double.MinValue, double.MinValue);
+			foreach (Tri t in tris)
+			{
+				foreach (Vector3 p in new[] { t.A, t.B, t.C })
+				{
+					min = new Vector3(Math.Min(min.X, p.X), Math.Min(min.Y, p.Y), Math.Min(min.Z, p.Z));
+					max = new Vector3(Math.Max(max.X, p.X), Math.Max(max.Y, p.Y), Math.Max(max.Z, p.Z));
+				}
+			}
+		}
 		internal static string Summary = "";
 
 		/// <summary>Triangles of a car section in the car's frame (x right, y up, z forward). With allStates every state of every
@@ -311,6 +472,8 @@ namespace OpenBve.Graphics
 			RemovedArea = 0;
 			RemovedTriangles = 0;
 			PartsEmptied = 0;
+			ControlCopyArea = 0;
+			OperatorArea = 0;
 			Summary = "";
 			CarBase car = train.Cars[train.DriverCar];
 			if (!car.CarSections.TryGetValue(CarSectionType.Interior, out CarSection interior) || !car.CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior))
@@ -329,6 +492,11 @@ namespace OpenBve.Graphics
 				return;
 			}
 			Surface cab = new Surface(cabTris, Gap);
+			// the body's fixed copies of the cab's moving controls, and an operator figure standing in the cab: all of them goes
+			var controls = MovingControls(car, interior);
+			Bounds(cabTris, out Vector3 cabMin, out Vector3 cabMax);
+			List<AnimatedObject> bodyElements = Elements(exterior);
+			HashSet<(int, int)> copies = ControlCopies(body, controls);
 
 			// what to do with each triangle that touches the cab: (element, state, face) -> triangle -> pieces to keep (none: all gone)
 			Dictionary<(int, int, int), Dictionary<int, List<Vector3[]>>> change = new Dictionary<(int, int, int), Dictionary<int, List<Vector3[]>>>();
@@ -338,6 +506,19 @@ namespace OpenBve.Graphics
 			for (int i = 0; i < body.Count; i++)
 			{
 				Tri t = body[i];
+				bool figure = IsOperator(bodyElements[t.Element]) && InBox(cabMin, cabMax, t);
+				if (figure || copies.Contains((t.Element, t.State)))
+				{
+					var whole = (t.Element, t.State, t.Face);
+					if (!change.TryGetValue(whole, out var wholeChange)) change[whole] = wholeChange = new Dictionary<int, List<Vector3[]>>();
+					wholeChange[t.Index] = new List<Vector3[]>();
+					RemovedArea += t.Area;
+					RemovedTriangles++;
+					if (figure) OperatorArea += t.Area; else ControlCopyArea += t.Area;
+					byPart.TryGetValue(t.Part, out double was);
+					byPart[t.Part] = was + t.Area;
+					continue;
+				}
 				double cover = cab.Cover(t.A, t.B, t.C, t.N, t.TwoSided);
 				if (cover <= 0.0 || Clear(cover, t.A, t.B, t.C)) continue;
 				List<Vector3[]> keep = new List<Vector3[]>();
@@ -379,14 +560,7 @@ namespace OpenBve.Graphics
 			}
 
 			// private copies with those triangles gone or cut
-			List<AnimatedObject> elements = new List<AnimatedObject>();
-			int add = exterior.CurrentAdditionalGroup + 1;
-			for (int g = 0; g < exterior.Groups.Length; g++)
-			{
-				if (g != 0 && g != add) continue;
-				if (exterior.Groups[g]?.Elements == null) continue;
-				elements.AddRange(exterior.Groups[g].Elements);
-			}
+			List<AnimatedObject> elements = bodyElements;
 			HashSet<StaticObject> done = new HashSet<StaticObject>();
 			foreach (var group in change.GroupBy(k => (k.Key.Item1, k.Key.Item2)))
 			{
@@ -453,9 +627,16 @@ namespace OpenBve.Graphics
 				}
 			}
 			CultureInfo inv = CultureInfo.InvariantCulture;
-			Summary = string.Format(inv, "took {0:0.00} m² of the car body that lay on the cab out of the driver's car ({1:0} triangle(s), {2} of them cut to the cab's edge; {3} part(s) left empty): {4}",
+			if (copies.Count > 0)
+			{
+				Program.FileSystem.AppendToLogFile("VR: one body: the body's copies of the cab's moving controls, taken out whole: " +
+				                                   string.Join(", ", copies.Select(k => bodyElements[k.Item1]?.StateFiles != null && bodyElements[k.Item1].StateFiles.Length > k.Item2 ? Short(bodyElements[k.Item1].StateFiles[k.Item2]) : "?").Distinct()) + ".");
+			}
+			Summary = string.Format(inv, "took {0:0.00} m² of the car body that lay on the cab out of the driver's car ({1:0} triangle(s), {2} of them cut to the cab's edge; {3} part(s) left empty; " +
+			                             "{5:0.000} m² of it the body's copies of {6} moving control(s), {7:0.000} m² an operator figure): {4}",
 				RemovedArea, RemovedTriangles, split, PartsEmptied,
-				string.Join("; ", byPart.OrderByDescending(k => k.Value).Take(5).Select(k => string.Format(inv, "{0} {1:0.00} m²", names[k.Key], k.Value))));
+				string.Join("; ", byPart.OrderByDescending(k => k.Value).Take(5).Select(k => string.Format(inv, "{0} {1:0.00} m²", names[k.Key], k.Value))),
+				ControlCopyArea, controls.Count, OperatorArea);
 			Program.FileSystem.AppendToLogFile("VR: one body: " + Summary + " (" + measured + " ms to measure, " + (clock.ElapsedMilliseconds - measured) + " ms to cut)");
 		}
 
