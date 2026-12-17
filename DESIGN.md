@@ -167,7 +167,7 @@ log. At 72 Hz the budget is 13.9 ms.
 `installers/vr/make-release.sh VERSION <clone>/bin_release`. It packs `OpenBVE-VR-VERSION.zip` in `installers/vr/out/`:
 `Setup.exe` (compiled from `installers/vr/Setup.cs` with the .NET Framework's `csc`, no extra tools), `README.txt` and
 the game in `OpenBVE VR/`, without `.pdb`s, `UserData` or the R142's `LeftDoorPanel.png` (the installer copies that
-from the user's own R142). Check it before publishing: unzip, `Setup.exe /silent /dir=… /trains=… /routes=…
+from the user's own R142). The other kits' `LeftDoorPanel.png` photos (R32s, R62a, R211A) ship, by the owner's choice (DESIGN-LOG §17.27). Check it before publishing: unzip, `Setup.exe /silent /dir=… /trains=… /routes=…
 /noshortcuts`, then `/vrselftest=1` from the installed folder. The installer writes OpenBVE's own `filesystem.cfg`
 into the install's `UserData/Settings` (and makes `1.5.0/` there, or OpenBVE won't use that folder and falls back to
 `%APPDATA%`), plus `vrmenu.cfg`, and removes the downloaded-file mark from every file it copies. Publish with

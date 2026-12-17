@@ -1915,3 +1915,14 @@ the panels made by panel_from_photo had a photo-textured disc. So the key went i
   had it a frame behind. All trains pass in both modes but the known two (the R211A's walk-back, the R32 Phase I's
   board on the A); every keyhole carries its own panel's photo (YBYR, CabWall5, YourStuff, CabWallWindow1,
   BackPanel and the built LeftDoorPanel photos).
+
+### 17.27 Release 1.1.0 (2026-12-16)
+
+The owner: "commit and release latest build". Everything from §17.22 to §17.26 went into one commit and release
+1.1.0 (tag v1.1.0), built from a clean clone with `make-release.sh`, so installed copies update to it.
+- **Panel photos.** The left door panels made from photos for the R32s, R62a and R211A (`LeftDoorPanel.png` in their
+  kits) are cut from those trains' own cab photos. Asked whether to keep them out as the R142's is, the owner chose to
+  ship them as they are, so they are in the repo and the zip. The R142's stays out; the installer still copies it from
+  the user's own R142.
+- Checked before publishing: the zip installed with `Setup.exe /silent ... /noshortcuts` (version.txt 1.1.0, the
+  R142's photo copied in), then the driver self-test from the installed folder with the R32 Phase I on the A: all passed, both key switches faced with their photos.
