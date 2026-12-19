@@ -2048,3 +2048,10 @@ being able to change trains or routes."
   /latest`: 1.3.0 was installed by 1.3.0's own Setup (`version.txt` 1.3.0). The new window was looked at with a 1.4.0
   feed (the offer shown). The windowed hand-over wasn't run end to end: it would replace the Start menu shortcuts.
   Not yet tried in the headset: the panel over the cab, the ≡ button, the restart.
+
+### 17.32 Release 1.3.0 (2026-12-19)
+
+The owner: "release it". Â§17.31 committed (4867a50) and released as 1.3.0 (tag v1.3.0) from a clean clone. Checked
+before publishing: the zip installed with `/silent ... /latest` against the real GitHub (newest was 1.2.0, so it kept
+1.3.0), then the R142 driver self-test from the installed copy: all passed. The pause panel, the settings page and
+Back to the start menu are still to be tried in the headset.
