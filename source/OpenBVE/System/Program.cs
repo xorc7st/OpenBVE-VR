@@ -273,6 +273,7 @@ namespace OpenBve {
 			if (!string.IsNullOrEmpty(Graphics.VrMenu.PreviewFile))
 			{
 				Graphics.VrMenu.WritePreview();
+				Environment.Exit(0); // a background thread kept the process open after the picture was written
 				return;
 			}
 			// OpenBVE VR: /vr=1 without a route or a train: the start menu in the headset, not the desktop's (DESIGN §17.20)

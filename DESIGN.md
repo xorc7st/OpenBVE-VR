@@ -5,7 +5,7 @@ project is, how it's put together, what's done, what's next, and the tricks lear
 step-by-step working log, with every decision and measurement, is [docs/DESIGN-LOG.md](docs/DESIGN-LOG.md). The code
 refers to its sections as `DESIGN §n`.
 
-Last updated 2026-12-15.
+Last updated 2026-12-19.
 
 ---
 
@@ -73,7 +73,8 @@ source/OpenBVE/Graphics/   the game side
   VrPlatformMonitor.cs     OPTO: platform CCTV monitors at every station, live pictures from platform cameras
   VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
   VrCord.cs                pull-cord horn (R32)
-  VrMenu.cs                the start menu in the headset
+  VrMenu.cs                the start menu in the headset; its Settings page; the pause panel in the train (≡ button)
+  VrSettings.cs            every headset setting: vr.cfg (and update.cfg) read and written, the settings page's rows
   VrSelfTest.cs            desktop self-test with fake hands (see §5)
 
 assets/VrKit/              per-train kits (vr.xml), shared parts (key, buttons, click sounds)
@@ -111,6 +112,8 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 | OPTO platform CCTV monitors (log §17.28): a pair on a post at every station, live pictures from two platform cameras along the train; looking at them before CLOSE is logged | built and self-tested, **not tried in the headset** |
 | Conductor mode now goes to the post on any train and route (log §17.28: the conductor's panel in a far car was left out as a small part) | fixed; **tried in the headset** (R142, (4) to Flatbush, 2026-12-18): at the post from the start |
 | The car you're in is drawn in full however you got there, and end doors show in every car (log §17.29: the R142 conductor run, nothing in car 5 worked) | fixed; **tried in the headset** (2026-12-18): walked between cars 4 and 5, the conductor's OPEN, PARTIAL CLOSE and CLOSE work |
+| Settings page and pause panel (log §17.31): ≡ (left controller) in the train pauses: Resume, Settings (every vr.cfg setting, also on the start menu), Back to the start menu (the game starts itself again at the menu), Quit | built and self-tested (the panel's clicks, settings saved); **not tried in the headset** (the panel drawn over the cab, the menu button, the restart) |
+| Setup picks the newest (log §17.31): a downloaded Setup checks GitHub and installs the newest release instead (it downloads it and hands over to its Setup); new wizard look | built; the hand-over tested silently (1.2.9 → a test 1.3.0 feed); the window looked at; works from the first release that has it |
 | Latest batch (log §17.22): fixed door groups (left column cars 1–5, right column 6–10), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
@@ -181,7 +184,12 @@ into the install's `UserData/Settings` (and makes `1.5.0/` there, or OpenBVE won
 compares its tag with the install's `version.txt`, and if newer downloads the release's `OpenBVE-VR-*.zip` asset,
 copies the game over the install (UserData kept), moves its own running exe aside to `*.old` (deleted next run) and
 puts the new `Setup.exe` in its place. So every release must keep that zip name and layout, and a tag that reads as a
-higher version. Test with `/update /yes` on an install whose `version.txt` says an older version.
+higher version. Test with `/update /yes` on an install whose `version.txt` says an older version. **A fresh download
+of an older Setup** asks the same address when its window opens (8 s); if the newest is newer than itself it offers
+that one (chosen by default), downloads and unpacks it to `%TEMP%\OpenBVE-VR-update`, and starts its `Setup.exe
+/handoff "/dir=…" "/trains=…" "/routes=…" /desktop= /start=`, which installs straight away. `/silent … /latest` does the
+same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like GitHub's releases/latest>` whose
+`browser_download_url` is a local zip.
 
 ## 6. Tricks and tips (learned the hard way)
 
@@ -252,9 +260,12 @@ In rough order (log §17.1 has the full step table):
    by texture within a block (log §17.22).
 4. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
 5. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
-6. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn is done).
-7. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
+6. **Headset try of §17.31**: the pause panel over the cab (≡), each setting live, Back to the start menu and on to
+   another train or route.
+7. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn and the settings page
+   are done).
+8. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
    log's `platform monitors: n picture(s) in 10 s, x ms each` gives their cost) and the owner's word on the procedure.
-8. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
+9. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
 
 Open questions for the owner are in log §21 (SMEE brake positions, deadman type, TOD functions, B Division lines).

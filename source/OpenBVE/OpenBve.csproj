@@ -212,6 +212,7 @@
     <Compile Include="Graphics\VrKey.cs" />
     <Compile Include="Graphics\VrKeySwitch.cs" />
     <Compile Include="Graphics\VrPlatformMonitor.cs" />
+    <Compile Include="Graphics\VrSettings.cs" />
     <Compile Include="Graphics\VrMenu.cs" />
     <Compile Include="Graphics\VrWindow.cs" />
     <Compile Include="Graphics\VrCord.cs" />

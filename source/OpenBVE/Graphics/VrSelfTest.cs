@@ -177,6 +177,114 @@ namespace OpenBve.Graphics
 
 		/// <summary>The sound thread can still be loading a sound as the game quits and its plugins are unloaded: that once
 		/// crashed the game after a self-test had finished (DESIGN §17.28). A load then just fails.</summary>
+		/// <summary>The settings (DESIGN §17.31): every row steps and stays in its range; saving keeps every setting (it
+		/// used to drop platformMonitors= when the player size changed) and lines it doesn't know. vr.cfg and update.cfg
+		/// are put back afterwards.</summary>
+		private static void SettingsChecks()
+		{
+			string folder = Program.FileSystem.SettingsFolder;
+			string vrCfg = System.IO.Path.Combine(folder, "vr.cfg"), updateCfg = System.IO.Path.Combine(folder, "update.cfg");
+			string keepVr = System.IO.File.Exists(vrCfg) ? System.IO.File.ReadAllText(vrCfg) : null;
+			string keepUpdate = System.IO.File.Exists(updateCfg) ? System.IO.File.ReadAllText(updateCfg) : null;
+			var snap = (VrRenderer.PlayerScale, VrRenderer.WalkSpeed, VrRenderer.SnapTurnDegrees, VrRenderer.FarScenery, VrPlatformMonitor.Enabled,
+				VrRenderer.ShowStats, VrRenderer.MirrorEvery, VrRenderer.RequestedMsaa, VrRenderer.Graphics, VrSettings.UpdateCheck);
+			try
+			{
+				bool inRange = true;
+				var seen = new List<string>();
+				foreach (VrSettings.Setting st in VrSettings.All)
+				{
+					var values = new HashSet<string> { st.Value() };
+					for (int i = 0; i < 40; i++) { st.Step(1); values.Add(st.Value()); }
+					for (int i = 0; i < 80; i++) { st.Step(-1); values.Add(st.Value()); }
+					if (values.Count < 2 || values.Any(string.IsNullOrEmpty)) inRange = false;
+					seen.Add(st.Name + " " + values.Count);
+				}
+				inRange &= VrRenderer.PlayerScale >= VrRenderer.MinPlayerScale && VrRenderer.PlayerScale <= VrRenderer.MaxPlayerScale &&
+				           VrRenderer.WalkSpeed >= VrRenderer.MinWalkSpeed && VrRenderer.WalkSpeed <= VrRenderer.MaxWalkSpeed &&
+				           VrRenderer.SnapTurnDegrees >= 0 && VrRenderer.SnapTurnDegrees <= 90 && (VrRenderer.FarScenery == 0 || VrRenderer.FarScenery >= 100) &&
+				           VrRenderer.MirrorEvery >= 0 && VrRenderer.RequestedMsaa >= 0;
+				Check(inRange && VrSettings.All.Count >= 10, "every setting on the settings page steps both ways and stays in range (" + string.Join(", ", seen) + ").");
+
+				System.IO.File.WriteAllText(vrCfg, "playerSize=0.9\r\nsomethingElse=42\r\n");
+				VrPlatformMonitor.Enabled = false;
+				VrRenderer.PlayerScale = 0.85;
+				VrSettings.UpdateCheck = false;
+				VrSettings.Save();
+				VrPlatformMonitor.Enabled = true;
+				VrRenderer.PlayerScale = 1.0;
+				VrSettings.UpdateCheck = true;
+				VrSettings.Load();
+				string text = System.IO.File.ReadAllText(vrCfg);
+				Check(!VrPlatformMonitor.Enabled && Math.Abs(VrRenderer.PlayerScale - 0.85) < 1e-6 && !VrSettings.UpdateCheck && text.Contains("somethingElse=42"),
+					"saving the settings keeps every one (platform monitors off, player size, no update check) and a line it doesn't know.");
+			}
+			finally
+			{
+				(VrRenderer.PlayerScale, VrRenderer.WalkSpeed, VrRenderer.SnapTurnDegrees, VrRenderer.FarScenery, VrPlatformMonitor.Enabled,
+					VrRenderer.ShowStats, VrRenderer.MirrorEvery, VrRenderer.RequestedMsaa, VrRenderer.Graphics, VrSettings.UpdateCheck) = snap;
+				if (keepVr != null) System.IO.File.WriteAllText(vrCfg, keepVr); else System.IO.File.Delete(vrCfg);
+				if (keepUpdate != null) System.IO.File.WriteAllText(updateCfg, keepUpdate); else System.IO.File.Delete(updateCfg);
+			}
+		}
+
+		/// <summary>The pause panel (DESIGN §17.31), clicked as a hand would: it pauses the game; Settings and Done; a
+		/// setting changed from it; Back to the start menu needs two clicks and then starts the game again at the menu
+		/// (here only noted, not started); Resume un-pauses.</summary>
+		private static void PauseChecks()
+		{
+			string folder = Program.FileSystem.SettingsFolder;
+			string vrCfg = System.IO.Path.Combine(folder, "vr.cfg"), updateCfg = System.IO.Path.Combine(folder, "update.cfg");
+			string keepVr = System.IO.File.Exists(vrCfg) ? System.IO.File.ReadAllText(vrCfg) : null;
+			string keepUpdate = System.IO.File.Exists(updateCfg) ? System.IO.File.ReadAllText(updateCfg) : null;
+			double size = VrRenderer.PlayerScale;
+			VrMenu.DryRun = true;
+			VrMenu.RestartedWith = null;
+			try
+			{
+				VrMenu.OpenInGame(null);
+				Check(VrMenu.InGameOpen && VrMenu.Shown == VrMenu.Page.Pause && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Pause,
+					"the menu button's pause panel pauses the game.");
+				using (var shot = new System.Drawing.Bitmap(VrMenu.Picture())) SavePanel("pause-panel", shot);
+				VrMenu.Centre(VrMenu.Hit.Settings, -1, out double x, out double y);
+				VrMenu.Click(x, y);
+				bool settingsShown = VrMenu.Shown == VrMenu.Page.Settings;
+				VrRenderer.PlayerScale = 0.90;
+				VrMenu.Centre(VrMenu.Hit.More, 0, out x, out y);
+				VrMenu.Click(x, y);
+				bool bigger = Math.Abs(VrRenderer.PlayerScale - 0.95) < 1e-6;
+				using (var shot = new System.Drawing.Bitmap(VrMenu.Picture())) SavePanel("settings-panel", shot);
+				VrMenu.Centre(VrMenu.Hit.Done, -1, out x, out y);
+				VrMenu.Click(x, y);
+				Check(settingsShown && bigger && VrMenu.Shown == VrMenu.Page.Pause, "Settings from the pause panel: the player size's > makes it 95%, Done goes back.");
+				VrMenu.Centre(VrMenu.Hit.ToMenu, -1, out x, out y);
+				VrMenu.Click(x, y);
+				bool waited = VrMenu.RestartedWith == null;
+				VrMenu.Click(x, y);
+				string a = VrMenu.RestartedWith ?? "";
+				Check(waited && a.Contains("/vr=1") && a.Contains("/vrmenu=1") && a.Contains("/vrwaitpid=") && !a.Contains("/route") && !a.Contains("/train") && !a.Contains("/vrselftest"),
+					"Back to the start menu asks twice, then starts the game again at the menu: " + a);
+				VrMenu.Centre(VrMenu.Hit.Resume, -1, out x, out y);
+				VrMenu.Click(x, y);
+				Check(!VrMenu.InGameOpen && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal, "Resume closes the panel and the game goes on.");
+			}
+			finally
+			{
+				VrMenu.CloseInGame();
+				VrMenu.DryRun = false;
+				VrRenderer.PlayerScale = size;
+				if (keepVr != null) System.IO.File.WriteAllText(vrCfg, keepVr); else System.IO.File.Delete(vrCfg);
+				if (keepUpdate != null) System.IO.File.WriteAllText(updateCfg, keepUpdate); else System.IO.File.Delete(updateCfg);
+			}
+		}
+
+		private static void SavePanel(string name, System.Drawing.Bitmap bitmap)
+		{
+			string folder = System.IO.Path.Combine(Program.FileSystem.SettingsFolder, "VrSelfTest");
+			System.IO.Directory.CreateDirectory(folder);
+			bitmap.Save(System.IO.Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+		}
+
 		private static void QuitSoundCheck()
 		{
 			var keep = Program.CurrentHost.Plugins;
@@ -639,6 +747,8 @@ namespace OpenBve.Graphics
 					return WindowStage(train, dt);
 				default:
 					VrCabTouch.FakeTip = null;
+					SettingsChecks();
+					PauseChecks();
 					QuitSoundCheck();
 					Log("finished: " + (failures == 0 ? "all passed." : failures + " failure(s)."));
 					return true;

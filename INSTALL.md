@@ -163,6 +163,7 @@ Shown with Touch's names. On other controllers the same jobs are on these button
 | Stick / stick click | Stick / stick click | Trackpad / trackpad click | Stick / stick click | Stick / stick click |
 | A / X (lower button) | A | right Menu | Trackpad click | A / X |
 | Y (upper button) | left B | left Menu | Menu | Y |
+| ≡ menu (left) | left system/menu | left Menu | left Menu | left Menu |
 
 | Do this | To |
 |---|---|
@@ -178,6 +179,7 @@ Shown with Touch's names. On other controllers the same jobs are on these button
 | **Hold Y + left stick** | walking speed; saved |
 | **Grip a side window** and pull | open it; lean out |
 | **Point at the zebra board** (conductor) | acknowledge it at a stop |
+| **≡ menu button** (left controller) | pause: Resume, Settings, Back to the start menu (pick another train or route), Quit |
 
 **Conductor mode:** you start at the conductor's post in car 5 with the key on your belt. Turn the key to ON in a door
 panel, and use OPEN / CLOSE. Each panel works the doors on its own side of the train; on either panel the left column
@@ -187,7 +189,8 @@ doors shut).
 
 ### Settings
 
-`vr.cfg` in the settings folder (written when you change things in the headset):
+The easiest way: the **Settings** button on the start menu, or **≡ → Settings** in the train. Each change is saved
+straight away. They live in `vr.cfg` in the settings folder:
 
 | Key | What | Default |
 |---|---|---|
@@ -195,10 +198,21 @@ doors shut).
 | `walkSpeed` | walking speed, m/s (0.2–2) | 1.25 |
 | `snapTurn` | degrees per snap turn; 0 = smooth turning | 30 |
 | `farScenery` | how far scenery is drawn, m (0 = OpenBVE's own distance) | 350 |
+| `platformMonitors` | OPTO platform CCTV monitors at stations (driver mode) | true |
+| `stats` | frame times shown in the headset | true |
+| `mirror` | the desktop window shows the left eye every Nth frame (0 = never) | 3 |
+| `msaa` | anti-aliasing samples per eye: 0, 2, 4 or 8 (from the next start) | 4 |
 | `graphics` | how the picture reaches the headset's runtime: `auto` (OpenGL if it takes it, else Direct3D 11), `opengl` or `d3d11` | auto |
 
-Command-line extras: `/vrgraphics=auto|opengl|d3d11` (overrides `graphics` for one run), `/vrmsaa=N` (anti-aliasing samples, default 4), `/vrstats=0` (hide the frame-time numbers),
-`/vrmirror=N` (copy the view to the desktop window every Nth frame, default 3; 0 = never).
+"Check for updates" on the settings page is `check=` in `update.cfg` next to it (the installed copy's shortcut checks
+GitHub when it starts the game).
+
+**Back to the start menu** (≡ in the train) starts the game again at the start menu and closes this run; the new run
+waits for the old one to close the headset session first (`/vrwaitpid`).
+
+Command-line extras (each wins over `vr.cfg` for that run): `/vrgraphics=auto|opengl|d3d11`, `/vrmsaa=N`
+(anti-aliasing samples), `/vrstats=0` (hide the frame-time numbers), `/vrmirror=N` (copy the view to the desktop
+window every Nth frame; 0 = never).
 
 ## Troubleshooting
 

@@ -1,4 +1,4 @@
-// OpenBVE VR: draws OpenBVE's scene once per eye into the headset, and mirrors the left eye to the window.
+﻿// OpenBVE VR: draws OpenBVE's scene once per eye into the headset, and mirrors the left eye to the window.
 // Started with OpenBve.exe /vr=1. Without a headset (or if anything fails) the game carries on as normal.
 using System;
 using System.Diagnostics;
@@ -40,6 +40,7 @@ namespace OpenBve.Graphics
 		private static bool startTried;
 		private static bool wasRunning;
 		private static bool mirror = true;
+		private static bool menuWasDown;
 
 		/// <summary>True while the headset is driving the camera.</summary>
 		internal static bool HeadTracked => session != null && session.IsRunning;
@@ -271,6 +272,19 @@ namespace OpenBve.Graphics
 			frameBaseDirection = headDirection;
 			frameBaseUp = headUp;
 			frameBaseSide = headSide;
+			// The left controller's menu button: the pause panel (DESIGN §17.31). While it's up the game is paused, and the
+			// hands don't work the cab: they point at the panel.
+			bool menuDown = session.Input != null && session.Input.Ready && session.Input.Hand(0).Menu;
+			if (menuDown && !menuWasDown)
+			{
+				if (VrMenu.InGameOpen) VrMenu.CloseInGame();
+				else VrMenu.OpenInGame(session);
+			}
+			menuWasDown = menuDown;
+			VrMenu.InGameUpdate();
+			bool panelUp = VrMenu.InGameOpen;
+			if (!panelUp)
+			{
 			VrCabHandle.Update(session.Input, gripToWorld, PlayerScale, InCab(), realTimeElapsed);
 			VrHands.Update(session.Input, realTimeElapsed, gripToWorld, headUp, headDirection, PlayerScale);
 			VrCabTouch.Update(session.Input, PlayerScale, InCab(), realTimeElapsed);
@@ -300,6 +314,7 @@ namespace OpenBve.Graphics
 			VrHands.Shift(0, VrCabButtons.HandStop[0]);
 			VrHands.Shift(1, VrCabButtons.HandStop[1]);
 			HandleControllerCamera(realTimeElapsed);
+			}
 
 			// The desktop window only needs a picture now and then; refreshing it every frame costs headset time.
 			mirrorCounter++;
@@ -345,6 +360,12 @@ namespace OpenBve.Graphics
 					// Time moves on once per frame, not once per eye (particles, background fades).
 					renderer.RenderScene(eye == 0 ? timeElapsed : 0.0, eye == 0 ? realTimeElapsed : 0.0);
 					drawCalls += renderer.OpaqueDrawCalls + renderer.AlphaDrawCalls;
+					if (panelUp)
+					{
+						GL.BindFramebuffer(FramebufferTarget.Framebuffer, FrameBufferObject.DefaultFramebuffer);
+						GL.Viewport(0, 0, session.EyeWidth(eye), session.EyeHeight(eye));
+						VrMenu.DrawOverEye(eye);
+					}
 					renderer.VrEyeActive = false;
 					FrameBufferObject.DefaultFramebuffer = 0;
 					session.ReleaseEye(eye, eye == 0 && mirror && mirrorThisFrame ? windowWidth : 0, windowHeight);
@@ -597,12 +618,12 @@ namespace OpenBve.Graphics
 
 		/// <summary>Player size: 1 = real size. Below 1 the player is smaller, so the train looks bigger. Saved in vr.cfg.</summary>
 		internal static double PlayerScale = 0.90;
-		private const double MinPlayerScale = 0.50, MaxPlayerScale = 1.50;
+		internal const double MinPlayerScale = 0.50, MaxPlayerScale = 1.50;
 		/// <summary>Top walking speed with the left stick, m/s. Saved in vr.cfg.</summary>
 		internal static double WalkSpeed = 1.25;
 		/// <summary>Walking speed limits (m/s). Up to 5 before the 3rd headset test (2026-12-14): it had been turned to 5
 		/// by mistake and felt far too fast. 2 is a brisk walk.</summary>
-		private const double MinWalkSpeed = 0.2, MaxWalkSpeed = 2.0;
+		internal const double MinWalkSpeed = 0.2, MaxWalkSpeed = 2.0;
 		/// <summary>Turning with the right stick (left/right): a snap of this many degrees each push, or with 0 a smooth turn
 		/// (SmoothTurnSpeed). Saved in vr.cfg as snapTurn.</summary>
 		internal static double SnapTurnDegrees = 30.0;
@@ -615,68 +636,14 @@ namespace OpenBve.Graphics
 		private const double SitHoldTime = 0.6;
 		private static double sizeShownUntil;
 
-		private static string SettingsPath => System.IO.Path.Combine(Program.FileSystem.SettingsFolder, "vr.cfg");
-
+		// the settings themselves are read and written by VrSettings (DESIGN §17.31)
 		private static void LoadSettings()
 		{
 			settingsLoaded = true;
-			try
-			{
-				if (!System.IO.File.Exists(SettingsPath))
-				{
-					return;
-				}
-				foreach (string line in System.IO.File.ReadAllLines(SettingsPath))
-				{
-					string[] kv = line.Split('=');
-					if (kv.Length == 2 && kv[0].Trim().ToLowerInvariant() == "graphics")
-					{
-						string g = kv[1].Trim().ToLowerInvariant();
-						if (g == "auto" || g == "opengl" || g == "d3d11") Graphics = g;
-						continue;
-					}
-					if (kv.Length != 2 || !double.TryParse(kv[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
-					{
-						continue;
-					}
-					switch (kv[0].Trim().ToLowerInvariant())
-					{
-						case "playersize":
-							PlayerScale = Math.Max(MinPlayerScale, Math.Min(MaxPlayerScale, value));
-							break;
-						case "walkspeed":
-							WalkSpeed = Math.Max(MinWalkSpeed, Math.Min(MaxWalkSpeed, value));
-							break;
-						case "snapturn":
-							SnapTurnDegrees = Math.Max(0.0, Math.Min(90.0, value));
-							break;
-						case "farscenery":
-							FarScenery = value <= 0.0 ? 0.0 : Math.Max(100.0, value);
-							break;
-					}
-				}
-			}
-			catch (Exception ex)
-			{
-				Log("VR: could not read vr.cfg: " + ex.Message);
-			}
+			VrSettings.Load();
 		}
 
-		private static void SaveSettings()
-		{
-			try
-			{
-				System.IO.File.WriteAllText(SettingsPath, "; OpenBVE VR settings\r\nplayerSize=" + PlayerScale.ToString("0.000", CultureInfo.InvariantCulture) +
-				                                          "\r\nwalkSpeed=" + WalkSpeed.ToString("0.00", CultureInfo.InvariantCulture) +
-				                                          "\r\n; right stick left/right turns the view: degrees a push (0 = smooth)\r\nsnapTurn=" + SnapTurnDegrees.ToString("0", CultureInfo.InvariantCulture) +
-				                                          "\r\n; scenery farther than this (metres) isn't drawn in the headset, for frame rate (0 = the game's viewing distance)\r\nfarScenery=" + FarScenery.ToString("0", CultureInfo.InvariantCulture) +
-				                                          "\r\n; how the eyes reach the headset's runtime: auto, opengl or d3d11\r\ngraphics=" + Graphics + "\r\n");
-			}
-			catch (Exception ex)
-			{
-				Log("VR: could not save vr.cfg: " + ex.Message);
-			}
-		}
+		internal static void SaveSettings() => VrSettings.Save();
 
 		private static double Deadzone(float v)
 		{

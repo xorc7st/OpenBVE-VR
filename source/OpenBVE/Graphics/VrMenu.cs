@@ -13,8 +13,14 @@
 // The lists: trains are the folders of the train folder with a train.dat or train.xml (marked VR when the game has a
 // kit for them, Data\VrKit\<folder>); routes are the .csv and .rw files of the route folder and its subfolders.
 // Conductor mode needs a kit with a conductor's panel (<Conductor> in its vr.xml): on other trains it can't be picked.
+//
+// The same panel has two more pages (DESIGN §17.31): Settings (every vr.cfg setting, VrSettings; from the start page and
+// from the pause page) and Pause: in the train, the left controller's menu button pauses the game and shows the panel
+// over the dimmed cab, with Resume, Settings, Back to the start menu (to pick another train or route: the game starts
+// itself again at this menu and quits) and Quit. The menu button again, or Resume, goes back to the train.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -59,8 +65,33 @@ namespace OpenBve.Graphics
 		private static readonly Rectangle ConductorButton = new Rectangle(1400, 260, 360, 80);
 		private static readonly Rectangle StartButton = new Rectangle(1400, 770, 360, 110);
 		private static readonly Rectangle QuitButton = new Rectangle(1400, 900, 360, 60);
+		private static readonly Rectangle SettingsButton = new Rectangle(1400, 660, 360, 80);
+		// the settings page: a row per setting, with a step down and a step up
+		private const int SetTop = 136, SetRow = 72;
+		private static readonly Rectangle DoneButton = new Rectangle(1400, 880, 360, 90);
+		// the pause page
+		private static readonly Rectangle ResumeButton = new Rectangle(550, 250, 700, 130);
+		private static readonly Rectangle PauseSettingsButton = new Rectangle(550, 410, 700, 100);
+		private static readonly Rectangle ToMenuButton = new Rectangle(550, 540, 700, 120);
+		private static readonly Rectangle QuitGameButton = new Rectangle(550, 690, 700, 90);
 
-		private enum Hit { None, Train, Route, TrainUp, TrainDown, RouteUp, RouteDown, Driver, Conductor, Start, Quit }
+		internal enum Hit { None, Train, Route, TrainUp, TrainDown, RouteUp, RouteDown, Driver, Conductor, Start, Quit, Settings, Less, More, Done, Resume, ToMenu, QuitGame }
+
+		internal enum Page { Start, Settings, Pause }
+		/// <summary>The page shown; the settings page goes back to the one it was opened from.</summary>
+		internal static Page Shown = Page.Start;
+		private static Page settingsFrom = Page.Start;
+
+		/// <summary>True while the pause panel is up in the train (the game is paused).</summary>
+		internal static bool InGameOpen;
+		private static bool pausedByUs;
+		/// <summary>Back to the start menu and Quit need a second click within ConfirmTime (no leaving a run by a slip).</summary>
+		private static Hit confirming = Hit.None;
+		private static readonly Stopwatch confirmClock = new Stopwatch();
+		private const double ConfirmTime = 4.0;
+		/// <summary>Self-test: Back to the start menu only notes that it would start the game again.</summary>
+		internal static bool DryRun;
+		internal static string RestartedWith;
 
 		private static VrSession session;
 		private static Bitmap picture;
@@ -127,11 +158,11 @@ namespace OpenBve.Graphics
 					continue;
 				}
 				Hit clicked = Interact(out int index);
-				if (clicked == Hit.Start && train >= 0 && route >= 0)
+				if (Shown == Page.Start && clicked == Hit.Start && train >= 0 && route >= 0)
 				{
 					start = true;
 				}
-				else if (clicked == Hit.Quit)
+				else if (Shown == Page.Start && clicked == Hit.Quit)
 				{
 					quit = true;
 				}
@@ -187,6 +218,203 @@ namespace OpenBve.Graphics
 			picture?.Dispose();
 			picture = null;
 			Used = false;
+		}
+
+		// ---- the pause panel in the train (DESIGN §17.31) ----
+
+		/// <summary>The menu button: pauses the game and puts the pause page in front of you (session null: the self-test).</summary>
+		internal static void OpenInGame(VrSession inGame)
+		{
+			session = inGame;
+			InGameOpen = true;
+			Shown = Page.Pause;
+			confirming = Hit.None;
+			placed = false;
+			dirty = true;
+			for (int h = 0; h < 2; h++) armed[h] = false; // a trigger already held doesn't click
+			pausedByUs = Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal;
+			if (pausedByUs) Program.Renderer.CurrentInterface = LibRender2.Screens.InterfaceType.Pause;
+			Log("paused.");
+		}
+
+		/// <summary>Back to the train: the game goes on.</summary>
+		internal static void CloseInGame()
+		{
+			if (!InGameOpen) return;
+			InGameOpen = false;
+			Shown = Page.Start;
+			confirming = Hit.None;
+			if (pausedByUs && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Pause)
+			{
+				Program.Renderer.CurrentInterface = LibRender2.Screens.InterfaceType.Normal;
+			}
+			pausedByUs = false;
+			Log("resumed.");
+		}
+
+		/// <summary>One headset frame with the pause panel up: the controllers point and choose.</summary>
+		internal static void InGameUpdate()
+		{
+			if (!InGameOpen) return;
+			// un-paused from the keyboard (the desktop's own pause key): the panel goes too
+			if (pausedByUs && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal)
+			{
+				InGameOpen = false;
+				Shown = Page.Start;
+				pausedByUs = false;
+				return;
+			}
+			if (confirming != Hit.None && confirmClock.Elapsed.TotalSeconds > ConfirmTime)
+			{
+				confirming = Hit.None;
+				dirty = true;
+			}
+			Hit clicked = Interact(out int index);
+			InGameClick(clicked, index);
+		}
+
+		/// <summary>What a click on the pause page does (Choose has already done the settings page's).</summary>
+		internal static void InGameClick(Hit clicked, int index)
+		{
+			switch (clicked)
+			{
+				case Hit.Resume:
+					CloseInGame();
+					break;
+				case Hit.ToMenu:
+				case Hit.QuitGame:
+					if (confirming != clicked)
+					{
+						confirming = clicked;
+						confirmClock.Restart();
+						dirty = true;
+						break;
+					}
+					confirming = Hit.None;
+					if (clicked == Hit.ToMenu) RestartToMenu();
+					else
+					{
+						Log("quit from the pause panel.");
+						if (!DryRun) MainLoop.Quit = QuitMode.QuitProgram;
+					}
+					break;
+			}
+		}
+
+		/// <summary>A click as a hand would make it (the self-test): what's at that point, chosen.</summary>
+		internal static Hit Click(double px, double py)
+		{
+			Hit at = HitTest(px, py, out int i);
+			Choose(at, i);
+			if (InGameOpen) InGameClick(at, i);
+			return at;
+		}
+
+		/// <summary>The arguments the game starts itself again with for the start menu: the headset, the menu, wait for
+		/// this game to close; plus the ones that set up the headset or the window (not the train, route or role).</summary>
+		internal static string RestartArguments()
+		{
+			List<string> args = new List<string> { "/vr=1", "/vrmenu=1", "/vrwaitpid=" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) };
+			string[] keep = { "/vrgraphics", "/vrmsaa", "/vrmirror", "/vrstats", "/fullscreen", "/width", "/height" };
+			string[] all = Environment.GetCommandLineArgs();
+			for (int i = 1; i < all.Length; i++)
+			{
+				int eq = all[i].IndexOf('=');
+				if (eq > 0 && Array.IndexOf(keep, all[i].Substring(0, eq).Trim().ToLowerInvariant()) >= 0) args.Add("\"" + all[i] + "\"");
+			}
+			return string.Join(" ", args);
+		}
+
+		/// <summary>Back to the start menu: start the game again at the menu (it waits for this one to close its headset
+		/// session), then quit this one. The menu keeps this run's train, route and mode as the choices.</summary>
+		private static void RestartToMenu()
+		{
+			string args = RestartArguments();
+			RestartedWith = args;
+			Log("back to the start menu: starting the game again with " + args + ".");
+			if (DryRun) return;
+			try
+			{
+				string exe = Process.GetCurrentProcess().MainModule.FileName;
+				Process.Start(new ProcessStartInfo(exe, args) { WorkingDirectory = Path.GetDirectoryName(exe) ?? "", UseShellExecute = false });
+				MainLoop.Quit = QuitMode.QuitProgram;
+			}
+			catch (Exception ex)
+			{
+				Log("could not start the game again: " + ex.Message);
+			}
+		}
+
+		/// <summary>The pause panel drawn over the game's picture in the eye just drawn (its framebuffer bound): the
+		/// cab dimmed, then the panel, what's pointed at and the lasers, nearer than anything.</summary>
+		internal static void DrawOverEye(int eye)
+		{
+			if (!InGameOpen || session == null) return;
+			int oldProgram = GL.GetInteger(GetPName.CurrentProgram);
+			int oldTexture = GL.GetInteger(GetPName.TextureBinding2D);
+			int oldActive = GL.GetInteger(GetPName.ActiveTexture);
+			int oldVao = GL.GetInteger(GetPName.VertexArrayBinding);
+			int oldBuffer = GL.GetInteger(GetPName.ArrayBufferBinding);
+			int oldDepthFunc = GL.GetInteger(GetPName.DepthFunc);
+			bool oldDepthMask = GL.GetBoolean(GetPName.DepthWritemask);
+			int oldSrc = GL.GetInteger(GetPName.BlendSrcRgb), oldDst = GL.GetInteger(GetPName.BlendDstRgb);
+			int oldSrcA = GL.GetInteger(GetPName.BlendSrcAlpha), oldDstA = GL.GetInteger(GetPName.BlendDstAlpha);
+			float oldClearDepth = GL.GetFloat(GetPName.DepthClearValue);
+			bool oldBlend = GL.IsEnabled(EnableCap.Blend), oldDepth = GL.IsEnabled(EnableCap.DepthTest), oldCull = GL.IsEnabled(EnableCap.CullFace);
+			try
+			{
+				Setup();
+				if (dirty)
+				{
+					Redraw();
+					Upload();
+					dirty = false;
+				}
+				// the game's eyes use 0..1 depth (reversed); the panel's own matrices are OpenGL's usual -1..1
+				GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.NegativeOneToOne);
+				GL.UseProgram(program);
+				GL.BindVertexArray(vao);
+				GL.ActiveTexture(TextureUnit.Texture0);
+				GL.Disable(EnableCap.CullFace);
+				GL.Enable(EnableCap.Blend);
+				GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha);
+				// the cab, dimmed: a dark sheet over the whole eye
+				GL.Disable(EnableCap.DepthTest);
+				double[] identity = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+				Quad(identity, Model(new[] { -1.0, -1.0, 0.0 }, new[] { 2.0, 0, 0 }, new[] { 0, 2.0, 0 }), false, 0.02f, 0.03f, 0.05f, 0.72f);
+				GL.Enable(EnableCap.DepthTest);
+				GL.DepthFunc(DepthFunction.Lequal);
+				GL.DepthMask(true);
+				GL.ClearDepth(1.0);
+				GL.Clear(ClearBufferMask.DepthBufferBit);
+				session.GetEyePose(eye, out double ex, out double ey, out double ez, out double qx, out double qy, out double qz, out double qw);
+				session.GetEyeFov(eye, out double tl, out double tr, out double tu, out double td);
+				double[] viewProj = Multiply(Projection(tl, tr, tu, td, 0.05, 100.0), View(ex, ey, ez, qx, qy, qz, qw));
+				PanelInEye(viewProj, ex, ey, ez, -1.0, session.Input);
+			}
+			finally
+			{
+				GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne);
+				GL.UseProgram(oldProgram);
+				GL.ActiveTexture((TextureUnit)oldActive);
+				GL.BindTexture(TextureTarget.Texture2D, oldTexture);
+				GL.BindVertexArray(oldVao);
+				GL.BindBuffer(BufferTarget.ArrayBuffer, oldBuffer);
+				GL.DepthFunc((DepthFunction)oldDepthFunc);
+				GL.DepthMask(oldDepthMask);
+				GL.BlendFuncSeparate((BlendingFactorSrc)oldSrc, (BlendingFactorDest)oldDst, (BlendingFactorSrc)oldSrcA, (BlendingFactorDest)oldDstA);
+				GL.ClearDepth(oldClearDepth);
+				if (oldBlend) GL.Enable(EnableCap.Blend); else GL.Disable(EnableCap.Blend);
+				if (oldDepth) GL.Enable(EnableCap.DepthTest); else GL.Disable(EnableCap.DepthTest);
+				if (oldCull) GL.Enable(EnableCap.CullFace); else GL.Disable(EnableCap.CullFace);
+			}
+		}
+
+		/// <summary>The panel's picture as it would be drawn now (the self-test saves it).</summary>
+		internal static Bitmap Picture()
+		{
+			Redraw();
+			return picture;
 		}
 
 		// ---- the lists and the choices ----
@@ -440,6 +668,22 @@ namespace OpenBve.Graphics
 				case Hit.Conductor:
 					if (train >= 0 && trains[train].Conductor) conductor = true;
 					break;
+				case Hit.Settings:
+					settingsFrom = Shown;
+					Shown = Page.Settings;
+					Log("settings.");
+					break;
+				case Hit.Done:
+					Shown = settingsFrom;
+					break;
+				case Hit.Less:
+				case Hit.More:
+					if (i < 0 || i >= VrSettings.All.Count) return;
+					VrSettings.Setting setting = VrSettings.All[i];
+					setting.Step(at == Hit.More ? 1 : -1);
+					VrSettings.Save();
+					Log("setting: " + setting.Name + " " + setting.Value() + ".");
+					break;
 				default:
 					return;
 			}
@@ -453,10 +697,28 @@ namespace OpenBve.Graphics
 			if (top != was) dirty = true;
 		}
 
-		private static Hit HitTest(double px, double py, out int index)
+		internal static Hit HitTest(double px, double py, out int index)
 		{
 			index = -1;
 			int x = (int)px, y = (int)py;
+			if (Shown == Page.Settings)
+			{
+				for (int i = 0; i < VrSettings.All.Count; i++)
+				{
+					if (Inside(LessButton(i), x, y)) { index = i; return Hit.Less; }
+					if (Inside(MoreButton(i), x, y)) { index = i; return Hit.More; }
+				}
+				return Inside(DoneButton, x, y) ? Hit.Done : Hit.None;
+			}
+			if (Shown == Page.Pause)
+			{
+				if (Inside(ResumeButton, x, y)) return Hit.Resume;
+				if (Inside(PauseSettingsButton, x, y)) return Hit.Settings;
+				if (Inside(ToMenuButton, x, y)) return Hit.ToMenu;
+				if (Inside(QuitGameButton, x, y)) return Hit.QuitGame;
+				return Hit.None;
+			}
+			if (Inside(SettingsButton, x, y)) return Hit.Settings;
 			if (Inside(TrainList, x, y))
 			{
 				int i = trainTop + (y - TrainList.Top) / RowHeight;
@@ -483,6 +745,31 @@ namespace OpenBve.Graphics
 		private static bool Inside(Rectangle r, int x, int y) => x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
 		private static Rectangle UpArrow(Rectangle list) => new Rectangle(list.Right + 6, list.Top, 38, 60);
 		private static Rectangle DownArrow(Rectangle list) => new Rectangle(list.Right + 6, list.Bottom - 60, 38, 60);
+		private static Rectangle SettingRow(int i) => new Rectangle(40, SetTop + i * SetRow, W - 80, SetRow - 8);
+		private static Rectangle LessButton(int i) => new Rectangle(1040, SetTop + i * SetRow + 6, 100, SetRow - 20);
+		private static Rectangle ValueBox(int i) => new Rectangle(1150, SetTop + i * SetRow + 6, 450, SetRow - 20);
+		private static Rectangle MoreButton(int i) => new Rectangle(1610, SetTop + i * SetRow + 6, 100, SetRow - 20);
+
+		/// <summary>The middle of a button (picture pixels), for the self-test's clicks.</summary>
+		internal static bool Centre(Hit what, int index, out double px, out double py)
+		{
+			Rectangle r;
+			switch (what)
+			{
+				case Hit.Less: r = LessButton(index); break;
+				case Hit.More: r = MoreButton(index); break;
+				case Hit.Done: r = DoneButton; break;
+				case Hit.Resume: r = ResumeButton; break;
+				case Hit.Settings: r = Shown == Page.Pause ? PauseSettingsButton : SettingsButton; break;
+				case Hit.ToMenu: r = ToMenuButton; break;
+				case Hit.QuitGame: r = QuitGameButton; break;
+				case Hit.Start: r = StartButton; break;
+				default: px = py = -1; return false;
+			}
+			px = r.Left + r.Width / 2.0;
+			py = r.Top + r.Height / 2.0;
+			return true;
+		}
 
 		/// <summary>The rectangle (picture pixels) of what's pointed at, for the highlight.</summary>
 		private static Rectangle HoverRect()
@@ -499,6 +786,13 @@ namespace OpenBve.Graphics
 				case Hit.Conductor: return ConductorButton;
 				case Hit.Start: return StartButton;
 				case Hit.Quit: return QuitButton;
+				case Hit.Settings: return Shown == Page.Pause ? PauseSettingsButton : SettingsButton;
+				case Hit.Less: return LessButton(hoverIndex);
+				case Hit.More: return MoreButton(hoverIndex);
+				case Hit.Done: return DoneButton;
+				case Hit.Resume: return ResumeButton;
+				case Hit.ToMenu: return ToMenuButton;
+				case Hit.QuitGame: return QuitGameButton;
 				default: return Rectangle.Empty;
 			}
 		}
@@ -575,6 +869,16 @@ namespace OpenBve.Graphics
 						Centred(g, "The cab appears when it's ready.", small, Dim, new Rectangle(0, 600, W, 40));
 						return;
 					}
+					if (Shown == Page.Settings)
+					{
+						DrawSettings(g, title, head, row, small);
+						return;
+					}
+					if (Shown == Page.Pause)
+					{
+						DrawPause(g, title, head, row, small, big);
+						return;
+					}
 					g.DrawString("OpenBVE VR", title, Brush(Text), 40, 34);
 					g.DrawString("Point with a controller and pull the trigger to choose.  Stick: scroll.  Grip: panel in front of you.", small, Brush(Dim), 330, 46);
 					g.DrawString("Train", head, Brush(Text), TrainList.Left, 112);
@@ -593,7 +897,8 @@ namespace OpenBve.Graphics
 						: "You drive from the cab: the handle, the doors, the horn.";
 					if (!canConductor && train >= 0) about += "\r\n\r\nConductor mode: this train has no conductor's panel yet.";
 					if (train >= 0 && !trains[train].Kit) about += "\r\n\r\nThis train has no VR kit: its cab's buttons won't work by hand.";
-					g.DrawString(about, small, Brush(Dim), new RectangleF(DriverButton.Left, 360, DriverButton.Width, 380));
+					g.DrawString(about, small, Brush(Dim), new RectangleF(DriverButton.Left, 360, DriverButton.Width, 280));
+					Button(g, SettingsButton, "Settings", head, false, true);
 
 					bool ready = train >= 0 && route >= 0;
 					Fill(g, StartButton, ready ? Go : Line, 14);
@@ -603,6 +908,53 @@ namespace OpenBve.Graphics
 					Centred(g, "Quit", head, Dim, QuitButton);
 				}
 			}
+		}
+
+		private static void DrawSettings(System.Drawing.Graphics g, Font title, Font head, Font row, Font small)
+		{
+			g.DrawString("Settings", title, Brush(Text), 40, 34);
+			g.DrawString("Point and pull the trigger on  <  or  >  to change a setting. Each change is saved straight away.", small, Brush(Dim), 260, 46);
+			for (int i = 0; i < VrSettings.All.Count; i++)
+			{
+				VrSettings.Setting st = VrSettings.All[i];
+				Rectangle r = SettingRow(i);
+				Fill(g, r, i % 2 == 0 ? Panel : Color.FromArgb(255, 30, 35, 46), 10);
+				g.DrawString(st.Name, head, Brush(Text), r.Left + 24, r.Top + 4);
+				g.DrawString(st.Note, small, Brush(Dim), r.Left + 24, r.Top + 38);
+				Rectangle less = LessButton(i), more = MoreButton(i), value = ValueBox(i);
+				Fill(g, less, Line, 10);
+				Fill(g, more, Line, 10);
+				Centred(g, "<", head, Text, less);
+				Centred(g, ">", head, Text, more);
+				Fill(g, value, Back, 10);
+				Centred(g, st.Value(), head, Color.White, value);
+			}
+			g.DrawString("Saved in UserData\\Settings\\vr.cfg. Anti-aliasing and headset graphics take effect the next time the game starts.", small, Brush(Dim),
+				new RectangleF(40, DoneButton.Top + 10, 1300, 70));
+			Fill(g, DoneButton, Accent, 14);
+			Centred(g, "Done", head, Color.White, DoneButton);
+		}
+
+		private static void DrawPause(System.Drawing.Graphics g, Font title, Font head, Font row, Font small, Font big)
+		{
+			Centred(g, "Paused", big, Text, new Rectangle(0, 50, W, 70));
+			string trainName = MainLoop.currentResult.TrainFolder ?? chosenTrain, routeName = MainLoop.currentResult.RouteFile ?? chosenRoute;
+			string run = Path.GetFileName((trainName ?? "").TrimEnd('\\', '/')) + "  on  " + Path.GetFileNameWithoutExtension(routeName ?? "") + "   ·   " +
+			             (VrConductor.Active || VrConductor.Requested ? "conductor" : "driver");
+			Centred(g, run, row, Dim, new Rectangle(60, 140, W - 120, 50));
+			Fill(g, ResumeButton, Go, 16);
+			Centred(g, "Resume", big, Color.White, ResumeButton);
+			Button(g, PauseSettingsButton, "Settings", head, false, true);
+			bool sure = confirming == Hit.ToMenu;
+			Fill(g, ToMenuButton, sure ? Color.FromArgb(255, 170, 120, 30) : Panel, 14);
+			if (!sure) g.DrawPath(new Pen(Line, 2), Round(ToMenuButton, 14));
+			Centred(g, sure ? "Pull again to leave this run" : "Back to the start menu", head, sure ? Color.White : Text, new Rectangle(ToMenuButton.Left, ToMenuButton.Top + 12, ToMenuButton.Width, 56));
+			Centred(g, sure ? "the game starts again at the start menu" : "to pick another train or route", small, sure ? Color.White : Dim, new Rectangle(ToMenuButton.Left, ToMenuButton.Top + 66, ToMenuButton.Width, 40));
+			bool sureQuit = confirming == Hit.QuitGame;
+			Fill(g, QuitGameButton, sureQuit ? Stop : Panel, 12);
+			if (!sureQuit) g.DrawPath(new Pen(Stop, 2), Round(QuitGameButton, 12));
+			Centred(g, sureQuit ? "Pull again to quit" : "Quit the game", head, sureQuit ? Color.White : Dim, QuitGameButton);
+			Centred(g, "Menu button (left controller): back to the train.   Grip: the panel in front of you.", small, Dim, new Rectangle(0, 860, W, 40));
 		}
 
 		private static void DrawList(System.Drawing.Graphics g, List<Entry> list, Rectangle box, int top, int chosen, Font font, Font small, bool tags)
@@ -710,9 +1062,15 @@ namespace OpenBve.Graphics
 			ListTrains();
 			ListRoutes();
 			hover = Hit.None;
-			Redraw();
-			picture.Save(PreviewFile, System.Drawing.Imaging.ImageFormat.Png);
-			Log("preview written to " + PreviewFile + " (" + trains.Count + " train(s), " + routes.Count + " route(s)).");
+			foreach (Page page in new[] { Page.Start, Page.Settings, Page.Pause })
+			{
+				Shown = page;
+				Redraw();
+				string file = page == Page.Start ? PreviewFile : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(PreviewFile)) ?? "", Path.GetFileNameWithoutExtension(PreviewFile) + "-" + page.ToString().ToLowerInvariant() + ".png");
+				picture.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+			}
+			Shown = Page.Start;
+			Log("preview written to " + PreviewFile + " and its -settings and -pause pages (" + trains.Count + " train(s), " + routes.Count + " route(s)).");
 		}
 
 		// ---- drawing in the headset ----
@@ -755,46 +1113,7 @@ namespace OpenBve.Graphics
 					double[] viewProj = Multiply(Projection(tl, tr, tu, td, 0.05, 100.0), View(ex, ey, ez, qx, qy, qz, qw));
 					// the floor: a dim square under you, so the room isn't a void
 					Quad(viewProj, Model(new[] { -3.0, -1.6, 3.0 }, new[] { 6.0, 0, 0 }, new[] { 0, 0, -6.0 }), false, 0.10f, 0.12f, 0.15f, 1f);
-					// the panel
-					double[] corner = { centre[0] - right[0] * PanelWidth / 2, centre[1] - PanelHeight / 2, centre[2] - right[2] * PanelWidth / 2 };
-					double[] across = { right[0] * PanelWidth, 0, right[2] * PanelWidth }, upward = { 0, PanelHeight, 0 };
-					GL.BindTexture(TextureTarget.Texture2D, texture);
-					Quad(viewProj, Model(corner, across, upward), true, 1f, 1f, 1f, 1f);
-					if (loading >= 0.0)
-					{
-						// the bar
-						Overlay(viewProj, new Rectangle(300, 500, W - 600, 40), 0.25f, 0.28f, 0.34f, 1f, 0.001);
-						Overlay(viewProj, new Rectangle(300, 500, (int)((W - 600) * loading), 40), 0.27f, 0.59f, 1f, 1f, 0.002);
-					}
-					else
-					{
-						Rectangle hr = HoverRect();
-						if (hr != Rectangle.Empty) Overlay(viewProj, hr, 1f, 1f, 1f, 0.16f, 0.002);
-						// the lasers
-						for (int h = 0; input != null && input.Ready && h < 2; h++)
-						{
-							VrHandState s = input.Hand(h);
-							if (!s.PoseValid) continue;
-							bool hits = Ray(s, out double[] o, out double[] d, out double px, out double py);
-							double length = 2.5;
-							if (hits)
-							{
-								double t = ((centre[0] - o[0]) * facing[0] + (centre[1] - o[1]) * facing[1] + (centre[2] - o[2]) * facing[2]) /
-								           (d[0] * facing[0] + d[1] * facing[1] + d[2] * facing[2]);
-								length = t;
-							}
-							bool active = h == activeHand;
-							Laser(viewProj, o, d, length, ex, ey, ez, active ? 0.35f : 0.6f, active ? 0.75f : 0.6f, 1f, active ? 0.85f : 0.35f);
-							if (hits && active)
-							{
-								// a dot where it lands
-								double[] at = { o[0] + d[0] * length + facing[0] * 0.003, o[1] + d[1] * length + facing[1] * 0.003, o[2] + d[2] * length + facing[2] * 0.003 };
-								double dot = 0.014;
-								Quad(viewProj, Model(new[] { at[0] - right[0] * dot / 2, at[1] - dot / 2, at[2] - right[2] * dot / 2 }, new[] { right[0] * dot, 0, right[2] * dot }, new[] { 0, dot, 0 }),
-									false, 1f, 1f, 1f, 1f);
-							}
-						}
-					}
+					PanelInEye(viewProj, ex, ey, ez, loading, input);
 					session.ReleaseEye(eye, eye == 0 && mirror ? window.Width : 0, window.Height);
 				}
 			}
@@ -811,6 +1130,51 @@ namespace OpenBve.Graphics
 				GL.Viewport(0, 0, window.Width, window.Height);
 			}
 			if (mirror) window.SwapBuffers();
+		}
+
+		/// <summary>The panel, what's pointed at and the lasers, in the eye being drawn (the menu's GL things bound).</summary>
+		private static void PanelInEye(double[] viewProj, double ex, double ey, double ez, double loading, VrInput input)
+		{
+			// the panel
+			double[] corner = { centre[0] - right[0] * PanelWidth / 2, centre[1] - PanelHeight / 2, centre[2] - right[2] * PanelWidth / 2 };
+			double[] across = { right[0] * PanelWidth, 0, right[2] * PanelWidth }, upward = { 0, PanelHeight, 0 };
+			GL.BindTexture(TextureTarget.Texture2D, texture);
+			Quad(viewProj, Model(corner, across, upward), true, 1f, 1f, 1f, 1f);
+			if (loading >= 0.0)
+			{
+				// the bar
+				Overlay(viewProj, new Rectangle(300, 500, W - 600, 40), 0.25f, 0.28f, 0.34f, 1f, 0.001);
+				Overlay(viewProj, new Rectangle(300, 500, (int)((W - 600) * loading), 40), 0.27f, 0.59f, 1f, 1f, 0.002);
+			}
+			else
+			{
+				Rectangle hr = HoverRect();
+				if (hr != Rectangle.Empty) Overlay(viewProj, hr, 1f, 1f, 1f, 0.16f, 0.002);
+				// the lasers
+				for (int h = 0; input != null && input.Ready && h < 2; h++)
+				{
+					VrHandState s = input.Hand(h);
+					if (!s.PoseValid) continue;
+					bool hits = Ray(s, out double[] o, out double[] d, out double px, out double py);
+					double length = 2.5;
+					if (hits)
+					{
+						double t = ((centre[0] - o[0]) * facing[0] + (centre[1] - o[1]) * facing[1] + (centre[2] - o[2]) * facing[2]) /
+						           (d[0] * facing[0] + d[1] * facing[1] + d[2] * facing[2]);
+						length = t;
+					}
+					bool active = h == activeHand;
+					Laser(viewProj, o, d, length, ex, ey, ez, active ? 0.35f : 0.6f, active ? 0.75f : 0.6f, 1f, active ? 0.85f : 0.35f);
+					if (hits && active)
+					{
+						// a dot where it lands
+						double[] at = { o[0] + d[0] * length + facing[0] * 0.003, o[1] + d[1] * length + facing[1] * 0.003, o[2] + d[2] * length + facing[2] * 0.003 };
+						double dot = 0.014;
+						Quad(viewProj, Model(new[] { at[0] - right[0] * dot / 2, at[1] - dot / 2, at[2] - right[2] * dot / 2 }, new[] { right[0] * dot, 0, right[2] * dot }, new[] { 0, dot, 0 }),
+							false, 1f, 1f, 1f, 1f);
+					}
+				}
+			}
 		}
 
 		private static void Setup()

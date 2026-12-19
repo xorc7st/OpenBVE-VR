@@ -7,8 +7,14 @@
 //   Setup.exe /launch      (installed copy; the OpenBVE VR shortcut) check GitHub for a newer release, offer it, then
 //                          start the game in the headset. Offline or slow: starts the game straight away.
 //   Setup.exe /update [/yes]  (installed copy) check for an update now; /yes installs it without asking
-//   Setup.exe /silent /dir=FOLDER /trains=FOLDER /routes=FOLDER [/noshortcuts]
-//                          install with no window; writes setup.log in FOLDER; exit code 0 = done
+//   Setup.exe /silent /dir=FOLDER /trains=FOLDER /routes=FOLDER [/noshortcuts] [/latest]
+//                          install with no window; writes setup.log in FOLDER; exit code 0 = done. /latest: if GitHub
+//                          has a newer release, download it and let its Setup do the install
+//   Setup.exe /handoff /dir= /trains= /routes= /desktop=0|1 /start=0|1
+//                          (an older Setup downloaded this one) install straight away with what was chosen there
+//
+// A Setup run from a download first asks GitHub for the newest release; when that's newer than itself it offers to
+// install that one instead (the default): it downloads it and hands over to its Setup (DESIGN §17.31).
 //
 // The game reads its folders from <install>\UserData\Settings\filesystem.cfg (OpenBVE's own file) and the headset's
 // start menu from vrmenu.cfg next to it. Settings stay in the install folder, apart from a normal OpenBVE's.
@@ -57,6 +63,15 @@ namespace OpenBveVrSetup
 			{
 				return Silent(args, here);
 			}
+			if (mode == "/handoff")
+			{
+				string hp = Path.Combine(here, Product);
+				if (!File.Exists(Path.Combine(hp, "OpenBve.exe"))) return 1;
+				SetupForm f = new SetupForm(false, null, hp, true);
+				f.HandOff(Arg(args, "/dir=", DefaultInstallFolder), Arg(args, "/trains=", ""), Arg(args, "/routes=", ""), Arg(args, "/desktop=", "1") != "0", Arg(args, "/start=", "0") == "1");
+				Application.Run(f);
+				return 0;
+			}
 			bool folders = mode == "/folders";
 			string payload = Path.Combine(here, Product);
 			if (!folders && !File.Exists(Path.Combine(payload, "OpenBve.exe")))
@@ -75,8 +90,44 @@ namespace OpenBveVrSetup
 			return 0;
 		}
 
+		/// <summary>The value of a /key=value argument, or the fallback.</summary>
+		internal static string Arg(string[] args, string key, string fallback)
+		{
+			foreach (string a in args)
+			{
+				if (a.StartsWith(key, StringComparison.OrdinalIgnoreCase)) return a.Substring(key.Length).Trim('"');
+			}
+			return fallback;
+		}
+
 		private static int Silent(string[] args, string here)
 		{
+			if (Array.Exists(args, delegate(string a) { return a.Equals("/latest", StringComparison.OrdinalIgnoreCase); }))
+			{
+				// a newer release on GitHub: its own Setup installs it, silently, with the same arguments
+				string latestLog = "";
+				try
+				{
+					string tag, zip, notes;
+					Releases.Latest(15000, out tag, out zip, out notes);
+					Version latest = Releases.Parse(tag);
+					if (latest != null && zip != null && latest > Releases.Parse(Version))
+					{
+						string setup = Releases.Fetch(zip, null, null);
+						List<string> pass = new List<string>();
+						foreach (string a in args) if (!a.Equals("/latest", StringComparison.OrdinalIgnoreCase)) pass.Add("\"" + a + "\"");
+						Process p = Process.Start(new ProcessStartInfo(setup, string.Join(" ", pass.ToArray())) { WorkingDirectory = Path.GetDirectoryName(setup), UseShellExecute = false });
+						p.WaitForExit();
+						return p.ExitCode;
+					}
+					latestLog = "newest is " + (tag ?? "?") + ": installing this one (" + Version + ")";
+				}
+				catch (Exception ex)
+				{
+					latestLog = "couldn't check for a newer release (" + ex.Message + "): installing this one (" + Version + ")";
+				}
+				try { string d = Arg(args, "/dir=", DefaultInstallFolder); Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, "setup-latest.log"), latestLog + "\r\n"); } catch { }
+			}
 			string dir = DefaultInstallFolder, trains = "", routes = "";
 			bool shortcuts = true;
 			foreach (string a in args)
@@ -416,134 +467,434 @@ namespace OpenBveVrSetup
 		}
 	}
 
+	/// <summary>The look of Setup's windows (DESIGN §17.31): a dark side bar with the steps, a light page, flat buttons.</summary>
+	internal static class Look
+	{
+		internal static readonly Color Side = Color.FromArgb(22, 27, 36), SideText = Color.FromArgb(236, 240, 246), SideDim = Color.FromArgb(128, 140, 158);
+		internal static readonly Color Accent = Color.FromArgb(40, 120, 235), AccentHover = Color.FromArgb(28, 100, 205);
+		internal static readonly Color Page = Color.White, Text = Color.FromArgb(28, 32, 40), Dim = Color.FromArgb(96, 104, 118);
+		internal static readonly Color Card = Color.FromArgb(242, 246, 251), CardLine = Color.FromArgb(214, 222, 234);
+		internal static readonly Color Good = Color.FromArgb(24, 140, 80), Warn = Color.FromArgb(185, 115, 10), Bad = Color.FromArgb(185, 45, 45);
+
+		internal static Button Primary(string text)
+		{
+			Button b = new Button { Text = text, FlatStyle = FlatStyle.Flat, BackColor = Accent, ForeColor = Color.White, Size = new Size(150, 40), Cursor = Cursors.Hand };
+			b.FlatAppearance.BorderSize = 0;
+			b.FlatAppearance.MouseOverBackColor = AccentHover;
+			b.Font = new Font("Segoe UI Semibold", 10.5f);
+			return b;
+		}
+
+		internal static Button Secondary(string text)
+		{
+			Button b = new Button { Text = text, FlatStyle = FlatStyle.Flat, BackColor = Page, ForeColor = Text, Size = new Size(110, 40), Cursor = Cursors.Hand };
+			b.FlatAppearance.BorderColor = CardLine;
+			b.FlatAppearance.MouseOverBackColor = Card;
+			return b;
+		}
+
+		internal static Label Heading(string text, int y)
+		{
+			return new Label { Text = text, Font = new Font("Segoe UI Semibold", 18f), ForeColor = Text, AutoSize = true, Location = new Point(32, y) };
+		}
+
+		internal static Label Para(string text, int y, int height)
+		{
+			return new Label { Text = text, ForeColor = Dim, Location = new Point(34, y), Size = new Size(560, height) };
+		}
+
+		/// <summary>The side bar: the name, the version and the steps, the one you're on lit.</summary>
+		internal static void PaintSide(Graphics g, Rectangle r, string version, string[] steps, int at)
+		{
+			g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+			g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+			using (SolidBrush back = new SolidBrush(Side)) g.FillRectangle(back, r);
+			using (SolidBrush stripe = new SolidBrush(Accent)) g.FillRectangle(stripe, 0, 0, r.Width, 5);
+			using (Font title = new Font("Segoe UI Semibold", 17f))
+			using (Font small = new Font("Segoe UI", 9f))
+			using (Font step = new Font("Segoe UI", 10.5f))
+			using (SolidBrush text = new SolidBrush(SideText))
+			using (SolidBrush dim = new SolidBrush(SideDim))
+			{
+				g.DrawString("OpenBVE VR", title, text, 22, 28);
+				g.DrawString(version, small, dim, 25, 64);
+				int y = 120;
+				for (int i = 0; i < steps.Length; i++)
+				{
+					bool done = i < at, now = i == at;
+					Rectangle dot = new Rectangle(24, y, 24, 24);
+					using (SolidBrush b = new SolidBrush(now || done ? Accent : Color.FromArgb(48, 56, 70))) g.FillEllipse(b, dot);
+					string mark = done ? "✓" : (i + 1).ToString();
+					StringFormat c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+					g.DrawString(mark, small, text, dot, c);
+					g.DrawString(steps[i], step, now ? text : dim, 58, y + 1);
+					y += 44;
+				}
+				g.DrawString("Your trains and routes are\nnever changed.", small, dim, 22, r.Height - 64);
+			}
+		}
+	}
+
+	/// <summary>Install, or (foldersOnly) change the folders of an installed copy. A wizard: Welcome (with the check for a
+	/// newer version on GitHub), Trains and routes, Installing, Done. When GitHub has a newer version than this download,
+	/// Setup installs that one instead: it downloads it and hands over to its own Setup (/handoff), unless you choose this
+	/// download.</summary>
 	internal sealed class SetupForm : Form
 	{
-		private readonly bool foldersOnly;
+		private readonly bool foldersOnly, handoff;
 		private readonly string payload;
 		private string installed;
 		private readonly TextBox installBox = new TextBox(), trainBox = new TextBox(), routeBox = new TextBox();
 		private readonly CheckBox desktop = new CheckBox(), launch = new CheckBox();
 		private readonly ListView trains = new ListView();
-		private readonly Label status = new Label(), xr = new Label();
-		private readonly Button go = new Button();
+		private readonly Label status = new Label(), xr = new Label(), trainCount = new Label(), doneText = new Label();
+		private Label doneHeading;
+		private readonly Button next, back, cancel;
 		private readonly ProgressBar bar = new ProgressBar();
+		private readonly Panel side = new Panel(), welcome = new Panel(), folders = new Panel(), installing = new Panel(), done = new Panel();
+		private readonly Panel updateCard = new Panel();
+		private readonly Label updateText = new Label();
+		private readonly RadioButton useNewest = new RadioButton(), useThis = new RadioButton();
+		private string[] steps;
+		private int step;
+		// GitHub's newest release, if newer than this download
+		private Version newest;
+		private string newestZip;
 
-		internal SetupForm(bool foldersOnly, string installedFolder, string payload)
+		internal SetupForm(bool foldersOnly, string installedFolder, string payload) : this(foldersOnly, installedFolder, payload, false) { }
+
+		internal SetupForm(bool foldersOnly, string installedFolder, string payload, bool handoff)
 		{
 			this.foldersOnly = foldersOnly;
+			this.handoff = handoff;
 			this.payload = payload;
 			installed = installedFolder;
 			Text = foldersOnly ? "OpenBVE VR - Train and Route Folders" : "OpenBVE VR " + Program.Version + " Setup";
-			Font = new Font("Segoe UI", 9.5f);
-			FormBorderStyle = FormBorderStyle.FixedDialog;
+			Font = new Font("Segoe UI", 9.75f);
+			FormBorderStyle = FormBorderStyle.FixedSingle;
 			MaximizeBox = false;
 			StartPosition = FormStartPosition.CenterScreen;
-			ClientSize = new Size(720, foldersOnly ? 560 : 640);
+			BackColor = Look.Page;
+			ForeColor = Look.Text;
+			ClientSize = new Size(860, 600);
 			try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(foldersOnly ? installed : payload, "OpenBve.exe")); } catch { }
+			steps = foldersOnly ? new[] { "Trains and routes", "Done" } : new[] { "Welcome", "Trains and routes", "Install", "Done" };
 
-			int y = 16;
-			Label title = new Label { Text = foldersOnly ? "Where are your trains and routes?" : "Install OpenBVE VR", Font = new Font("Segoe UI", 15f, FontStyle.Bold), AutoSize = true, Location = new Point(16, y) };
-			Controls.Add(title);
-			y += 40;
-			Label intro = new Label
+			side.SetBounds(0, 0, 230, ClientSize.Height);
+			side.Paint += delegate(object s, PaintEventArgs e) { Look.PaintSide(e.Graphics, side.ClientRectangle, foldersOnly ? "Train and route folders" : "Version " + Program.Version, steps, step); };
+			Controls.Add(side);
+			foreach (Panel p in new[] { welcome, folders, installing, done })
 			{
-				Text = foldersOnly
-					? "The headset's start menu lists the trains and routes in these folders. Your trains and routes are never changed."
-					: "Installs for you only (no admin needed). Your trains and routes are never changed; VR support comes from kits inside the program.",
-				Location = new Point(16, y), Size = new Size(690, 40)
-			};
-			Controls.Add(intro);
-			y += 44;
+				p.SetBounds(230, 0, ClientSize.Width - 230, ClientSize.Height - 72);
+				p.BackColor = Look.Page;
+				p.Visible = false;
+				Controls.Add(p);
+			}
+			// the bottom bar
+			Panel line = new Panel { BackColor = Look.CardLine, Bounds = new Rectangle(230, ClientSize.Height - 72, ClientSize.Width - 230, 1) };
+			Controls.Add(line);
+			next = Look.Primary("Next");
+			next.Location = new Point(ClientSize.Width - 32 - next.Width, ClientSize.Height - 56);
+			next.Click += delegate { Next(); };
+			back = Look.Secondary("Back");
+			back.Location = new Point(next.Left - 12 - back.Width, next.Top);
+			back.Click += delegate { ShowStep(step - 1); };
+			cancel = Look.Secondary("Cancel");
+			cancel.Location = new Point(262, next.Top);
+			cancel.Click += delegate { Close(); };
+			Controls.Add(next);
+			Controls.Add(back);
+			Controls.Add(cancel);
+			AcceptButton = next;
 
 			string guessTrains, guessRoutes;
 			Program.GuessFolders(installed, out guessTrains, out guessRoutes);
-
-			if (!foldersOnly)
-			{
-				y = Row("Install to:", installBox, Program.DefaultInstallFolder, y, false);
-			}
-			y = Row("Train folder:", trainBox, guessTrains, y, true);
-			y = Row("Route folder:", routeBox, guessRoutes, y, true);
-			trainBox.TextChanged += delegate { ListTrains(); };
-
-			Label tl = new Label { Text = "Your trains:", AutoSize = true, Location = new Point(16, y + 4) };
-			Controls.Add(tl);
-			y += 26;
-			trains.View = View.Details;
-			trains.FullRowSelect = true;
-			trains.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-			trains.Columns.Add("Train", 330);
-			trains.Columns.Add("In VR", 330);
-			trains.Location = new Point(16, y);
-			trains.Size = new Size(688, 210);
-			Controls.Add(trains);
-			y += 218;
-
-			string runtime = Program.OpenXrRuntime();
-			xr.Text = runtime == null
-				? "No OpenXR runtime is set. Start your headset's PC app (Meta Quest Link, SteamVR, Virtual Desktop...) and set it as the active OpenXR runtime in its settings."
-				: "Headset runtime (OpenXR): " + Program.RuntimeName(runtime);
-			xr.ForeColor = runtime == null ? Color.DarkRed : Color.DimGray;
-			xr.Location = new Point(16, y);
-			xr.Size = new Size(690, 36);
-			Controls.Add(xr);
-			y += 40;
-
-			if (!foldersOnly)
-			{
-				desktop.Text = "Desktop shortcut";
-				desktop.Checked = true;
-				desktop.AutoSize = true;
-				desktop.Location = new Point(16, y);
-				Controls.Add(desktop);
-				y += 26;
-			}
-			launch.Text = "Start OpenBVE VR when done";
-			launch.AutoSize = true;
-			launch.Location = new Point(16, y);
-			Controls.Add(launch);
-			y += 30;
-
-			bar.Location = new Point(16, y);
-			bar.Size = new Size(540, 22);
-			bar.Visible = false;
-			Controls.Add(bar);
-			status.Location = new Point(16, y + 26);
-			status.Size = new Size(540, 40);
-			Controls.Add(status);
-			go.Text = foldersOnly ? "Save" : "Install";
-			go.Size = new Size(140, 36);
-			go.Location = new Point(564, y);
-			go.Click += delegate { Go(); };
-			Controls.Add(go);
-			AcceptButton = go;
+			BuildWelcome();
+			BuildFolders(guessTrains, guessRoutes);
+			BuildInstalling();
+			BuildDone();
 			ListTrains();
+			ShowStep(0);
+			Shown += delegate { ActiveControl = next; }; // not the install folder's text, all selected
+			if (!foldersOnly && !handoff) Shown += delegate { CheckForNewer(); };
 		}
 
-		private int Row(string label, TextBox box, string value, int y, bool folderPicker)
+		/// <summary>The /handoff start: an older Setup downloaded this one and passes on what was chosen; install straight away.</summary>
+		internal void HandOff(string dir, string trainFolder, string routeFolder, bool desktopShortcut, bool startAfter)
 		{
-			Controls.Add(new Label { Text = label, AutoSize = true, Location = new Point(16, y + 4) });
+			installBox.Text = dir;
+			trainBox.Text = trainFolder;
+			routeBox.Text = routeFolder;
+			desktop.Checked = desktopShortcut;
+			launch.Checked = startAfter;
+			Shown += delegate { ShowStep(2); InstallHere(); };
+		}
+
+		// ---- the pages ----
+
+		private void BuildWelcome()
+		{
+			welcome.Controls.Add(Look.Heading("Install OpenBVE VR " + Program.Version, 32));
+			welcome.Controls.Add(Look.Para("Drive and conduct New York subway trains in VR, on OpenBVE. It installs for you only (no admin needed), and VR support for each train comes from kits inside the program.", 80, 44));
+			updateCard.SetBounds(32, 140, 562, 126);
+			updateCard.BackColor = Look.Card;
+			updateCard.Paint += delegate(object s, PaintEventArgs e) { using (Pen p = new Pen(Look.CardLine)) e.Graphics.DrawRectangle(p, 0, 0, updateCard.Width - 1, updateCard.Height - 1); };
+			updateText.SetBounds(16, 12, 530, 44);
+			updateText.Text = "Checking GitHub for a newer version...";
+			updateText.ForeColor = Look.Dim;
+			updateCard.Controls.Add(updateText);
+			useNewest.SetBounds(16, 60, 530, 26);
+			useThis.SetBounds(16, 88, 530, 26);
+			useNewest.Visible = useThis.Visible = false;
+			updateCard.Controls.Add(useNewest);
+			updateCard.Controls.Add(useThis);
+			welcome.Controls.Add(updateCard);
+			int y = 296;
+			welcome.Controls.Add(new Label { Text = "Install to", AutoSize = true, Location = new Point(34, y), ForeColor = Look.Dim });
+			FolderRow(welcome, installBox, Program.DefaultInstallFolder, y + 22, false, "Install to");
+			desktop.Text = "Make a desktop shortcut";
+			desktop.Checked = true;
+			desktop.AutoSize = true;
+			desktop.Location = new Point(34, y + 70);
+			welcome.Controls.Add(desktop);
+			string runtime = Program.OpenXrRuntime();
+			xr.Text = runtime == null
+				? "No headset runtime (OpenXR) is set yet. Start your headset's PC app (Meta Quest Link, SteamVR, Virtual Desktop...) and set it as the active OpenXR runtime in its settings."
+				: "Headset runtime (OpenXR): " + Program.RuntimeName(runtime);
+			xr.ForeColor = runtime == null ? Look.Bad : Look.Good;
+			xr.SetBounds(34, y + 112, 560, 44);
+			welcome.Controls.Add(xr);
+		}
+
+		private void BuildFolders(string guessTrains, string guessRoutes)
+		{
+			folders.Controls.Add(Look.Heading("Your trains and routes", 32));
+			folders.Controls.Add(Look.Para("The headset's start menu lists these folders. Green trains are VR-ready.", 80, 24));
+			folders.Controls.Add(new Label { Text = "Train folder", AutoSize = true, Location = new Point(34, 116), ForeColor = Look.Dim });
+			FolderRow(folders, trainBox, guessTrains, 138, true, "Train folder");
+			folders.Controls.Add(new Label { Text = "Route folder", AutoSize = true, Location = new Point(34, 180), ForeColor = Look.Dim });
+			FolderRow(folders, routeBox, guessRoutes, 202, true, "Route folder");
+			trainBox.TextChanged += delegate { ListTrains(); };
+			trains.View = View.Details;
+			trains.FullRowSelect = true;
+			trains.BorderStyle = BorderStyle.FixedSingle;
+			trains.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+			trains.Columns.Add("Train", 290);
+			trains.Columns.Add("In VR", 250);
+			trains.SetBounds(34, 250, 562, 208);
+			folders.Controls.Add(trains);
+			trainCount.SetBounds(34, 466, 562, 24);
+			trainCount.ForeColor = Look.Dim;
+			folders.Controls.Add(trainCount);
+		}
+
+		private void BuildInstalling()
+		{
+			installing.Controls.Add(Look.Heading("Installing", 32));
+			status.SetBounds(34, 90, 562, 48);
+			status.ForeColor = Look.Dim;
+			installing.Controls.Add(status);
+			bar.SetBounds(34, 146, 562, 14);
+			installing.Controls.Add(bar);
+		}
+
+		private void BuildDone()
+		{
+			doneHeading = Look.Heading(foldersOnly ? "Saved" : "OpenBVE VR is installed", 32);
+			doneHeading.ForeColor = Look.Good;
+			done.Controls.Add(doneHeading);
+			doneText.SetBounds(34, 84, 562, 200);
+			doneText.ForeColor = Look.Dim;
+			done.Controls.Add(doneText);
+			launch.Text = "Start OpenBVE VR now";
+			launch.Checked = !foldersOnly;
+			launch.AutoSize = true;
+			launch.Location = new Point(34, 300);
+			done.Controls.Add(launch);
+		}
+
+		private void FolderRow(Panel page, TextBox box, string value, int y, bool existing, string what)
+		{
 			box.Text = value;
-			box.Location = new Point(120, y);
-			box.Size = new Size(490, 26);
-			Controls.Add(box);
-			Button b = new Button { Text = "Browse...", Location = new Point(618, y - 1), Size = new Size(86, 28) };
+			box.SetBounds(34, y, 452, 28);
+			page.Controls.Add(box);
+			Button b = Look.Secondary("Browse...");
+			b.SetBounds(494, y - 2, 102, 30);
 			b.Click += delegate
 			{
 				using (FolderBrowserDialog d = new FolderBrowserDialog())
 				{
-					d.Description = label.TrimEnd(':');
-					d.ShowNewFolderButton = !folderPicker;
+					d.Description = what;
+					d.ShowNewFolderButton = !existing;
 					if (Directory.Exists(box.Text)) d.SelectedPath = box.Text;
 					if (d.ShowDialog(this) == DialogResult.OK)
 					{
-						box.Text = folderPicker ? d.SelectedPath : (string.Equals(Path.GetFileName(d.SelectedPath), Program.Product, StringComparison.OrdinalIgnoreCase) ? d.SelectedPath : Path.Combine(d.SelectedPath, Program.Product));
+						box.Text = existing ? d.SelectedPath : (string.Equals(Path.GetFileName(d.SelectedPath), Program.Product, StringComparison.OrdinalIgnoreCase) ? d.SelectedPath : Path.Combine(d.SelectedPath, Program.Product));
 					}
 				}
 			};
-			Controls.Add(b);
-			return y + 36;
+			page.Controls.Add(b);
 		}
+
+		/// <summary>Shows step i (of the steps in the side bar).</summary>
+		private void ShowStep(int i)
+		{
+			step = Math.Max(0, Math.Min(steps.Length - 1, i));
+			Panel page = foldersOnly ? (step == 0 ? folders : done) : new[] { welcome, folders, installing, done }[step];
+			foreach (Panel p in new[] { welcome, folders, installing, done }) p.Visible = p == page;
+			bool last = step == steps.Length - 1;
+			back.Visible = step > 0 && page != installing && !last;
+			cancel.Visible = !last && page != installing;
+			next.Visible = page != installing;
+			next.Enabled = true;
+			next.Text = last ? "Finish" : page == folders ? (foldersOnly ? "Save" : "Install") : "Next";
+			side.Invalidate();
+		}
+
+		private void Next()
+		{
+			Panel page = foldersOnly ? (step == 0 ? folders : done) : new[] { welcome, folders, installing, done }[step];
+			if (page == welcome)
+			{
+				if (!Path.IsPathRooted(installBox.Text.Trim()))
+				{
+					MessageBox.Show(this, "Choose a full install folder.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					return;
+				}
+				ShowStep(step + 1);
+			}
+			else if (page == folders)
+			{
+				if (!Directory.Exists(trainBox.Text.Trim()) || !Directory.Exists(routeBox.Text.Trim()))
+				{
+					MessageBox.Show(this, "Choose a train folder and a route folder that exist.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					return;
+				}
+				if (foldersOnly)
+				{
+					try
+					{
+						string note = Program.SaveFolders(installed, trainBox.Text.Trim(), routeBox.Text.Trim());
+						doneText.Text = "The headset's start menu now lists the trains and routes in these folders." + (note == "" ? "" : "\n\n" + note);
+						ShowStep(1);
+					}
+					catch (Exception ex)
+					{
+						MessageBox.Show(this, "That didn't work:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+					}
+					return;
+				}
+				ShowStep(step + 1);
+				if (newest != null && newestZip != null && useNewest.Checked) GetNewest();
+				else InstallHere();
+			}
+			else if (page == done)
+			{
+				if (launch.Checked && !foldersOnly)
+				{
+					try { Process.Start(new ProcessStartInfo(Path.Combine(installed, "OpenBve.exe"), "/vr=1") { WorkingDirectory = installed }); } catch { }
+				}
+				Close();
+			}
+		}
+
+		// ---- a newer version on GitHub ----
+
+		private void CheckForNewer()
+		{
+			System.Threading.Thread t = new System.Threading.Thread(delegate()
+			{
+				string tag = null, zip = null, notes, error = null;
+				try { Releases.Latest(8000, out tag, out zip, out notes); }
+				catch (Exception ex) { error = ex.Message; }
+				try { BeginInvoke((Action)delegate { CheckDone(tag, zip, error); }); } catch { } // the window may be gone
+			});
+			t.IsBackground = true;
+			t.Start();
+		}
+
+		private void CheckDone(string tag, string zip, string error)
+		{
+			Version latest = Releases.Parse(tag), mine = Releases.Parse(Program.Version);
+			if (latest != null && zip != null && latest > mine)
+			{
+				newest = latest;
+				newestZip = zip;
+				updateText.Text = "OpenBVE VR " + latest + " is out. This download is " + Program.Version + ", so Setup will download and install " + latest + " instead.";
+				updateText.ForeColor = Look.Text;
+				useNewest.Text = "Install " + latest + ", the newest (recommended)";
+				useThis.Text = "Install " + Program.Version + ", this download";
+				useNewest.Checked = true;
+				useNewest.Visible = useThis.Visible = true;
+				next.Text = "Next";
+			}
+			else if (error != null)
+			{
+				updateText.Text = "Couldn't reach GitHub to check for a newer version, so this download (" + Program.Version + ") will be installed.\n" + error;
+				updateText.ForeColor = Look.Warn;
+				updateCard.Height = 70;
+			}
+			else
+			{
+				updateText.Text = "✓  " + Program.Version + " is the newest version.";
+				updateText.ForeColor = Look.Good;
+				updateCard.Height = 56;
+				updateText.Height = 30;
+			}
+		}
+
+		/// <summary>Downloads GitHub's newest release and starts its Setup with what was chosen here; this one then closes.</summary>
+		private void GetNewest()
+		{
+			string url = newestZip, version = newest.ToString();
+			status.Text = "Downloading OpenBVE VR " + version + " from GitHub...";
+			bar.Style = ProgressBarStyle.Continuous;
+			bar.Value = 0;
+			string dir = installBox.Text.Trim(), t = trainBox.Text.Trim(), r = routeBox.Text.Trim();
+			bool desk = desktop.Checked;
+			System.Threading.Thread th = new System.Threading.Thread(delegate()
+			{
+				string setup = null, error = null;
+				try
+				{
+					setup = Releases.Fetch(url, delegate(int pc) { BeginInvoke((Action)delegate { bar.Value = Math.Min(100, pc); }); },
+						delegate { BeginInvoke((Action)delegate { status.Text = "Unpacking OpenBVE VR " + version + "..."; bar.Style = ProgressBarStyle.Marquee; }); });
+				}
+				catch (Exception ex) { error = ex.Message; }
+				BeginInvoke((Action)delegate { NewestReady(setup, error, version, dir, t, r, desk); });
+			});
+			th.IsBackground = true;
+			th.Start();
+		}
+
+		private void NewestReady(string setup, string error, string version, string dir, string t, string r, bool desk)
+		{
+			bar.Style = ProgressBarStyle.Continuous;
+			if (setup == null)
+			{
+				if (MessageBox.Show(this, "OpenBVE VR " + version + " couldn't be downloaded:\n" + error + "\n\nInstall this download (" + Program.Version + ") instead?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+				{
+					InstallHere();
+				}
+				else
+				{
+					ShowStep(1);
+				}
+				return;
+			}
+			try
+			{
+				Process.Start(new ProcessStartInfo(setup, Releases.HandOffArguments(dir, t, r, desk, true)) { WorkingDirectory = Path.GetDirectoryName(setup) });
+				Close();
+			}
+			catch (Exception ex)
+			{
+				MessageBox.Show(this, "The newer Setup didn't start:\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				ShowStep(1);
+			}
+		}
+
+		// ---- installing this download ----
 
 		private void ListTrains()
 		{
@@ -554,50 +905,36 @@ namespace OpenBveVrSetup
 			foreach (string[] t in list)
 			{
 				ListViewItem i = new ListViewItem(new[] { t[0], t[1] });
-				if (t[2] == "1") { i.ForeColor = Color.DarkGreen; ready++; }
+				if (t[2] == "1") { i.ForeColor = Look.Good; ready++; }
 				else i.ForeColor = Color.Gray;
 				trains.Items.Add(i);
 			}
 			trains.EndUpdate();
-			status.Text = Directory.Exists(trainBox.Text.Trim())
+			trainCount.Text = Directory.Exists(trainBox.Text.Trim())
 				? list.Count + " train(s) found, " + ready + " VR-ready."
 				: "Choose the folder your OpenBVE trains are in.";
 		}
 
-		private void Go()
+		private void InstallHere()
 		{
+			ShowStep(foldersOnly ? 0 : 2);
 			string t = trainBox.Text.Trim(), r = routeBox.Text.Trim();
-			if (!Directory.Exists(t) || !Directory.Exists(r))
-			{
-				MessageBox.Show(this, "Choose a train folder and a route folder that exist.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-				return;
-			}
-			go.Enabled = false;
 			try
 			{
-				if (!foldersOnly)
-				{
-					installed = installBox.Text.Trim();
-					if (!Path.IsPathRooted(installed))
-					{
-						throw new Exception("Choose a full install folder.");
-					}
-					Install(installed);
-				}
+				installed = installBox.Text.Trim();
+				if (!Path.IsPathRooted(installed)) throw new Exception("Choose a full install folder.");
+				Install(installed);
 				string note = Program.SaveFolders(installed, t, r);
-				status.Text = (foldersOnly ? "Saved. " : "Installed to " + installed + ". ") + note;
-				if (launch.Checked)
-				{
-					Process.Start(new ProcessStartInfo(Path.Combine(installed, "OpenBve.exe"), "/vr=1") { WorkingDirectory = installed });
-				}
-				MessageBox.Show(this, (foldersOnly ? "Folders saved." : "OpenBVE VR is installed.\n\nStart it from the Start menu or the desktop: OpenBVE VR. Start your headset's PC app (Quest Link, SteamVR...) first, then put the headset on: the start menu is in front of you.") + (note == "" ? "" : "\n\n" + note), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-				Close();
+				doneText.Text = "Installed to " + installed + ".\n\nStart it from the Start menu" + (desktop.Checked ? " or the desktop" : "") +
+				                ": OpenBVE VR. Start your headset's PC app (Quest Link, SteamVR...) first, then put the headset on: the start menu is in front of you." +
+				                "\n\nIn the train, the menu button on the left controller pauses the game: settings, and back to the start menu to change the train or route." +
+				                (note == "" ? "" : "\n\n" + note);
+				ShowStep(3);
 			}
 			catch (Exception ex)
 			{
-				go.Enabled = true;
-				bar.Visible = false;
 				MessageBox.Show(this, "That didn't work:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+				ShowStep(1);
 			}
 		}
 
@@ -616,9 +953,8 @@ namespace OpenBveVrSetup
 		private void Install(string target)
 		{
 			Program.NotRunning(target);
-			bar.Visible = true;
 			bar.Value = 0;
-			status.Text = "Copying...";
+			status.Text = "Copying OpenBVE VR " + Program.Version + " to " + target + "...";
 			Application.DoEvents();
 			Program.CopyGame(payload, target, delegate(int i, int n) { bar.Maximum = n + 1; bar.Value = i; Application.DoEvents(); });
 			// this program, for changing the folders, updating and uninstalling later
@@ -637,12 +973,133 @@ namespace OpenBveVrSetup
 		}
 	}
 
-	/// <summary>Updates from the GitHub releases of xorc7st/OpenBVE-VR: the newest release's OpenBVE-VR-*.zip.</summary>
-	internal static class Updater
+	/// <summary>The GitHub releases of xorc7st/OpenBVE-VR: the newest one, and fetching its zip. OPENBVEVR_FEED (a file or a
+	/// URL with the same JSON as GitHub's releases/latest) stands in for GitHub, for testing.</summary>
+	internal static class Releases
 	{
 		private const string Api = "https://api.github.com/repos/xorc7st/OpenBVE-VR/releases/latest";
 		private const string Assets = "https://github.com/xorc7st/OpenBVE-VR/releases/download/";
 
+		private static string Feed
+		{
+			get { string f = Environment.GetEnvironmentVariable("OPENBVEVR_FEED"); return string.IsNullOrEmpty(f) ? null : f; }
+		}
+
+		internal static Version Parse(string s)
+		{
+			if (s == null) return null;
+			Match m = Regex.Match(s, @"(\d+)\.(\d+)(?:\.(\d+))?");
+			if (!m.Success) return null;
+			return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0);
+		}
+
+		internal static void Latest(int timeoutMs, out string tag, out string zip, out string notes)
+		{
+			string json;
+			string feed = Feed;
+			if (feed != null && File.Exists(feed))
+			{
+				json = File.ReadAllText(feed);
+			}
+			else
+			{
+				ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+				HttpWebRequest r = (HttpWebRequest)WebRequest.Create(feed ?? Api);
+				r.UserAgent = "OpenBVE-VR-Updater";
+				r.Accept = "application/vnd.github+json";
+				r.Timeout = r.ReadWriteTimeout = timeoutMs;
+				using (WebResponse w = r.GetResponse())
+				using (StreamReader sr = new StreamReader(w.GetResponseStream(), Encoding.UTF8))
+				{
+					json = sr.ReadToEnd();
+				}
+			}
+			Match t = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+			tag = t.Success ? t.Groups[1].Value : null;
+			zip = null;
+			foreach (Match a in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+			{
+				string u = a.Groups[1].Value.Replace("\\\\", "\\");
+				if ((feed != null || u.StartsWith(Assets, StringComparison.Ordinal)) && Path.GetFileName(u).StartsWith("OpenBVE-VR-") && u.EndsWith(".zip")) { zip = u; break; }
+			}
+			Match b = Regex.Match(json, "\"body\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+			notes = b.Success ? b.Groups[1].Value.Replace("\\r", "").Replace("\\n", "\n").Replace("\\\"", "\"").Replace("\\\\", "\\") : "";
+			if (notes.Length > 700) notes = notes.Substring(0, 700) + "...";
+		}
+
+		/// <summary>A new, empty folder for a download.</summary>
+		internal static string Work()
+		{
+			string work = Path.Combine(Path.GetTempPath(), "OpenBVE-VR-update");
+			if (Directory.Exists(work)) Directory.Delete(work, true);
+			Directory.CreateDirectory(work);
+			return work;
+		}
+
+		/// <summary>Downloads a file, telling how far it is (0-100).</summary>
+		internal static void Download(string url, string file, Action<int> progress)
+		{
+			if (File.Exists(url))
+			{
+				File.Copy(url, file, true);
+				if (progress != null) progress(100);
+				return;
+			}
+			ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+			WebRequest r = WebRequest.Create(url);
+			HttpWebRequest h = r as HttpWebRequest;
+			if (h != null)
+			{
+				h.UserAgent = "OpenBVE-VR-Updater";
+				h.Timeout = h.ReadWriteTimeout = 30000;
+			}
+			using (WebResponse w = r.GetResponse())
+			using (Stream s = w.GetResponseStream())
+			using (FileStream o = File.Create(file))
+			{
+				long total = w.ContentLength, got = 0;
+				byte[] buffer = new byte[81920];
+				int n, last = -1;
+				while ((n = s.Read(buffer, 0, buffer.Length)) > 0)
+				{
+					o.Write(buffer, 0, n);
+					got += n;
+					int pc = total > 0 ? (int)(got * 100 / total) : 0;
+					if (pc != last && progress != null) { last = pc; progress(pc); }
+				}
+			}
+		}
+
+		/// <summary>Unzips a release; the folder with its Setup.exe and its "OpenBVE VR" folder.</summary>
+		internal static string Unpack(string zip, string into)
+		{
+			ZipFile.ExtractToDirectory(zip, into);
+			foreach (string d in Directory.GetDirectories(into, "*", SearchOption.AllDirectories))
+			{
+				if (File.Exists(Path.Combine(Path.Combine(d, Program.Product), "OpenBve.exe")) && File.Exists(Path.Combine(d, "Setup.exe"))) return d;
+			}
+			throw new Exception("the download isn't an OpenBVE VR release");
+		}
+
+		/// <summary>Downloads and unpacks a release: its Setup.exe.</summary>
+		internal static string Fetch(string url, Action<int> progress, Action unpacking)
+		{
+			string work = Work();
+			string zip = Path.Combine(work, Path.GetFileName(url));
+			Download(url, zip, progress);
+			if (unpacking != null) unpacking();
+			return Path.Combine(Unpack(zip, Path.Combine(work, "unzipped")), "Setup.exe");
+		}
+
+		internal static string HandOffArguments(string dir, string trains, string routes, bool desktop, bool start)
+		{
+			return "/handoff \"/dir=" + dir + "\" \"/trains=" + trains + "\" \"/routes=" + routes + "\" /desktop=" + (desktop ? "1" : "0") + " /start=" + (start ? "1" : "0");
+		}
+	}
+
+	/// <summary>Updates an installed copy from GitHub's newest release.</summary>
+	internal static class Updater
+	{
 		internal static int Run(string here, bool launch, bool yes)
 		{
 			if (!File.Exists(Path.Combine(here, "OpenBve.exe")))
@@ -655,14 +1112,15 @@ namespace OpenBveVrSetup
 				try { File.Delete(old); } catch { }
 			}
 			Version installed = Installed(here);
-			bool check = !launch || !Program.ReadCfg(Path.Combine(here, @"UserData\Settings\update.cfg")).ContainsKey("check") || Program.ReadCfg(Path.Combine(here, @"UserData\Settings\update.cfg"))["check"] != "0";
+			Dictionary<string, string> cfg = Program.ReadCfg(Path.Combine(here, @"UserData\Settings\update.cfg"));
+			bool check = !launch || !cfg.ContainsKey("check") || cfg["check"] != "0";
 			string tag = null, zip = null, notes = null, error = null;
 			if (check)
 			{
-				try { Latest(launch ? 4000 : 15000, out tag, out zip, out notes); }
+				try { Releases.Latest(launch ? 4000 : 15000, out tag, out zip, out notes); }
 				catch (Exception ex) { error = ex.Message; }
 			}
-			Version latest = Parse(tag);
+			Version latest = Releases.Parse(tag);
 			Log(here, "installed " + installed + ", latest " + (tag ?? "?") + (zip == null ? "" : " (" + zip + ")") + (error == null ? "" : ", check failed: " + error) + (check ? "" : ", check off (update.cfg)"));
 			int code = 0;
 			if (latest != null && zip != null && latest > installed)
@@ -693,45 +1151,12 @@ namespace OpenBveVrSetup
 
 		internal static Version Installed(string here)
 		{
-			try { Version v = Parse(File.ReadAllText(Path.Combine(here, "version.txt"))); if (v != null) return v; } catch { }
+			try { Version v = Releases.Parse(File.ReadAllText(Path.Combine(here, "version.txt"))); if (v != null) return v; } catch { }
 			return new Version(0, 0, 0);
-		}
-
-		private static Version Parse(string s)
-		{
-			if (s == null) return null;
-			Match m = Regex.Match(s, @"(\d+)\.(\d+)(?:\.(\d+))?");
-			if (!m.Success) return null;
-			return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0);
-		}
-
-		private static void Latest(int timeoutMs, out string tag, out string zip, out string notes)
-		{
-			ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-			HttpWebRequest r = (HttpWebRequest)WebRequest.Create(Api);
-			r.UserAgent = "OpenBVE-VR-Updater";
-			r.Accept = "application/vnd.github+json";
-			r.Timeout = r.ReadWriteTimeout = timeoutMs;
-			string json;
-			using (WebResponse w = r.GetResponse())
-			using (StreamReader sr = new StreamReader(w.GetResponseStream(), Encoding.UTF8))
-			{
-				json = sr.ReadToEnd();
-			}
-			Match t = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-			tag = t.Success ? t.Groups[1].Value : null;
-			zip = null;
-			foreach (Match a in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
-			{
-				string u = a.Groups[1].Value;
-				if (u.StartsWith(Assets, StringComparison.Ordinal) && Path.GetFileName(u).StartsWith("OpenBVE-VR-") && u.EndsWith(".zip")) { zip = u; break; }
-			}
-			Match b = Regex.Match(json, "\"body\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-			notes = b.Success ? b.Groups[1].Value.Replace("\\r", "").Replace("\\n", "\n").Replace("\\\"", "\"").Replace("\\\\", "\\") : "";
-			if (notes.Length > 700) notes = notes.Substring(0, 700) + "...";
 		}
 	}
 
+	/// <summary>The update's window: a header in the setup's colours, what's happening and a bar.</summary>
 	internal sealed class UpdateForm : Form
 	{
 		private readonly string here, url, version;
@@ -747,18 +1172,26 @@ namespace OpenBveVrSetup
 			this.version = version;
 			this.tell = tell;
 			Text = "Updating OpenBVE VR";
-			Font = new Font("Segoe UI", 9.5f);
-			FormBorderStyle = FormBorderStyle.FixedDialog;
+			Font = new Font("Segoe UI", 9.75f);
+			FormBorderStyle = FormBorderStyle.FixedSingle;
 			MaximizeBox = MinimizeBox = false;
 			ControlBox = false;
 			StartPosition = FormStartPosition.CenterScreen;
-			ClientSize = new Size(460, 100);
+			BackColor = Look.Page;
+			ClientSize = new Size(500, 150);
 			try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(here, "OpenBve.exe")); } catch { }
+			Panel head = new Panel { Bounds = new Rectangle(0, 0, 500, 52), BackColor = Look.Side };
+			head.Paint += delegate(object s, PaintEventArgs e)
+			{
+				using (SolidBrush stripe = new SolidBrush(Look.Accent)) e.Graphics.FillRectangle(stripe, 0, 0, 500, 4);
+				using (Font f = new Font("Segoe UI Semibold", 13f))
+				using (SolidBrush b = new SolidBrush(Look.SideText)) e.Graphics.DrawString("OpenBVE VR " + version, f, b, 18, 14);
+			};
+			Controls.Add(head);
 			label.Text = "Downloading OpenBVE VR " + version + "...";
-			label.Location = new Point(16, 16);
-			label.Size = new Size(428, 24);
-			bar.Location = new Point(16, 50);
-			bar.Size = new Size(428, 24);
+			label.ForeColor = Look.Dim;
+			label.SetBounds(20, 70, 460, 24);
+			bar.SetBounds(20, 102, 460, 14);
 			Controls.Add(label);
 			Controls.Add(bar);
 			Shown += delegate { Start(); };
@@ -766,49 +1199,32 @@ namespace OpenBveVrSetup
 
 		private void Start()
 		{
-			string work = Path.Combine(Path.GetTempPath(), "OpenBVE-VR-update");
-			string zip = Path.Combine(work, Path.GetFileName(url));
-			try
+			System.Threading.Thread t = new System.Threading.Thread(delegate()
 			{
-				if (Directory.Exists(work)) Directory.Delete(work, true);
-				Directory.CreateDirectory(work);
-				ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-				WebClient c = new WebClient();
-				c.Headers[HttpRequestHeader.UserAgent] = "OpenBVE-VR-Updater";
-				c.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs e) { bar.Value = Math.Min(100, e.ProgressPercentage); };
-				c.DownloadFileCompleted += delegate(object s, System.ComponentModel.AsyncCompletedEventArgs e)
+				string setup = null, error = null;
+				try
 				{
-					c.Dispose();
-					if (e.Error != null) { Fail(e.Error.Message); return; }
-					try { Apply(work, zip); }
+					string work = Releases.Work();
+					string zip = Path.Combine(work, Path.GetFileName(url));
+					Releases.Download(url, zip, delegate(int pc) { BeginInvoke((Action)delegate { bar.Value = Math.Min(100, pc); }); });
+					BeginInvoke((Action)delegate { label.Text = "Installing OpenBVE VR " + version + "..."; bar.Value = 0; });
+					setup = Path.Combine(Releases.Unpack(zip, Path.Combine(work, "unzipped")), "Setup.exe");
+				}
+				catch (Exception ex) { error = ex.Message; }
+				BeginInvoke((Action)delegate
+				{
+					if (error != null) { Fail(error); return; }
+					try { Apply(setup); }
 					catch (Exception ex) { Fail(ex.Message); }
-				};
-				c.DownloadFileAsync(new Uri(url), zip);
-			}
-			catch (Exception ex)
-			{
-				Fail(ex.Message);
-			}
+				});
+			});
+			t.IsBackground = true;
+			t.Start();
 		}
 
-		private void Apply(string work, string zip)
+		private void Apply(string setup)
 		{
-			label.Text = "Installing OpenBVE VR " + version + "...";
-			bar.Value = 0;
-			Application.DoEvents();
-			string unz = Path.Combine(work, "unzipped");
-			ZipFile.ExtractToDirectory(zip, unz);
-			string payload = null, setup = null;
-			foreach (string d in Directory.GetDirectories(unz, "*", SearchOption.AllDirectories))
-			{
-				if (File.Exists(Path.Combine(Path.Combine(d, Program.Product), "OpenBve.exe")) && File.Exists(Path.Combine(d, "Setup.exe")))
-				{
-					payload = Path.Combine(d, Program.Product);
-					setup = Path.Combine(d, "Setup.exe");
-					break;
-				}
-			}
-			if (payload == null) throw new Exception("the download isn't an OpenBVE VR release");
+			string payload = Path.Combine(Path.GetDirectoryName(setup), Program.Product);
 			Program.NotRunning(here);
 			Program.CopyGame(payload, here, delegate(int i, int n) { bar.Maximum = n + 1; bar.Value = i; Application.DoEvents(); });
 			File.WriteAllText(Path.Combine(here, "version.txt"), version);
@@ -828,7 +1244,7 @@ namespace OpenBveVrSetup
 			{
 				Program.SaveFolders(here, t, r);
 			}
-			try { Directory.Delete(work, true); } catch { }
+			try { Directory.Delete(Path.Combine(Path.GetTempPath(), "OpenBVE-VR-update"), true); } catch { }
 			Ok = true;
 			Updater.Log(here, "updated to " + version);
 			if (tell) MessageBox.Show(this, "OpenBVE VR is now " + version + ".", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);

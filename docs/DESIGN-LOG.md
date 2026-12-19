@@ -2005,3 +2005,46 @@ started at the post in car 4; walking between cars 4 and 5 and the conductor's r
 all worked. Then: "push the release". §17.28 and §17.29 went into one commit and release 1.2.0 (tag v1.2.0), built
 from a clean clone with `make-release.sh`, so installed copies update to it. The platform monitors (driver mode)
 haven't been tried in the headset yet.
+
+### 17.31 Settings in the headset, a pause panel with Back to the start menu, and Setup picks the newest (2026-12-19)
+
+The owner: "when you download a previous version, instead of just installing that version first, it can see if theres
+a new build and then install that one instead. as well as having a new ui. i want to have a settings button in the vr
+mode, to be able to change any paramiters from there as well as having a back to menu button while in the train, then
+being able to change trains or routes."
+- **Settings** (`VrSettings.cs`): every headset setting in one list, which is both what `vr.cfg` holds and the rows of
+  a Settings page on the panel: player size, walking speed, turning (smooth or 15/30/45/90°), scenery distance,
+  platform monitors, frame times, the desktop window's picture rate, anti-aliasing and headset graphics (both from the
+  next start), and Setup's "check for updates" (`update.cfg`). Each row has < and >; each change is saved at once.
+  The start menu has a Settings button. New keys: `stats`, `mirror`, `msaa` (the command line still wins for its
+  run). **Bug fixed on the way:** saving wrote only five keys, so changing the player size in the headset dropped
+  `platformMonitors=false`; saving now writes them all and keeps lines it doesn't know. The platform monitors are
+  now built even when off, so turning them on in the train works.
+- **Pause panel**: the left controller's ≡ button (unused until now; on Vive wands it's also the Y-button job) pauses
+  the game (OpenBVE's own pause) and draws the panel over the cab, dimmed, in each eye after the scene
+  (`VrMenu.DrawOverEye`, its own matrices with -1..1 depth, the game's GL state put back). While it's up the hands
+  don't work the cab. Resume (or ≡ again), Settings, Back to the start menu, Quit; the last two need a second pull
+  within 4 s.
+- **Back to the start menu**: OpenBVE can't unload a route and train and load another in the same run, so the game
+  starts itself again with `/vr=1 /vrmenu=1 /vrwaitpid=<its id>` (plus `/vrgraphics`, `/vrmsaa`, `/vrmirror`,
+  `/vrstats`, window size, if given) and quits. The new run waits (up to 30 s) for the old one to close before it
+  opens the headset. The start menu shows the last train, route and mode chosen, ready to change.
+- **Setup** (`installers/vr/Setup.cs`): a new look, a wizard with a dark side bar listing the steps (Welcome, Trains and
+  routes, Install, Done) and flat buttons; the update window matches. When its window opens, a downloaded Setup asks
+  GitHub for the newest release (8 s). If that is newer than itself, the Welcome page says so and offers it, chosen
+  by default (or "this download"). Install then downloads and unpacks it and starts its Setup with `/handoff` and
+  what was chosen, which installs at once. If the download fails it offers this download instead. `/silent … /latest`
+  does the same without windows. `OPENBVEVR_FEED` stands in for GitHub in tests. This works from the first release
+  that has it: a 1.2.0 Setup downloaded later still installs 1.2.0, then the shortcut's update check brings it up to
+  date.
+- Also: `/vrmenupreview` writes the -settings and -pause pages too, and no longer hangs after writing (a background
+  thread kept the process open; `Environment.Exit`).
+- Self-test (every run): "every setting on the settings page steps both ways and stays in range", "saving the
+  settings keeps every one ... and a line it doesn't know", "the menu button's pause panel pauses the game",
+  "Settings from the pause panel: the player size's > makes it 95%, Done goes back", "Back to the start menu asks
+  twice, then starts the game again at the menu" (noted, not started), "Resume closes the panel and the game goes
+  on". It puts `vr.cfg` back afterwards.
+- Runs: the R142 on Lexington (driver): all passed. Setup: a 1.2.9 Setup given a feed with a 1.3.0 zip, `/silent
+  /latest`: 1.3.0 was installed by 1.3.0's own Setup (`version.txt` 1.3.0). The new window was looked at with a 1.4.0
+  feed (the offer shown). The windowed hand-over wasn't run end to end: it would replace the Start menu shortcuts.
+  Not yet tried in the headset: the panel over the cab, the ≡ button, the restart.

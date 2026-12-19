@@ -18,8 +18,12 @@ PLAY
   SteamVR (Index, Vive, Pico, and any headset through SteamVR): SteamVR > Settings > OpenXR > Set SteamVR as OpenXR runtime.
   Virtual Desktop: in the Streamer, OpenXR runtime: VDXR.  Windows Mixed Reality: the Mixed Reality Portal does it.
 - Start "OpenBVE VR" and put the headset on. Pick a train, a route, Driver or Conductor, and Start.
+- In the train, the menu button on the left controller pauses: Resume, Settings, Back to the start menu (to change
+  the train or the route), Quit. Settings is on the start menu too.
 
 UPDATES
+- Setup.exe itself checks GitHub first: if a newer version is out than the one you downloaded, it downloads and
+  installs that one instead (you can choose this download instead).
 - The OpenBVE VR shortcut checks GitHub for a newer version first and offers to install it (offline: it just starts).
 - Start menu > OpenBVE VR > Check for Updates checks on demand.
 

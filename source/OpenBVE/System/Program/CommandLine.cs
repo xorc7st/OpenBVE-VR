@@ -90,16 +90,28 @@ namespace OpenBve
 							if (NumberFormats.TryParseIntVb6(value, out int vrMsaa))
 							{
 								Graphics.VrRenderer.RequestedMsaa = vrMsaa;
+								Graphics.VrSettings.MsaaFromCommandLine = true;
 							}
 							break;
 						case "/vrmirror":
 							if (NumberFormats.TryParseIntVb6(value, out int vrMirror) && vrMirror >= 0)
 							{
 								Graphics.VrRenderer.MirrorEvery = vrMirror;
+								Graphics.VrSettings.MirrorFromCommandLine = true;
 							}
 							break;
 						case "/vrstats":
 							Graphics.VrRenderer.ShowStats = !(value.ToLowerInvariant() == "false" || value == "0");
+							Graphics.VrSettings.StatsFromCommandLine = true;
+							break;
+						case "/vrwaitpid":
+							// OpenBVE VR: "back to the start menu" starts a new game and quits; the new one waits here for the old
+							// one to close its headset session first (DESIGN §17.31)
+							if (NumberFormats.TryParseIntVb6(value, out int waitPid))
+							{
+								try { System.Diagnostics.Process.GetProcessById(waitPid).WaitForExit(30000); }
+								catch (System.ArgumentException) { } // already gone
+							}
 							break;
 						case "/glmenu":
 							if (value.ToLowerInvariant() == "true" || value.ToLowerInvariant() == "1")

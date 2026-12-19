@@ -117,7 +117,8 @@ namespace OpenBve.Graphics
 		{
 			Reset();
 			ReadSetting();
-			if (!Enabled || VrConductor.Requested || train?.Cars == null || train.Cars.Length == 0) return;
+			// built even when turned off: the settings page can turn them on in the train (DESIGN §17.31)
+			if (VrConductor.Requested || train?.Cars == null || train.Cars.Length == 0) return;
 			if (!VrRenderer.Requested && !VrSelfTest.Requested) return;
 			RouteStation[] stations = Program.CurrentRoute?.Stations;
 			if (stations == null) return;
@@ -310,7 +311,7 @@ namespace OpenBve.Graphics
 			foreach (Monitor m in Monitors)
 			{
 				double d = (m.Position - head).Norm();
-				bool show = d < ShowReach;
+				bool show = Enabled && d < ShowReach;
 				if (show != m.Shown)
 				{
 					if (show) r.VisibleObjects.ShowObject(m.State, ObjectType.Dynamic);
@@ -327,6 +328,7 @@ namespace OpenBve.Graphics
 					if (c.Screen != null) c.Screen.LastAccess = Environment.TickCount;
 				}
 			}
+			if (!Enabled) return; // turned off on the settings page: no pictures, no look logged
 			Procedure(head, look, dt);
 			statsTime += dt;
 			if (statsTime >= 10.0)
@@ -509,7 +511,7 @@ namespace OpenBve.Graphics
 		/// <summary>A CLOSE was pressed (VrDoorPanel): logged once a stop if the platform hasn't been looked at.</summary>
 		internal static void OnClose()
 		{
-			if (StopStation < 0 || Seen || closeLogged) return;
+			if (!Enabled || StopStation < 0 || Seen || closeLogged) return;
 			closeLogged = true;
 			Missed++;
 			Log("the doors were closed without a look at the platform monitors.");
