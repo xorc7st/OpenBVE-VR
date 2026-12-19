@@ -328,6 +328,9 @@ namespace OpenBve.Graphics
 			renderer.VrOneSpace = oneSpace;
 			try
 			{
+				// the platform CCTV monitors (OPTO, DESIGN §17.28): one camera's picture now and then, before the eyes
+				HeadInWorld(out Vector3 monitorHead, out _, out Vector3 monitorBack);
+				VrPlatformMonitor.Update(renderer, monitorHead, -monitorBack, realTimeElapsed);
 				for (int eye = 0; eye < 2; eye++)
 				{
 					long eyeStart = Ticks;
@@ -707,16 +710,39 @@ namespace OpenBve.Graphics
 				global::TrainManager.Car.CarBase.VrNearCar = -1;
 				return;
 			}
-			global::TrainManager.Car.CarBase car = train.Cars[train.CameraCar];
+			// the car your head is in, not the camera's car: seated, the stick moves the view with no walls and the camera's
+			// car stays the driver's, so the far car you'd moved to lost its panels, buttons and end doors (DESIGN §17.29)
+			int near = CarAt(train, head);
+			global::TrainManager.Car.CarBase car = train.Cars[near];
 			Vector3 local = VrWalk.ToCar(car, head);
 			double half = 0.5 * (car.Width > 0.5 ? car.Width : 2.7);
 			bool headOut = Math.Abs(local.X) > half - 0.05;
-			global::TrainManager.Car.CarBase.VrNearCar = train.CameraCar;
-			global::TrainManager.Car.CarBase.VrCarReach = headOut || VrConductor.Active ? int.MaxValue : NearCarReach;
+			global::TrainManager.Car.CarBase.VrNearCar = near;
+			global::TrainManager.Car.CarBase.VrCarReach = headOut || VrConductor.Active || VrPlatformMonitor.WholeTrain(head) ? int.MaxValue : NearCarReach;
 			global::TrainManager.Car.CarBase.VrDetailReach = DetailReach;
 			double length = car.Length > 1.0 ? car.Length : 20.0;
-			int next = local.Z > 0.5 * length - DetailEnd ? train.CameraCar - 1 : local.Z < -0.5 * length + DetailEnd ? train.CameraCar + 1 : -1;
+			int next = local.Z > 0.5 * length - DetailEnd ? near - 1 : local.Z < -0.5 * length + DetailEnd ? near + 1 : -1;
 			global::TrainManager.Car.CarBase.VrDetailExtra = next >= 0 && next < train.Cars.Length ? next : -1;
+		}
+
+		/// <summary>The car whose body the point is in (along the train), or the nearest one; the camera's car if none
+		/// is near.</summary>
+		internal static int CarAt(global::TrainManager.Trains.TrainBase train, Vector3 point)
+		{
+			int best = train.CameraCar;
+			double bestPast = double.MaxValue;
+			for (int i = 0; i < train.Cars.Length; i++)
+			{
+				global::TrainManager.Car.CarBase c = train.Cars[i];
+				Vector3 local = VrWalk.ToCar(c, point);
+				double past = Math.Abs(local.Z) - 0.5 * (c.Length > 1.0 ? c.Length : 20.0);
+				if (past < bestPast)
+				{
+					bestPast = past;
+					best = i;
+				}
+			}
+			return bestPast < 5.0 ? best : train.CameraCar;
 		}
 
 		/// <summary>OpenBVE starts a 3D cab in its look-ahead view, which turns the camera towards the track ahead and smooths

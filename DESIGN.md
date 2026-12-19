@@ -70,6 +70,7 @@ source/OpenBVE/Graphics/   the game side
   VrKeySwitch.cs           the modelled key switch put on every keyhole (the panels' own are mostly photos)
   VrConductor.cs           conductor mode (AI drives; post in car 5; buzzer signals)
   VrWindow.cs, VrZebra.cs  side windows you pull down; pointing at the conductor's boards
+  VrPlatformMonitor.cs     OPTO: platform CCTV monitors at every station, live pictures from platform cameras
   VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
   VrCord.cs                pull-cord horn (R32)
   VrMenu.cs                the start menu in the headset
@@ -107,6 +108,9 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 | Every major headset (log §17.23): bindings for Index, Vive, WMR, Reverb G2, Cosmos, Focus 3, Pico 4; Direct3D 11 hand-over for runtimes without OpenGL; canted-eye culling | built; both paths work on the Quest 2 (D3D 70.6 fps); **not tried on other headsets** |
 | Conductor mode and two door panels on every train (log §17.25): R142A, Apex, R211A, the three R32s and the R62a; the R211A's built-in sash lifted out and pulled down; the key no longer pulls out by itself on a moving train | built and self-tested, **waiting for a headset retest** |
 | A modelled key switch on every keyhole (log §17.26): escutcheon, rosette with the 3 positions, barrel that turns with the key | built and self-tested, **waiting for a headset retest** |
+| OPTO platform CCTV monitors (log §17.28): a pair on a post at every station, live pictures from two platform cameras along the train; looking at them before CLOSE is logged | built and self-tested, **not tried in the headset** |
+| Conductor mode now goes to the post on any train and route (log §17.28: the conductor's panel in a far car was left out as a small part) | fixed; **tried in the headset** (R142, (4) to Flatbush, 2026-12-18): at the post from the start |
+| The car you're in is drawn in full however you got there, and end doors show in every car (log §17.29: the R142 conductor run, nothing in car 5 worked) | fixed; **tried in the headset** (2026-12-18): walked between cars 4 and 5, the conductor's OPEN, PARTIAL CLOSE and CLOSE work |
 | Latest batch (log §17.22): fixed door groups (left column cars 1–5, right column 6–10), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
@@ -117,7 +121,8 @@ Test routes: copies of Lexington Ave (4), the A to Coney Island, the 6 (Pelham B
 with zebra boards at the conductor's window, named `… VR.csv`. Routes aren't in this repo; the board positions are in log §17.14 and §17.21.
 
 **Known issues**
-- R211A self-test: walking back stops in car 0 (z −8.16). Its cab model blocks the walk map at the back wall.
+- R211A self-test: walking back stops in car 0 (z −8.16). Its cars are 15.54 m apart in its own config but about
+  18.3 m long as modelled, so the bodies overlap by nearly 3 m and the end doors land inside the next car (log §17.28).
 - Windows: only the R142 family's and the R211A's right-hand sash move. The R211A's left window, the R32s' and the
   R62a's are see-through photos on the wall with no sash to move; you lean out through them all the same.
 - The R32's door panel isn't labelled in its photo: its buttons are read as the R62a's labelled panel (above the key
@@ -248,7 +253,8 @@ In rough order (log §17.1 has the full step table):
 4. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
 5. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
 6. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn is done).
-7. **Step 15**: OPTO (one-person operation).
+7. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
+   log's `platform monitors: n picture(s) in 10 s, x ms each` gives their cost) and the owner's word on the procedure.
 8. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
 
 Open questions for the owner are in log §21 (SMEE brake positions, deadman type, TOD functions, B Division lines).

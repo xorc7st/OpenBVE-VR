@@ -795,6 +795,11 @@ namespace TrainManager.Car
 						if (Math.Abs(fx) > half - 0.2 && nx * Math.Sign(fx) > 0.5) facesOut = true;
 					}
 					bool inside = min.X > -(half + 0.06) && max.X < half + 0.06 && min.Y > 0.9 && max.Y < top - 0.05;
+					// the end doors (a tall part at either end of the body): through a train's end-door windows you see
+					// down several cars, and left out they'd show a hole (the owner's R142 run, 2026-12-18; DESIGN §17.29)
+					double carHalf = 0.5 * (Length > 1.0 ? Length : 18.0);
+					bool endDoor = max.Y - min.Y > 1.4 && (max.Z > carHalf - 1.0 || min.Z < -carHalf + 1.0);
+					if (endDoor) inside = false;
 					// signs and lights (they switch: a state function) whatever their size; other small parts
 					if (inside && !facesOut && (e.StateFunction != null || area < 0.6))
 					{

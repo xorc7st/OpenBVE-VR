@@ -43,6 +43,177 @@ namespace OpenBve.Graphics
 				(VrKey.LockAngle * 180 / Math.PI).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + ").");
 		}
 
+		/// <summary>The platform CCTV monitors (OPTO, DESIGN §17.28): at every station; the start station's cameras draw a
+		/// picture with the platform and the train in it; looking at the monitors counts, a CLOSE without a look is logged.</summary>
+		private static void MonitorChecks(TrainBase train)
+		{
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			int stops = 0;
+			foreach (var st in Program.CurrentRoute.Stations)
+			{
+				if (st != null && !st.Dummy && st.Stops != null && st.Stops.Length > 0 && st.PlayerStops() && (st.OpenLeftDoors || st.OpenRightDoors) && st.GetStopIndex(train) >= 0) stops++;
+			}
+			Check(VrPlatformMonitor.Stations == stops && stops > 0, "every station the train stops at has platform monitors (" + VrPlatformMonitor.Stations + " of " + stops + ", " + VrPlatformMonitor.Monitors.Count + " pair(s)).");
+			if (VrPlatformMonitor.Monitors.Count == 0) return;
+			NewRenderer r = Program.Renderer;
+			var cam = r.Camera;
+			Vector3 eye = cam.AbsolutePosition;
+			List<VrPlatformMonitor.Monitor> here = train.Station >= 0 ? VrPlatformMonitor.At(train.Station) : new List<VrPlatformMonitor.Monitor>();
+			if (here.Count == 0) here = VrPlatformMonitor.Monitors.OrderBy(x => (x.Position - eye).Norm()).Take(1).ToList();
+			VrPlatformMonitor.Monitor m = here.OrderBy(x => (x.Position - eye).Norm()).First();
+			Vector3 local = VrWalk.ToCar(train.Cars[train.DriverCar], m.Position) - train.Cars[train.DriverCar].Driver;
+			Log(string.Format(inv, "the start station's monitors ({0}, {1} side): {2:0.0} m from the driver's eye, {3:0.00} m ahead, {4:0.00} m out, {5:0.00} m up.",
+				Program.CurrentRoute.Stations[m.Station].Name, m.Side == 0 ? "left" : "right", (m.Position - eye).Norm(), local.Z, local.X, local.Y));
+			// the whole train is drawn while the monitors are live
+			global::TrainManager.Car.CarBase.VrTrainVisible = true;
+			global::TrainManager.Car.CarBase.VrNearCar = -1;
+			Program.TrainManager.UpdateTrainObjects(0.0, true);
+			VrPlatformMonitor.Update(r, eye, cam.AbsoluteDirection, 0.0); // shown
+			for (int k = 0; k < m.Cameras.Count; k++)
+			{
+				VrPlatformMonitor.Camera c = m.Cameras[k];
+				VrPlatformMonitor.Render(r, c);
+				byte[] p = VrPlatformMonitor.Pixels(c);
+				double sum = 0.0, sum2 = 0.0;
+				int n = p.Length / 4;
+				for (int i = 0; i < n; i++)
+				{
+					double l = 0.114 * p[4 * i] + 0.587 * p[4 * i + 1] + 0.299 * p[4 * i + 2];
+					sum += l;
+					sum2 += l * l;
+				}
+				double mean = sum / n, sd = Math.Sqrt(Math.Max(0.0, sum2 / n - mean * mean));
+				SavePicture("monitor-camera-" + k, p, VrPlatformMonitor.PictureWidth, VrPlatformMonitor.PictureHeight);
+				Check(sd > 12.0, string.Format(inv, "platform camera {0} draws a picture (mean {1:0}, contrast {2:0}).", k + 1, mean, sd));
+			}
+			// pictures: the monitors from the driver's seat, from the cab's side window on the platform's side, and close up
+			LibRender2.Cameras.CameraAlignment was = cam.Alignment;
+			var dc = train.Cars[train.DriverCar];
+			double halfW = 0.5 * (dc.Width > 0.5 ? dc.Width : 2.7);
+			for (int v = 0; v < 2; v++)
+			{
+				// the window: leaning out of the cab's side window on the platform's side, standing (as an OPTO T/O does)
+				Vector3 offset = v == 0 ? Vector3.Zero : new Vector3((m.Side == 0 ? -1.0 : 1.0) * (halfW + 0.12) - dc.Driver.X, 0.35, -0.4);
+				Vector3 rel = local - offset;
+				cam.Alignment = new LibRender2.Cameras.CameraAlignment(offset, Math.Atan2(rel.X, rel.Z), Math.Atan2(rel.Y, Math.Sqrt(rel.X * rel.X + rel.Z * rel.Z)), 0.0, 0.0, cam.Alignment.Zoom);
+				World.UpdateAbsoluteCamera(0.0);
+				Program.TrainManager.UpdateTrainObjects(0.0, true);
+				Snapshot(v == 0 ? "monitor-from-seat" : "monitor-from-window", true);
+			}
+			cam.Alignment = was;
+			World.UpdateAbsoluteCamera(0.0);
+			Vector3 pos = cam.AbsolutePosition, dir = cam.AbsoluteDirection, up = cam.AbsoluteUp, side = cam.AbsoluteSide;
+			Vector3 near = m.Position + m.Facing * 1.1;
+			cam.SetEyePose(near, -m.Facing, m.Up, VrPlatformMonitor.SideOf(-m.Facing, m.Up));
+			Snapshot("monitor-close", true);
+			cam.SetEyePose(pos, dir, up, side);
+			World.UpdateAbsoluteCamera(0.0);
+			// the procedure: a CLOSE without a look is logged; looking at the monitors counts
+			VrPlatformMonitor.FakeHead = eye;
+			VrPlatformMonitor.FakeLook = -(m.Position - eye); // looking away
+			for (int i = 0; i < 4; i++) VrPlatformMonitor.Update(r, eye, cam.AbsoluteDirection, 0.25);
+			int missed = VrPlatformMonitor.Missed;
+			VrPlatformMonitor.OnClose();
+			Check(VrPlatformMonitor.StopStation >= 0 && VrPlatformMonitor.Missed == missed + 1 && !VrPlatformMonitor.Seen, "a CLOSE without a look at the platform monitors is logged (" + (VrPlatformMonitor.Missed - missed) + ").");
+			VrPlatformMonitor.FakeLook = m.Position - eye;
+			for (int i = 0; i < 4; i++) VrPlatformMonitor.Update(r, eye, cam.AbsoluteDirection, 0.15);
+			Check(VrPlatformMonitor.Seen, "looking at the platform monitors for a moment counts as looking at the platform.");
+			VrPlatformMonitor.FakeHead = null;
+			VrPlatformMonitor.FakeLook = null;
+		}
+
+		/// <summary>Seated, the stick moves the view with no walls and the camera's car stays the driver's: the owner moved
+		/// to the conductor's car that way, and it stayed a far car, its panels and buttons left out (DESIGN §17.29). The
+		/// car drawn in full is the one the head is in.</summary>
+		private static void NearCarCheck(TrainBase train)
+		{
+			int far = VrConductor.Car, keep = train.CameraCar;
+			Vector3 head = VrWalk.FromCar(train.Cars[far], new Vector3(0.0, 1.7, 0.0));
+			train.CameraCar = train.DriverCar;
+			VrRenderer.NearCars(true, head);
+			int near = CarBase.VrNearCar;
+			train.CameraCar = keep;
+			VrRenderer.NearCars(true, Program.Renderer.Camera.AbsolutePosition);
+			Check(near == far, "the head in car " + far + " with the camera's car still the driver's (seated, moved with the stick): car " + near + " is drawn in full.");
+		}
+
+		/// <summary>The end doors (tall parts at either end of a car's body) are never left out of a far car: through the
+		/// end-door windows you see down the train (the owner's R142 run, DESIGN §17.29).</summary>
+		private static void EndDoorCheck(TrainBase train)
+		{
+			int near = CarBase.VrNearCar < 0 ? train.CameraCar : CarBase.VrNearCar, far = -1;
+			for (int i = 0; i < train.Cars.Length; i++)
+			{
+				if (i != train.DriverCar && (far < 0 || Math.Abs(i - near) > Math.Abs(far - near))) far = i;
+			}
+			if (far < 0 || !train.Cars[far].CarSections.TryGetValue(CarSectionType.Exterior, out CarSection body) || body.Groups == null || body.Groups.Length == 0)
+			{
+				Log("no far car body to look at the end doors of.");
+				return;
+			}
+			CarBase car = train.Cars[far];
+			double carHalf = 0.5 * (car.Length > 1.0 ? car.Length : 18.0);
+			int doors = 0, hidden = 0, leftOut = 0;
+			foreach (AnimatedObject e in body.Groups[0].Elements ?? new AnimatedObject[0])
+			{
+				if (e?.States == null) continue;
+				if (e.VrDetailHidden) leftOut++;
+				ObjectState st = e.States.FirstOrDefault(o => o?.Prototype?.Mesh?.Vertices != null && o.Prototype.Mesh.Vertices.Length > 0);
+				if (st == null) continue;
+				double minY = double.MaxValue, maxY = double.MinValue, minZ = double.MaxValue, maxZ = double.MinValue;
+				foreach (VertexTemplate v in st.Prototype.Mesh.Vertices)
+				{
+					double y = v.Coordinates.Y + st.Translation.Row3.Y, z = v.Coordinates.Z + st.Translation.Row3.Z;
+					minY = Math.Min(minY, y); maxY = Math.Max(maxY, y); minZ = Math.Min(minZ, z); maxZ = Math.Max(maxZ, z);
+				}
+				if (maxY - minY > 1.4 && (maxZ > carHalf - 1.0 || minZ < -carHalf + 1.0) && maxZ - minZ < 0.6 * carHalf)
+				{
+					doors++;
+					if (e.VrDetailHidden) hidden++;
+				}
+			}
+			Check(hidden == 0, "the end doors of car " + far + " (" + Math.Abs(far - near) + " car(s) away) are drawn: " + doors + " tall part(s) at its ends, " + hidden + " left out (" + leftOut + " part(s) left out in all).");
+		}
+
+		/// <summary>The sound thread can still be loading a sound as the game quits and its plugins are unloaded: that once
+		/// crashed the game after a self-test had finished (DESIGN §17.28). A load then just fails.</summary>
+		private static void QuitSoundCheck()
+		{
+			var keep = Program.CurrentHost.Plugins;
+			bool ok = true;
+			try
+			{
+				Program.CurrentHost.Plugins = null;
+				ok = !Program.CurrentHost.LoadSound(System.IO.Path.Combine(Program.FileSystem.DataFolder, "VrKit"), out _);
+			}
+			catch (Exception)
+			{
+				ok = false;
+			}
+			finally
+			{
+				Program.CurrentHost.Plugins = keep;
+			}
+			Check(ok, "a sound loaded while the plugins are unloaded (the game quitting) fails quietly, no crash.");
+		}
+
+		private static void SavePicture(string name, byte[] bgraBottomUp, int w, int h)
+		{
+			using (var bitmap = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+			{
+				var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+				for (int y = 0; y < h; y++)
+				{
+					System.Runtime.InteropServices.Marshal.Copy(bgraBottomUp, (h - 1 - y) * w * 4, data.Scan0 + y * data.Stride, w * 4);
+				}
+				bitmap.UnlockBits(data);
+				string folder = System.IO.Path.Combine(Program.FileSystem.SettingsFolder, "VrSelfTest");
+				System.IO.Directory.CreateDirectory(folder);
+				bitmap.Save(System.IO.Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+			}
+			Log("picture " + name + " saved (" + w + "x" + h + ").");
+		}
+
 		private static bool RedAhead(TrainBase train)
 		{
 			int i = train.CurrentSectionIndex + 1;
@@ -99,6 +270,10 @@ namespace OpenBve.Graphics
 			{
 				case 0:
 					Log("start: " + (train == null ? "no train" : train.Cars.Length + " cars, driver car " + train.DriverCar) + ", camera " + Program.Renderer.Camera.CurrentMode + ".");
+					// as in the headset: the scenery is kept all round, behind the cab too (the platform cameras look back
+					// along the train, DESIGN §17.28)
+					Program.Renderer.LookAllAround = true;
+					Program.Renderer.UpdateViewingDistances(Program.CurrentRoute.CurrentBackground.BackgroundImageDistance);
 					try
 					{
 						failures += VrHands.SelfTest(Log);
@@ -464,6 +639,7 @@ namespace OpenBve.Graphics
 					return WindowStage(train, dt);
 				default:
 					VrCabTouch.FakeTip = null;
+					QuitSoundCheck();
 					Log("finished: " + (failures == 0 ? "all passed." : failures + " failure(s)."));
 					return true;
 			}
@@ -1073,6 +1249,7 @@ namespace OpenBve.Graphics
 						Check(VrKey.Setting == VrKey.Switch.On && Math.Abs(VrKey.Turn - VrKey.OnTurn) < 0.11 && VrKey.Switches >= 3,
 							string.Format(inv, "turned clockwise round through OFF, it snaps to ON ({0:0} degrees; {1} clicks so far).", VrKey.Turn * 180 / Math.PI, VrKey.Switches));
 						KeySwitchChecks();
+						MonitorChecks(train);
 						stageStep = 0;
 						Next(48);
 					}
@@ -1173,6 +1350,9 @@ namespace OpenBve.Graphics
 		{
 			global::TrainManager.Car.CarBase.VrTrainVisible = true;
 			var cam = Program.Renderer.Camera;
+			// which cars are drawn, and in how much detail, as the headset has it each frame (from where the view is: at the
+			// start the driver's seat, far from the conductor's car; DESIGN §17.28)
+			VrRenderer.NearCars(true, cam.AbsolutePosition);
 			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
 			VrKey.Update(null, null, cam.AbsolutePosition, cam.AbsoluteSide, -cam.AbsoluteDirection, cam.AbsoluteUp, 1.0);
 			bool placed = VrConductor.Update(train, cam, 1.0, true, dt);
@@ -1204,6 +1384,7 @@ namespace OpenBve.Graphics
 					if (placed)
 					{
 						Check(train.CameraCar == VrConductor.Car && !VrWalk.Seated, "standing at the post in car " + train.CameraCar + ".");
+						NearCarCheck(train);
 						Next(61);
 					}
 					else if (t > 5.0)
@@ -1214,6 +1395,7 @@ namespace OpenBve.Graphics
 					return false;
 				case 61:
 					if (t < 0.6) return false;
+					EndDoorCheck(train);
 					Snapshot("conductor-post", true);
 					// what a frame costs at the post: every car shown (you look down the train), the near ones in full
 					VrRenderer.NearCars(true, cam.AbsolutePosition);

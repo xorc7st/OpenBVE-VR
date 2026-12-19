@@ -1926,3 +1926,82 @@ The owner: "commit and release latest build". Everything from §17.22 to §17.26
   the user's own R142.
 - Checked before publishing: the zip installed with `Setup.exe /silent ... /noshortcuts` (version.txt 1.1.0, the
   R142's photo copied in), then the driver self-test from the installed folder with the R32 Phase I on the A: all passed, both key switches faced with their photos.
+
+### 17.28 OPTO: platform CCTV monitors; the conductor's post at the start (2026-12-18)
+
+The owner: "ok we need to start cooking up something hard. think of things we still need to add to the program and do
+it". Picked: step 15 (OPTO), the conductor-post bug from the R211A run on the D, and a look at the R211A walk-back.
+- **OPTO.** In driver mode you already work the doors yourself from the cab's door panel, as a one-person (OPTO) T/O
+  does; what was missing is the platform view. `VrPlatformMonitor.cs`: at load, for every station the player's train
+  stops at, on each side its doors open, a pair of CCTV monitors on a post at the platform edge, 4 m ahead of the stop
+  point and 0.5 m out from the car's side, the screens' middle 0.45 m above the cab's eye, turned 22 degrees in towards
+  the track. Each screen shows a platform camera looking back along the train's side at door height: the first from
+  beside the cab end (the front half of the train), the second from half way down (the back half). Placed from the
+  route's own stop point and the train's length and width; no route file is changed, so every route gets them.
+- **The pictures** are the game's own view from each camera: `NewRenderer.RenderScene` into a 320x240 texture of its
+  own, with the same settings as a headset eye (one space, reversed depth, culled to the camera's view), redrawn one
+  camera at a time every 6th frame while the train is under 15 km/h, the monitors within 70 m and in front of you.
+  Each camera has two pictures (one drawn while the other shows), as a screen can't show the picture being drawn
+  into. The screen is an ordinary world object (a CSV written to the temp folder) whose texture's OpenGL name is the
+  camera's picture. See-through things (lamp light cones) left the picture partly transparent, so the screen showed
+  its black housing through them: the picture's alpha is set to 1 after it's drawn. The game logs every 10 s how many
+  pictures it drew and their CPU time each (`VR: platform monitors: n picture(s) in 10 s, x ms each`).
+- **The procedure** (log only, like the zebra board): looking at the monitors (within 12 degrees, 40 m, for 0.4 s)
+  or leaning out of the cab window on the platform side looking back along the train counts as looking at the
+  platform; the first CLOSE at a stop without a look is logged ("the doors were closed without a look at the platform
+  monitors"). On the R142 the left front of the cab is solid: left-side monitors are seen by leaning out of the side
+  window, as a real OPTO T/O does; right-side ones are in view from the seat through the front window.
+- `vr.cfg`: `platformMonitors=false` turns them off. Driver mode only.
+- **The conductor's post at the start** (the R211A on the D, from the menu: the view stayed in the driver's seat).
+  Since the frame-rate cuts of §17.22, cars far from you leave out their small parts, and the conductor's panel copy in
+  car 5 is small: left out, it was never placed in the world, so the post (found from its keyhole) was never found.
+  The self-test showed every car in full, so it didn't catch it. Now parts the kit adds (`VrCabKit.AddTo`: panel
+  copies, key switches, lifted buttons) are never left out, the conductor self-test draws the cars as the headset does
+  each frame (`VrRenderer.NearCars` from where the view is), and if the view still can't go to the post after 4 s the
+  log says why ("can't go to the post yet: ...").
+- **The R211A walk-back** stays: its cars are 15.54 m apart in its own config but about 18.3 m long as modelled, so
+  neighbouring bodies overlap by nearly 3 m and the end doors land inside the next car. Fixing it would mean changing
+  the train's car spacing.
+- **A crash on quitting** (seen after a self-test had passed): the sound thread can still be loading a sound as the
+  game quits and unloads its plugins, and `Host.LoadSound` read the plugin list after it was gone. It now takes its own
+  copy of the list and fails quietly without one (a small upstream change, marked). Self-test: "a sound loaded while
+  the plugins are unloaded (the game quitting) fails quietly, no crash".
+- Self-test: "every station the train stops at has platform monitors", "platform camera 1/2 draws a picture" (the
+  picture's contrast), "a CLOSE without a look at the platform monitors is logged", "looking at the platform monitors
+  for a moment counts", with pictures monitor-camera-0/1, monitor-from-seat, monitor-from-window, monitor-close. The
+  self-test now keeps the scenery all round from the start, as the headset does (the cameras look back along the
+  train). Runs: the R142 on Lexington (driver): all passed, 28 stations
+  with monitors; the R32 Phase II (1989-1994) on the shuttle VR copy (driver): all passed, 5 stations, the pair in
+  plain view from the seat through the front window; the R211A on the D (conductor): at the post (its one failure: the
+  D has no zebra boards for it), and with the fix taken out the same run fails "never got to the post" and logs
+  "the conductor's panel in car 5 isn't placed in the world yet (that car shows NotVisible)"; the R142 on Lexington VR
+  (conductor): all passed, no crash on quitting. Not re-run after this batch: the other trains' driver tests.
+
+### 17.29 Conductor mode on the R142: the far car's panels, buttons and end doors (2026-12-18)
+
+The owner, in the headset (installed 1.1.0, the R142 on the (4) to Flatbush, conductor): "When going into conductor
+mode, it doesnt spawn you in the 5th car, and when moving towards the 5th car, doors between other cars arnt being
+rendered. when in the 5th car, none of the interactable objects are able to be used."
+- **Not at the post at the start**: the bug fixed in §17.28 (the conductor's panel copy in a far car was left out as a
+  small part, so the post was never found); 1.1.0 didn't have that fix.
+- **Nothing in car 5 worked.** The view stayed seated in the driver's car, and seated, the left stick moves the view
+  with no walls (it's for lining up with the cab): the owner moved about 80 m back that way, and the camera's car stayed
+  car 0. The cars drawn in full detail (§17.22) went by the camera's car, so car 4, five cars from it, kept its
+  panels, buttons and keyhole left out, and with them unplaced nothing could be pressed or keyed. Now the car drawn
+  in full is the one the head is in (`VrRenderer.CarAt`, whichever way you got there), and parts the kit adds are never
+  left out (§17.28).
+- **The end doors vanished.** The far-car cut (§17.22) took any part inside the body narrower than the car for
+  furniture, and the end doors are just that; through the end-door windows you look down the train and saw holes.
+  A tall part (over 1.4 m) at either end of the body is now never left out (`CarBase.LeaveOut`, a marked change).
+- Self-test (conductor): "the head in car n with the camera's car still the driver's ...: car n is drawn in full",
+  "the end doors of car n (k car(s) away) are drawn". Runs: the R142 on the (4) to Flatbush (conductor): all passed, at
+  the post in car 4, car 9's end doors drawn (8 tall parts at its ends, none left out); the R142 on Lexington (driver):
+  all passed, the same frame cost from the seat (648 draw calls) as before.
+
+### 17.30 Release 1.2.0 (2026-12-18)
+
+The owner tried §17.28-29 in the headset (the R142 on the (4) to Flatbush, conductor, the dev build): the view
+started at the post in car 4; walking between cars 4 and 5 and the conductor's right OPEN, PARTIAL CLOSE and CLOSE
+all worked. Then: "push the release". §17.28 and §17.29 went into one commit and release 1.2.0 (tag v1.2.0), built
+from a clean clone with `make-release.sh`, so installed copies update to it. The platform monitors (driver mode)
+haven't been tried in the headset yet.

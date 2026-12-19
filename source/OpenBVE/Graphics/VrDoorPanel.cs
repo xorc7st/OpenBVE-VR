@@ -401,6 +401,7 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: doors: " + name + " CLOSE ignored: this train's doors close by themselves.");
 				return;
 			}
+			if (!VrConductor.Active) VrPlatformMonitor.OnClose(); // the OPTO T/O looks at the platform first (log only)
 			CarBase from = train.Cars[panelCar];
 			Vector3 place = at ?? from.Driver;
 			bool talking = announceSource != null && announceSource.IsPlaying() || chimeIn >= 0.0;

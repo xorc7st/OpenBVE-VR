@@ -98,6 +98,8 @@ namespace OpenBve.Graphics
 		private static bool pressing;
 		private static double pressTime, sinceRelease = -1.0;
 		private static bool postPending;
+		private static double waitingFor;
+		private static bool waitLogged;
 		/// <summary>Frames left to check where the view landed after going to the post, and where it should be (car frame).</summary>
 		private static int postCheck;
 		private static double postX, postZ;
@@ -187,6 +189,8 @@ namespace OpenBve.Graphics
 			keyModel = File.Exists(own) ? own : shared;
 			Configured = true;
 			postPending = Requested;
+			waitingFor = 0.0;
+			waitLogged = false;
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: conductor's cab in car {0}{1}: {2} door panel(s); T/O signal {3} buzz(es); conductor mode {4}.",
 				car, Mirrored ? " (mirrored: it runs reversed)" : "", Panels.Count, SignalCount, Requested ? "on" : "off (/vrrole=conductor to use it)"));
 		}
@@ -333,6 +337,8 @@ namespace OpenBve.Graphics
 		internal static void RequestPost()
 		{
 			postPending = true;
+			waitingFor = 0.0;
+			waitLogged = false;
 		}
 
 		/// <summary>Once a frame. True if the view was moved to the post (the caller re-centres the headset).</summary>
@@ -367,6 +373,23 @@ namespace OpenBve.Graphics
 				postPending = false;
 				postCheck = 3;
 				moved = true;
+				waitingFor = 0.0;
+			}
+			else if (postPending)
+			{
+				// the view hasn't gone to the post: after a few seconds, say why once (the user's R211A run on the D,
+				// 2026-12-16, left no trace of it)
+				waitingFor += dt;
+				if (waitingFor > 4.0 && !waitLogged)
+				{
+					waitLogged = true;
+					string why = !inGame
+						? "the view isn't the cab view (interface " + Program.Renderer.CurrentInterface + ", camera " + Program.Renderer.Camera.CurrentMode + ")"
+						: !Keyhole(train, out _, out _, out _)
+							? "the conductor's panel in car " + (Car + 1) + " isn't placed in the world yet (that car shows " + (Car >= 0 && Car < train.Cars.Length ? train.Cars[Car].CurrentCarSection.ToString() : "?") + ")"
+							: "the post couldn't be found from the panel's keyhole";
+					Log("can't go to the post yet: " + why + ".");
+				}
 			}
 			Signals(train, dt);
 			return moved;

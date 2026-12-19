@@ -265,22 +265,28 @@ namespace OpenBve {
 		/// <param name="sound">Receives the sound.</param>
 		/// <returns>Whether loading the sound was successful.</returns>
 		public override bool LoadSound(string path, out Sound sound) {
+			// OpenBVE VR: the sound thread can still be loading as the game quits and the plugins are unloaded
+			ContentLoadingPlugin[] plugins = Program.CurrentHost.Plugins;
+			if (plugins == null) {
+				sound = null;
+				return false;
+			}
 			if (File.Exists(path) || Directory.Exists(path)) {
-				for (int i = 0; i < Program.CurrentHost.Plugins.Length; i++) {
-					if (Program.CurrentHost.Plugins[i].Sound != null) {
+				for (int i = 0; i < plugins.Length; i++) {
+					if (plugins[i].Sound != null) {
 						try {
-							if (Program.CurrentHost.Plugins[i].Sound.CanLoadSound(path)) {
+							if (plugins[i].Sound.CanLoadSound(path)) {
 								try {
-									if (Program.CurrentHost.Plugins[i].Sound.LoadSound(path, out sound)) {
+									if (plugins[i].Sound.LoadSound(path, out sound)) {
 										return true;
 									}
-									Interface.AddMessage(MessageType.Error, false, "Plugin " + Program.CurrentHost.Plugins[i].Title + " returned unsuccessfully at LoadSound for file " + path);
+									Interface.AddMessage(MessageType.Error, false, "Plugin " + plugins[i].Title + " returned unsuccessfully at LoadSound for file " + path);
 								} catch (Exception ex) {
-									Interface.AddMessage(MessageType.Error, false, "Plugin " + Program.CurrentHost.Plugins[i].Title + " raised the following exception at LoadSound:" + ex.Message);
+									Interface.AddMessage(MessageType.Error, false, "Plugin " + plugins[i].Title + " raised the following exception at LoadSound:" + ex.Message);
 								}
 							}
 						} catch (Exception ex) {
-							Interface.AddMessage(MessageType.Error, false, "Plugin " + Program.CurrentHost.Plugins[i].Title + " raised the following exception at CanLoadSound:" + ex.Message);
+							Interface.AddMessage(MessageType.Error, false, "Plugin " + plugins[i].Title + " raised the following exception at CanLoadSound:" + ex.Message);
 						}
 					}
 				}

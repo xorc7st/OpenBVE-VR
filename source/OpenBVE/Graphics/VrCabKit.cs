@@ -125,6 +125,7 @@ namespace OpenBve.Graphics
 			loadedFor = train;
 			global::TrainManager.Car.CarBase.VrOwnDoors = true; // each car's doors show its own state (half-train doors, partial close)
 			bool loaded = LoadKit(train);
+			VrPlatformMonitor.Build(train); // platform CCTV monitors at every station, driver mode (DESIGN §17.28)
 			// One body (§17.17): what of the driver car's body lies on the cab comes out of it, for every train; after the
 			// kit, so the parts it lifts out of the cab (windows, buttons) count as the cab. Both have to be in place, so it
 			// waits for the cab view if that isn't on yet.
@@ -546,6 +547,10 @@ namespace OpenBve.Graphics
 			{
 				AnimatedObject o = parts[i];
 				o.IsPartOfTrain = true;
+				// never left out of a far car as a small part (CarBase.LeaveOut): the conductor's panel copy in car 5 is
+				// small, and left out it was never placed, so the view never went to the post (the user's R211A run,
+				// 2026-12-16; DESIGN §17.28)
+				o.VrDetail = 2;
 				Program.CurrentHost.CreateDynamicObject(ref o.internalObject);
 				o.Initialize(o.StateFunction == null ? 0 : Math.Max(0, o.CurrentState), cab.Type, false);
 				elements[first + i] = o;
