@@ -48,10 +48,21 @@ namespace OpenBve.Graphics
 		private static void MonitorChecks(TrainBase train)
 		{
 			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
-			int stops = 0;
-			foreach (var st in Program.CurrentRoute.Stations)
+			int stops = 0, off = 0;
+			for (int si = 0; si < Program.CurrentRoute.Stations.Length; si++)
 			{
-				if (st != null && !st.Dummy && st.Stops != null && st.Stops.Length > 0 && st.PlayerStops() && (st.OpenLeftDoors || st.OpenRightDoors) && st.GetStopIndex(train) >= 0) stops++;
+				var st = Program.CurrentRoute.Stations[si];
+				if (st != null && !st.Dummy && st.Stops != null && st.Stops.Length > 0 && st.PlayerStops() && (st.OpenLeftDoors || st.OpenRightDoors) && st.GetStopIndex(train) >= 0)
+				{
+					// the route's VR file can turn a station's monitors off (DESIGN §17.33)
+					if (VrRouteFile.MonitorsOff(si)) off++;
+					else stops++;
+				}
+			}
+			if (off > 0)
+			{
+				Check(VrPlatformMonitor.TurnedOff == off && VrPlatformMonitor.Monitors.TrueForAll(mon => !VrRouteFile.MonitorsOff(mon.Station)),
+					"no platform monitors at the " + off + " station(s) the route's VR file turns them off at (" + VrPlatformMonitor.TurnedOff + " left out).");
 			}
 			Check(VrPlatformMonitor.Stations == stops && stops > 0, "every station the train stops at has platform monitors (" + VrPlatformMonitor.Stations + " of " + stops + ", " + VrPlatformMonitor.Monitors.Count + " pair(s)).");
 			if (VrPlatformMonitor.Monitors.Count == 0) return;
@@ -405,7 +416,8 @@ namespace OpenBve.Graphics
 						Check(bridge == null, "the Direct3D 11 bridge (for runtimes without OpenGL) hands over an eye the right way up" + (bridge == null ? "." : ": " + bridge));
 					}
 					// /vrrole=conductor: only the conductor's tests (the AI drives; the driver's tests are for a normal run)
-					Next(VrConductor.Requested ? 60 : 1);
+					// /vrrole=aiconductor: the AI conductor's tests (DESIGN-LOG §17.34; the cab's own are a plain driver run's)
+					Next(VrAiConductor.Requested ? 170 : VrConductor.Requested ? 60 : 1);
 					return false;
 				case 1:
 					// the train's vr.xml first: a <Tod> kit adds touch zones (step 11); give them a moment to be placed
@@ -736,6 +748,14 @@ namespace OpenBve.Graphics
 				case 78:
 				case 79:
 					return CordStage(train, dt);
+				case 170:
+				case 171:
+				case 172:
+				case 173:
+				case 174:
+				case 175:
+				case 176:
+					return AiConductorStage(train, dt);
 				case 80:
 				case 81:
 				case 82:
@@ -745,8 +765,28 @@ namespace OpenBve.Graphics
 				case 86:
 				case 87:
 					return WindowStage(train, dt);
+				case 200:
+				case 201:
+				case 202:
+				case 203:
+				case 204:
+				case 205:
+					return RouteStage(train, dt);
 				default:
 					VrCabTouch.FakeTip = null;
+					// the yellow reach board hangs within reach, in either role (DESIGN §17.33)
+					if (!boardChecked)
+					{
+						boardChecked = true;
+						ReachBoardHangCheck(train);
+					}
+					// the route's punch boxes, points and boards (its VR file), when it has any (driver mode)
+					if (!routeTested && VrRouteFile.Source != null && VrRouteButtons.Items.Count > 0 && !VrConductor.Requested)
+					{
+						routeTested = true;
+						Next(200);
+						return false;
+					}
 					SettingsChecks();
 					PauseChecks();
 					QuitSoundCheck();
@@ -1367,7 +1407,8 @@ namespace OpenBve.Graphics
 				}
 				default: // 48
 					HandOnLock(hole, inward, up, VrKey.OnTurn, 0.0, 0.0);
-					if (t < 0.3) return false;
+					// (a slow frame before this, as the monitor pictures make, can take t past 0.3 before the hand has let go)
+					if (t < 0.3 || (VrKey.Holder >= 0 && t < 2.0)) return false;
 					Check(VrKey.At == VrKey.Where.Lock && VrKey.Holder < 0 && VrKey.On, "let go, the key stays in, turned, the door panel on.");
 					VrKey.Fake = null;
 					PanelPicture(train, "doorpanel-key");
@@ -2217,6 +2258,428 @@ namespace OpenBve.Graphics
 			cam.Alignment = was;
 			train.CameraCar = wasCar;
 			World.UpdateAbsoluteCamera(0.0);
+		}
+
+		private static bool routeTested, boardChecked;
+		private static VrRouteButtons.Button routeReverse, routeNormal;
+		private static RouteManager2.Tracks.Switch routePoints;
+		private static int routeBranch, routePressesBefore, routeRefusedBefore, routePhase;
+		private static double routeT, routeMoved;
+
+		/// <summary>The reach board (DESIGN §17.33): it hangs in the car you're in, within an arm of where you stand.</summary>
+		private static void ReachBoardHangCheck(TrainBase train)
+		{
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			if (!VrReachBoard.Built)
+			{
+				Check(false, "the yellow reach board is in the cab (it wasn't built).");
+				return;
+			}
+			VrReachBoard.Fake = null;
+			VrReachBoard.Update(null, null, 0.0);
+			Vector3 eye = Program.Renderer.Camera.AbsolutePosition;
+			double d = (VrReachBoard.Grip - eye).Norm();
+			{
+				// from in front of it, in the car, a little above its middle
+				Vector3 middle = VrReachBoard.HangAt + VrReachBoard.HangAlong * (0.5 * VrReachBoard.Length - VrReachBoard.Handle);
+				Vector3 n = Vector3.Normalize(Vector3.Cross(VrReachBoard.HangAlong, VrReachBoard.HangWidth));
+				if (Vector3.Dot(n, new Vector3(-middle.X, 0, 0)) < 0.0) n = -n;
+				Vector3 from = middle + n * 0.9 + new Vector3(0, 0.35, 0);
+				View(train, VrReachBoard.Car, from, middle - from, VrConductor.Active ? "conductor-reach-board-hook" : "reach-board-hook");
+			}
+			Check(d < 1.2, "the yellow reach board hangs within reach: its handle " + d.ToString("0.00", inv) + " m from your eye, in car " + VrReachBoard.Car +
+			               (VrConductor.Active ? " (the conductor's)" : "") + ".");
+		}
+
+		/// <summary>The route's VR file: what was read, the punch box's buttons pushed by a fingertip and by the reach board,
+		/// a press refused with the train over the points, and the train taking the points it set (DESIGN §17.33).</summary>
+		private static bool RouteStage(TrainBase train, double dt)
+		{
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			var cam = Program.Renderer.Camera;
+			VrReachBoard.Update(null, null, dt);
+			VrRouteButtons.Update(null, cam.AbsolutePosition, dt);
+			switch (stage)
+			{
+				case 200:
+				{
+					Check(VrRouteFile.Problems.Count == 0, "the route's VR file " + System.IO.Path.GetFileName(VrRouteFile.Source) + " reads without problems" +
+					                                       (VrRouteFile.Problems.Count == 0 ? "." : ": " + string.Join("; ", VrRouteFile.Problems)));
+					Check(VrRouteFile.Points.Count > 0 && VrRouteFile.PointsFound == VrRouteFile.Points.Count,
+						"every <Points> is a switch of the route (" + VrRouteFile.PointsFound + " of " + VrRouteFile.Points.Count + ").");
+					Check(VrRouteButtons.Items.Count == VrRouteFile.Interactables.Count, "every interactable is placed (" + VrRouteButtons.Items.Count + " of " + VrRouteFile.Interactables.Count + ").");
+					int caps = 0, buttons = 0, onModel = 0, wantModel = 0;
+					double worst = 0.0;
+					foreach (var it in VrRouteButtons.Items)
+					{
+						foreach (var b in it.Buttons) { buttons++; if (b.Dark != null && (!b.Def.Lamp || b.Lit != null)) caps++; }
+						if (it.Def.At.Object.Length > 0)
+						{
+							wantModel++;
+							if (it.FromObject) onModel++;
+							// the file's numbers alone put it where the route put its model (RouteBuilder writes both)
+							var bare = new VrRouteFile.Place { Position = it.Def.At.Position, Rail = it.Def.At.Rail, X = it.Def.At.X, Y = it.Def.At.Y, Yaw = it.Def.At.Yaw };
+							if (it.FromObject && VrRouteFile.PlaceOf(bare, out Vector3 o2, out Vector3 x2, out _, out _, out _))
+							{
+								worst = Math.Max(worst, (o2 - it.O).Norm());
+								worst = Math.Max(worst, (x2 - it.X).Norm());
+							}
+						}
+					}
+					Check(caps == buttons && buttons > 0, "every route button has its cap (" + caps + " of " + buttons + ").");
+					Check(onModel == wantModel, "every interactable sits on its own model on the route (" + onModel + " of " + wantModel + ").");
+					if (onModel > 0) Check(worst < 0.05, "the VR file's place numbers agree with where the route put the model (" + (1000 * worst).ToString("0", inv) + " mm apart at most).");
+					// conductor's boards: the listed ones in, any found by file name at the same place out
+					var boards = Program.CurrentRoute.ConductorBoards;
+					int close = 0;
+					for (int i = 0; i < boards.Count; i++)
+						for (int j = i + 1; j < boards.Count; j++)
+							if ((boards[i].Position - boards[j].Position).Norm() < 2.0) close++;
+					if (VrRouteFile.Boards.Count > 0)
+					{
+						Check(VrRouteFile.BoardsAdded == VrRouteFile.Boards.Count && close == 0,
+							"the VR file's " + VrRouteFile.Boards.Count + " conductor's board(s) are in, none twice (" + VrRouteFile.BoardsDropped + " found by file name dropped as the same; " + boards.Count + " in all).");
+						// a listed board whose model the route places, and which is found by its file name, is the same board
+						int same = 0;
+						foreach (var b in VrRouteFile.Boards)
+							if (b.Object.Length > 0 && RouteManager2.ConductorBoard.IsBoardFile(b.Object) && Program.CurrentRoute.VrPlacedObjects.Exists(v => v.File == b.Object && Math.Abs(v.TrackPosition - b.Position) < 30.0)) same++;
+						if (same > 0) Check(VrRouteFile.BoardsDropped >= same, "the " + same + " listed board(s) the route also places by file name are counted once (" + VrRouteFile.BoardsDropped + " dropped).");
+					}
+					// the first button that sets points reverse, and one that sets the same points back
+					routeReverse = routeNormal = null;
+					foreach (var it in VrRouteButtons.Items)
+						foreach (var b in it.Buttons)
+							foreach (var a in b.Def.Actions)
+								if (a.Kind == VrRouteFile.ActionKind.SetPoints && a.Reverse && routeReverse == null) routeReverse = b;
+					if (routeReverse == null) { Log("no button sets points reverse: the press tests are skipped."); Next(99); return false; }
+					string pointsName = routeReverse.Def.Actions.Find(a => a.Kind == VrRouteFile.ActionKind.SetPoints && a.Reverse).Name;
+					foreach (var it in VrRouteButtons.Items)
+						foreach (var b in it.Buttons)
+							if (routeNormal == null && b.Def.Actions.Exists(a => a.Kind == VrRouteFile.ActionKind.SetPoints && !a.Reverse && string.Equals(a.Name, pointsName, StringComparison.OrdinalIgnoreCase))) routeNormal = b;
+					Guid g = VrRouteFile.FindSwitch(pointsName, null);
+					routePoints = g != Guid.Empty ? Program.CurrentRoute.Switches[g] : null;
+					if (routePoints == null) { Check(false, "points " + pointsName + " found."); Next(99); return false; }
+					routeBranch = VrRouteFile.RailFor(routePoints, true, VrRouteFile.PointsNamed(pointsName));
+					Log("points " + pointsName + " at " + routePoints.TrackPosition.ToString("0", inv) + " m, rail " + routePoints.ToeRail + ", branch rail " + routeBranch + ", set to rail " + routePoints.CurrentlySetTrack + "; pushing button " + routeReverse.Def.Label + " of " + routeReverse.Owner.Def.Name + ".");
+					// how far it is out of the cab window
+					var dc = train.Cars[train.DriverCar];
+					Vector3 local = VrWalk.ToCar(dc, routeReverse.Face);
+					double half = dc.Width > 0.5 ? 0.5 * dc.Width : 1.35;
+					Log("button " + routeReverse.Def.Label + " is " + (Math.Abs(local.X) - half).ToString("0.00", inv) + " m out from the cab's side (a hand reaches 0.75 m out of the window; the board 0.9 m more), " +
+					    local.Y.ToString("0.00", inv) + " m up, " + (local.Z - dc.Driver.Z).ToString("0.00", inv) + " m ahead of the driver's eye.");
+					View(train, train.DriverCar, OutOfWindow(dc, local), local - OutOfWindow(dc, local), "punchbox");
+					routePressesBefore = routeReverse.Presses;
+					routePhase = 0; routeT = 0.0;
+					Next(201);
+					return false;
+				}
+				case 201:
+					if (RoutePush(routeReverse, dt, false))
+					{
+						VrRouteButtons.FakeTip = null;
+						Check(routeReverse.Presses == routePressesBefore + 1, "a fingertip pushed in through button " + routeReverse.Def.Label + "'s face fires it once (" + (routeReverse.Presses - routePressesBefore) + ").");
+						Check(routePoints.CurrentlySetTrack == routeBranch, "it sets points " + routePoints.Name + " reverse (to rail " + routePoints.CurrentlySetTrack + ").");
+						if (routeReverse.Def.Lamp) Check(routeReverse.LampOn, "button " + routeReverse.Def.Label + "'s lamp is lit while its route is set.");
+						if (routeNormal != null && routeNormal.Def.Lamp) Check(!routeNormal.LampOn, "button " + routeNormal.Def.Label + "'s lamp is dark (its route isn't set).");
+						bool hasMessage = routeReverse.Def.Actions.Exists(a => a.Kind == VrRouteFile.ActionKind.Message);
+						if (hasMessage) Check(VrRouteButtons.SignShown && VrRouteButtons.LastSign.Length > 0, "its message shows over the box (\"" + VrRouteButtons.LastSign + "\").");
+						{
+							var dc = train.Cars[train.DriverCar];
+							Vector3 at = VrWalk.ToCar(dc, routeReverse.Face), eye = OutOfWindow(dc, at);
+							View(train, train.DriverCar, eye, at - eye, "punchbox-set");
+						}
+						if (routeNormal != null) { routePressesBefore = routeNormal.Presses; Next(202); }
+						else Next(203);
+					}
+					return false;
+				case 202:
+					if (RoutePush(routeNormal, dt, false))
+					{
+						VrRouteButtons.FakeTip = null;
+						Check(routeNormal.Presses == routePressesBefore + 1 && routePoints.CurrentlySetTrack == routePoints.ToeRail,
+							"button " + routeNormal.Def.Label + " sets points " + routePoints.Name + " back to normal (rail " + routePoints.CurrentlySetTrack + ").");
+						if (routeNormal.Def.Lamp) Check(routeNormal.LampOn && !routeReverse.LampOn, "now its lamp is lit and button " + routeReverse.Def.Label + "'s is dark.");
+						routePressesBefore = routeReverse.BoardPresses;
+						Next(203);
+					}
+					return false;
+				case 203:
+					if (RoutePush(routeReverse, dt, true))
+					{
+						VrReachBoard.Fake = null;
+						VrReachBoard.Update(null, null, dt);
+						Check(routeReverse.BoardPresses == routePressesBefore + 1, "the yellow reach board's far end pushes button " + routeReverse.Def.Label + " too (" + (routeReverse.BoardPresses - routePressesBefore) + ").");
+						Check(routePoints.CurrentlySetTrack == routeBranch, "points " + routePoints.Name + " are reverse again (rail " + routePoints.CurrentlySetTrack + ").");
+						Check(VrReachBoard.Holder < 0, "let go, the board is back on its hook.");
+						routeRefusedBefore = VrRouteButtons.Refused;
+						routeMoved = 0.0;
+						Next(204);
+					}
+					else if (routePhase == 1 && routeT > 0.2 && routeT < 0.2 + dt + 1e-6)
+					{
+						// a picture with the board in the hand, out of the cab window
+						var dc = train.Cars[train.DriverCar];
+						Vector3 grip = VrWalk.ToCar(dc, VrReachBoard.Grip);
+						Log("reach board: the fist " + (Math.Abs(grip.X) - (dc.Width > 0.5 ? 0.5 * dc.Width : 1.35)).ToString("0.00", inv) + " m out of the cab's side, " +
+						    (routeReverse.Face - VrReachBoard.Grip).Norm().ToString("0.00", inv) + " m from the button (more than a hand's 0.75 m).");
+						Vector3 at = VrWalk.ToCar(dc, routeReverse.Face), eye = OutOfWindow(dc, at) + new Vector3(0, 0.25, -0.35);
+						View(train, train.DriverCar, eye, at - eye, "reach-board");
+					}
+					return false;
+				case 204:
+					// on to the points: until a car stands over them, then the other button can't move them
+					if (Math.Abs(train.Cars[0].FrontAxle.Follower.TrackPosition - routePoints.TrackPosition) > 0.0 && train.Cars[0].FrontAxle.Follower.TrackPosition < routePoints.TrackPosition + 25.0)
+					{
+						MoveTrain(train, 2.0);
+						return false;
+					}
+					if (routeNormal == null) { Next(205); return false; }
+					if (RoutePush(routeNormal, dt, false))
+					{
+						VrRouteButtons.FakeTip = null;
+						Check(VrRouteButtons.Refused == routeRefusedBefore + 1 && routePoints.CurrentlySetTrack == routeBranch,
+							"with the train over points " + routePoints.Name + ", button " + routeNormal.Def.Label + " does nothing (" + VrRouteButtons.LastRefusal + "; still rail " + routePoints.CurrentlySetTrack + ").");
+						Check(VrRouteButtons.LastSign.StartsWith("Not set", StringComparison.Ordinal), "the sign over the box says why (\"" + VrRouteButtons.LastSign + "\").");
+						Next(205);
+					}
+					return false;
+				case 205:
+				{
+					// on past the points: every car takes the rail they were set to
+					double rearMost = double.MaxValue;
+					foreach (var c in train.Cars) rearMost = Math.Min(rearMost, Math.Min(c.RearAxle.Follower.TrackPosition, c.FrontAxle.Follower.TrackPosition));
+					if (rearMost < routePoints.TrackPosition + 30.0)
+					{
+						MoveTrain(train, 2.0);
+						return false;
+					}
+					int on = 0;
+					var tracks = new System.Text.StringBuilder();
+					foreach (var c in train.Cars)
+					{
+						if (c.FrontAxle.Follower.TrackIndex == routeBranch && c.RearAxle.Follower.TrackIndex == routeBranch) on++;
+						tracks.Append(c.FrontAxle.Follower.TrackIndex).Append(' ');
+					}
+					var front = train.Cars[0].FrontAxle.Follower;
+					Log("after the points: front axle at " + front.TrackPosition.ToString("0", inv) + " m on rail " + front.TrackIndex + ", world " + front.WorldPosition + "; cars' rails: " + tracks.ToString().Trim() + ".");
+					Check(on == train.Cars.Length, "the train runs onto rail " + routeBranch + " through points " + routePoints.Name + " set reverse (" + on + " of " + train.Cars.Length + " cars on it).");
+					{
+						var dc = train.Cars[train.DriverCar];
+						View(train, train.DriverCar, dc.Driver, new Vector3(0, -0.1, 1), "after-points");
+					}
+					Next(99);
+					return false;
+				}
+			}
+			return false;
+		}
+
+		/// <summary>A head leaning out of the driver's side window, towards something outside (car frame).</summary>
+		private static Vector3 OutOfWindow(CarBase dc, Vector3 toward)
+		{
+			double half = dc.Width > 0.5 ? 0.5 * dc.Width : 1.35;
+			double s = toward.X < 0 ? -1.0 : 1.0;
+			return new Vector3(s * (half + 0.22), dc.Driver.Y + 0.05, dc.Driver.Z - 0.45);
+		}
+
+		/// <summary>A fake fingertip (or the reach board's far end) in through the button's face past the click, held, then out.</summary>
+		private static bool RoutePush(VrRouteButtons.Button b, double dt, bool board)
+		{
+			routeT += dt;
+			double a;
+			switch (routePhase)
+			{
+				case 0:
+					a = -0.02;
+					if (routeT > 0.08) { routePhase = 1; routeT = 0; }
+					break;
+				case 1:
+					a = Math.Min(-0.02 + routeT * 0.15, VrRouteButtons.Travel + 0.002);
+					if (a >= VrRouteButtons.Travel + 0.002 && routeT > 0.3) { routePhase = 2; routeT = 0; }
+					break;
+				default:
+					a = -0.02;
+					if (routeT > 0.15) { routePhase = 0; routeT = 0; FakeAt(b, a, board); return true; }
+					break;
+			}
+			FakeAt(b, a, board);
+			return false;
+		}
+
+		private static void FakeAt(VrRouteButtons.Button b, double a, bool board)
+		{
+			Vector3 at = b.Face + b.Push * a;
+			if (board)
+			{
+				VrRouteButtons.FakeTip = null;
+				VrReachBoard.Fake = new VrReachBoard.FakeHold { Grip = at - b.Push * (VrReachBoard.Length - VrReachBoard.Handle), Along = b.Push, Width = b.Up };
+			}
+			else
+			{
+				VrReachBoard.Fake = null;
+				VrRouteButtons.FakeTip = at;
+			}
+		}
+
+		/// <summary>Moves the whole train on along the track (its axles' events fire, so it takes points as set).</summary>
+		private static void MoveTrain(TrainBase train, double by)
+		{
+			foreach (var c in train.Cars) c.Move(by);
+			routeMoved += by;
+		}
+
+		// ---- driver + AI conductor (DESIGN-LOG §17.34) ----
+
+		private static VrCabButtons.Button aiDoor, aiBuzzer;
+		private static int aiPushes, aiStation, aiOpensBefore;
+		private static bool aiOpenAtStart;
+		private static double aiOpenedT;
+
+		/// <summary>You drive, the AI is the conductor: the driver's door buttons do nothing and no key is on the belt; at the
+		/// start station the conductor opens the doors, closes them when it's time, buzzes the ready signal, takes one buzz as
+		/// no answer and the right number as the answer.</summary>
+		private static bool AiConductorStage(TrainBase train, double dt)
+		{
+			var cam = Program.Renderer.Camera;
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			VrCabButtons.Update(null, true, dt);
+			if (VrCabButtons.FakeTip == null) { VrCabButtons.FakeTipCar = null; VrCabButtons.FakeTip = cam.AbsolutePosition; }
+			if (stage >= 172) VrAiConductor.Update(train, dt); // not before: the driver's door button is pushed first
+			frames++;
+			bool anyOpen = DoorsOpen(train, 0) || DoorsOpen(train, 1);
+			switch (stage)
+			{
+				case 170:
+					if (frames == 1)
+					{
+						if (!VrConductor.Configured)
+						{
+							Log("this train's vr.xml has no conductor: driver + AI conductor can't be tested on it.");
+							Next(99);
+							return false;
+						}
+						Check(VrAiConductor.Active, "driver + AI conductor on (the conductor in car " + (VrConductor.Car + 1) + ", signal " + VrConductor.SignalCount + " buzzes).");
+						Check(train.AI == null, "you drive: no AI on the handle.");
+						Check(!VrKey.InUse, "no door key on your belt (the doors are the conductor's).");
+						aiBuzzer = VrCabButtons.Buttons.Find(b => VrAiConductor.IsBuzzer(b.Def));
+						// a door button of the driver's: CLOSE on an open side (OpenBVE opens the doors at the start station), else OPEN
+						aiOpenAtStart = anyOpen;
+						int openSideNow = DoorsOpen(train, 0) ? 0 : 1;
+						VrDoorPanel.Action want = anyOpen ? (openSideNow == 0 ? VrDoorPanel.Action.CloseLeft : VrDoorPanel.Action.CloseRight) : VrDoorPanel.Action.OpenLeft;
+						aiDoor = VrCabButtons.Buttons.Find(b => b.Def.Car < 0 && b.Def.Door == want);
+						Check(aiBuzzer != null, "the cab has a buzzer to answer the conductor" + (aiBuzzer != null ? " (" + aiBuzzer.Def.Name + ")." : "."));
+						Log("the doors start " + (anyOpen ? "open (OpenBVE opens them at the start station)" : "shut") + ".");
+					}
+					if (t > 0.3) Next(aiDoor != null && aiDoor.Placed ? 171 : 172);
+					return false;
+				case 171:
+					if (Push(aiDoor, dt))
+					{
+						Check(anyOpen == aiOpenAtStart && VrDoorPanel.Opens == 0 && !VrDoorPanel.Closing(0) && !VrDoorPanel.Closing(1),
+							"the driver's " + aiDoor.Def.Name + " (" + aiDoor.Def.Door + ") does nothing: the doors are the conductor's.");
+						Next(172);
+					}
+					return false;
+				case 172:
+					if (VrAiConductor.State == VrAiConductor.Phase.DoorsOpen && anyOpen && t > 0.5)
+					{
+						RouteManager2.Stations.RouteStation st = Program.CurrentRoute.Stations[train.Station];
+						bool sides = (!st.OpenLeftDoors || DoorsOpen(train, 0)) && (!st.OpenRightDoors || DoorsOpen(train, 1));
+						Check(sides && VrAiConductor.Opens + VrAiConductor.TakenOver == 1, string.Format(inv, "the conductor has the doors at {0} ({1}; the platform's side(s) open: {2}).",
+							st.Name, VrAiConductor.TakenOver == 1 ? "open from the start, taken over" : "opened " + t.ToString("0.0", inv) + " s after the stop", sides));
+						// hurry the dwell: time to go in 2 s
+						train.StationDepartureTime = Program.CurrentRoute.SecondsSinceMidnight + 2.0;
+						Next(173);
+					}
+					else if (t > 20.0)
+					{
+						Check(false, "the conductor opens the doors at the start station (state " + VrAiConductor.State + ", station " + train.Station + ", " + train.StationState +
+						             string.Format(inv, ", {0:0.00} m from the stop", train.StationDistanceToStopPoint) + ").");
+						Next(99);
+					}
+					return false;
+				case 173:
+					if (VrAiConductor.State == VrAiConductor.Phase.Waiting)
+					{
+						Check(VrAiConductor.Closes == 1 && !anyOpen, "the conductor closes the doors when it's time (" + VrDoorPanel.Closes + " close(s) on the panel).");
+						Check(VrAiConductor.ConductorBuzzes == VrConductor.SignalCount, "then gives the ready signal: " + VrAiConductor.ConductorBuzzes + " long buzz(es).");
+						Check(VrConductor.BuzzStart != null, "the buzzer has the train's own sound.");
+						Next(aiBuzzer != null && aiBuzzer.Placed ? 174 : 99);
+					}
+					else if (t > 45.0)
+					{
+						Check(false, "the doors close and the conductor signals (state " + VrAiConductor.State + ", doors " + (anyOpen ? "open" : "shut") + ").");
+						Next(99);
+					}
+					return false;
+				case 174:
+					// one buzz isn't the answer
+					if (aiPushes < 1)
+					{
+						if (Push(aiBuzzer, dt)) aiPushes++;
+						return false;
+					}
+					if (t > 3.0)
+					{
+						Check(VrAiConductor.State == VrAiConductor.Phase.Waiting && VrAiConductor.DriverBuzzes == 1, "one buzz isn't the answer: the conductor still waits (" + VrAiConductor.State + ").");
+						aiPushes = 0;
+						Next(175);
+					}
+					return false;
+				case 175:
+					// the answer: as many buzzes as the signal
+					if (aiPushes < VrConductor.SignalCount)
+					{
+						if (Push(aiBuzzer, dt)) aiPushes++;
+						return false;
+					}
+					if (VrAiConductor.State == VrAiConductor.Phase.Clear || t > 6.0)
+					{
+						Check(VrAiConductor.State == VrAiConductor.Phase.Clear && VrAiConductor.Answers == 1,
+							"buzzing back " + VrConductor.SignalCount + " times answers: the train may go (" + VrAiConductor.State + ", " + VrAiConductor.DriverBuzzes + " buzzes in all).");
+						Check(VrAiConductor.Violations == 0, "nothing logged against the driver (" + VrAiConductor.Violations + ").");
+						Next(176);
+					}
+					return false;
+				case 176:
+					// an arrival: jump to the next station the train stops at and shut the doors the jump opens, so the train
+					// stands at the stop with its doors shut, as when you've just stopped there
+					if (frames == 1)
+					{
+						aiStation = -1;
+						for (int i = train.Station + 1; i < Program.CurrentRoute.Stations.Length && aiStation < 0; i++)
+						{
+							RouteManager2.Stations.RouteStation s = Program.CurrentRoute.Stations[i];
+							if (!s.Dummy && s.StopsHere(train) && (s.OpenLeftDoors || s.OpenRightDoors) && s.GetStopIndex(train) >= 0 && s.Type == OpenBveApi.Runtime.StationType.Normal) aiStation = i;
+						}
+						if (aiStation < 0) { Log("no next station to arrive at."); Next(99); return false; }
+						train.Jump(aiStation, 0);
+						train.CloseDoors(true, true);
+						aiOpensBefore = VrAiConductor.Opens;
+						aiOpenedT = -1.0;
+						return false;
+					}
+					if (VrAiConductor.State == VrAiConductor.Phase.DoorsOpen && aiOpenedT < 0.0) aiOpenedT = t;
+					if (aiOpenedT >= 0.0 && (train.StationState == OpenBveApi.Trains.TrainStopState.Boarding || t > aiOpenedT + 6.0))
+					{
+						RouteManager2.Stations.RouteStation st = Program.CurrentRoute.Stations[aiStation];
+						bool sides = (!st.OpenLeftDoors || DoorsOpen(train, 0)) && (!st.OpenRightDoors || DoorsOpen(train, 1));
+						Check(VrAiConductor.Opens == aiOpensBefore + 1 && sides && aiOpenedT >= VrAiConductor.BerthDelay,
+							string.Format(inv, "arriving at {0} with the doors shut, the conductor opens them {1:0.0} s after the stop, on the platform's side(s): {2}.", st.Name, aiOpenedT, sides));
+						Check(train.StationState == OpenBveApi.Trains.TrainStopState.Boarding, "OpenBVE counts it as the stop (" + train.StationState + ").");
+						Next(99);
+					}
+					else if (t > 15.0)
+					{
+						Check(false, "the conductor opens the doors on arriving (state " + VrAiConductor.State + ", station " + train.Station + ", " + train.StationState +
+						             string.Format(inv, ", {0:0.00} m from the stop", train.StationDistanceToStopPoint) + ").");
+						Next(99);
+					}
+					return false;
+				default:
+					Next(99);
+					return false;
+			}
 		}
 
 		private static void Next(int s)

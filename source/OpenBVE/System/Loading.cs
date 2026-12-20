@@ -247,6 +247,7 @@ namespace OpenBve {
 			string objectFolder = Path.CombineDirectory(railwayFolder, "Object");
 			string soundFolder = Path.CombineDirectory(railwayFolder, "Sound");
 			Game.Reset(true);
+			Graphics.VrRouteFile.Read(CurrentRouteFile); // OpenBVE VR: the route's VR file, before the route is read (DESIGN §17.33)
 			Game.MinimalisticSimulation = true;
 			// screen
 
@@ -288,6 +289,7 @@ namespace OpenBve {
 			{
 				throw new Exception("No plugins capable of loading routefile " + CurrentRouteFile + " were found.");
 			}
+			Graphics.VrRouteFile.AfterRoute(); // OpenBVE VR: its points, boards and stations (DESIGN §17.33)
 			Thread createIllustrations = new Thread(Program.CurrentRoute.Information.LoadInformation) {IsBackground = true};
 			createIllustrations.Start();
 			Thread.Sleep(1); if (Cancel) return;

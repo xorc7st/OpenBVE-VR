@@ -41,6 +41,7 @@ namespace CsvRwRouteParser {
 		{
 			CurrentRoute = Plugin.CurrentRoute;
 			FreeObj.Boards.Clear();
+			FreeObj.Watched.Clear(); // OpenBVE VR
 			/*
 			 * Store paths for later use
 			 */

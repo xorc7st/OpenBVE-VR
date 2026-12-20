@@ -1,0 +1,26 @@
+; OpenBVE VR self-test route for punch boxes and the route VR file (DESIGN-LOG §17.33). Not a real line.
+; A straight Rail 0; Rail 1 leaves it to the right at 500 m through points P1 (Track.Switch); a punch box by the cab
+; at the first stop sets P1 (Punchbox test.vr.xml). Two stations; the second has its platform monitors turned off.
+With Options
+.UnitOfLength 1
+.BlockLength 25
+With Route
+.Comment OpenBVE VR punch box test
+.Gauge 1435
+With Structure
+.Rail(0) PunchboxTest\rail.csv
+.Ground(0) PunchboxTest\ground.csv
+.FreeObj(0) PunchboxTest\punchbox.csv
+.FreeObj(1) PunchboxTest\zebra.csv
+.FreeObj(2) PunchboxTest\platform.csv
+With Track
+0, .Height 0.3, .RailType 0;0, .Ground 0
+240, .Sta Test Station;;;0;1;0;0, .FreeObj 0;2;0;0;0
+320, .FreeObj 0;1;2.6;0;0
+399.5, .FreeObj 0;0;2.4;0;0
+400, .Stop 1;5;5;0
+500, .RailStart 1;0;0;0, .Switch 0;1;0;;P1
+600, .Rail 1;4;0
+1200, .Sta Far Station;;;0;1;0;0, .FreeObj 0;2;0;0;0
+1355, .Stop 1;5;5;0
+1700, .Height 0.3

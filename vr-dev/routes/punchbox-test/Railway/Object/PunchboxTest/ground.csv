@@ -1,0 +1,8 @@
+; OpenBVE VR punch box test route: ground, one block.
+CreateMeshBuilder
+AddVertex,-30,0,0
+AddVertex,30,0,0
+AddVertex,30,0,25
+AddVertex,-30,0,25
+AddFace2,0,1,2,3
+SetColor,96,104,82

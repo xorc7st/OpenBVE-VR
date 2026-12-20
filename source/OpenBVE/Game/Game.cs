@@ -55,6 +55,8 @@ namespace OpenBve
 			Program.CurrentRoute.LightDefinitions = new LightDefinition[] { };
 			Program.CurrentRoute.BufferTrackPositions = new List<BufferStop>();
 			Program.CurrentRoute.ConductorBoards = new List<RouteManager2.ConductorBoard>();
+			Program.CurrentRoute.VrWatchedObjects = new HashSet<string>(); // OpenBVE VR: the route VR file's models (DESIGN §17.33)
+			Program.CurrentRoute.VrPlacedObjects = new List<RouteManager2.VrPlacedObject>();
 			Program.CurrentRoute.PointsOfInterest = new PointOfInterest[] { };
 			Program.CurrentRoute.PrecedingTrainTimeDeltas = new double[] { };
 			Interface.CurrentOptions.PrecedingTrainSpeedLimit = double.PositiveInfinity;

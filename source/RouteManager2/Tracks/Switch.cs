@@ -67,6 +67,9 @@ namespace RouteManager2.Tracks
 		/// <summary>The list of available track indices</summary>
 		private readonly int[] availableTracks;
 
+		/// <summary>OpenBVE VR: the tracks it can be set to (a punch box sets points to one of them, DESIGN §17.33)</summary>
+		public int[] AvailableTracks => availableTracks;
+
 		/// <summary>The track position</summary>
 		public readonly double TrackPosition;
 

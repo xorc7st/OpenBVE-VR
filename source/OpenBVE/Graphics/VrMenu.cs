@@ -52,7 +52,7 @@ namespace OpenBve.Graphics
 
 		private static readonly List<Entry> trains = new List<Entry>(), routes = new List<Entry>();
 		private static int train = -1, route = -1, trainTop, routeTop;
-		private static bool conductor;
+		private static bool conductor, aiConductor;
 		private static string trainFolder = "", routeFolder = "";
 
 		// the panel: a picture W x H pixels, PanelWidth x PanelHeight metres
@@ -62,7 +62,8 @@ namespace OpenBve.Graphics
 		private static readonly Rectangle TrainList = new Rectangle(40, ListTop, 556, Rows * RowHeight);
 		private static readonly Rectangle RouteList = new Rectangle(680, ListTop, 636, Rows * RowHeight);
 		private static readonly Rectangle DriverButton = new Rectangle(1400, 160, 360, 80);
-		private static readonly Rectangle ConductorButton = new Rectangle(1400, 260, 360, 80);
+		private static readonly Rectangle AiConductorButton = new Rectangle(1400, 260, 360, 80);
+		private static readonly Rectangle ConductorButton = new Rectangle(1400, 360, 360, 80);
 		private static readonly Rectangle StartButton = new Rectangle(1400, 770, 360, 110);
 		private static readonly Rectangle QuitButton = new Rectangle(1400, 900, 360, 60);
 		private static readonly Rectangle SettingsButton = new Rectangle(1400, 660, 360, 80);
@@ -75,7 +76,7 @@ namespace OpenBve.Graphics
 		private static readonly Rectangle ToMenuButton = new Rectangle(550, 540, 700, 120);
 		private static readonly Rectangle QuitGameButton = new Rectangle(550, 690, 700, 90);
 
-		internal enum Hit { None, Train, Route, TrainUp, TrainDown, RouteUp, RouteDown, Driver, Conductor, Start, Quit, Settings, Less, More, Done, Resume, ToMenu, QuitGame }
+		internal enum Hit { None, Train, Route, TrainUp, TrainDown, RouteUp, RouteDown, Driver, Conductor, AiConductor, Start, Quit, Settings, Less, More, Done, Resume, ToMenu, QuitGame }
 
 		internal enum Page { Start, Settings, Pause }
 		/// <summary>The page shown; the settings page goes back to the one it was opened from.</summary>
@@ -183,11 +184,12 @@ namespace OpenBve.Graphics
 			MainLoop.currentResult.TrainEncoding = OpenBveApi.TextEncoding.GetSystemEncodingFromFile(t.Path, "train.txt");
 			bool asConductor = conductor && t.Conductor;
 			VrConductor.Requested = asConductor;
+			VrAiConductor.Requested = aiConductor && !asConductor && t.Conductor; // driver + AI conductor (DESIGN-LOG §17.34)
 			MainLoop.currentResult.AIDriver = asConductor;
 			Game.InitialAIDriver = asConductor;
 			loadingText = t.Name + "  on  " + r.Name;
 			dirty = true;
-			Log("start: " + t.Name + " on " + r.Name + ", " + (asConductor ? "conductor" : "driver") + ".");
+			Log("start: " + t.Name + " on " + r.Name + ", " + (asConductor ? "conductor" : VrAiConductor.Requested ? "driver + AI conductor" : "driver") + ".");
 			return true;
 		}
 
@@ -458,12 +460,13 @@ namespace OpenBve.Graphics
 			chosenTrain = lastTrain;
 			chosenRoute = lastRoute;
 			conductor = string.Equals(role, "conductor", StringComparison.OrdinalIgnoreCase);
+			aiConductor = string.Equals(role, "aiconductor", StringComparison.OrdinalIgnoreCase);
 		}
 
 		private static string chosenTrain = "", chosenRoute = "";
 
-		/// <summary>Remembers a game started from the command line (/train, /route, /vrrole), for the menu next time.</summary>
-		internal static void RememberCommandLine(string trainPath, string routePath, bool asConductor)
+		/// <summary>Remembers a game started from the command line (/train, /route, /vrrole: driver, conductor or aiconductor), for the menu next time.</summary>
+		internal static void RememberCommandLine(string trainPath, string routePath, string role)
 		{
 			if (string.IsNullOrEmpty(trainPath) || string.IsNullOrEmpty(routePath)) return;
 			try
@@ -473,7 +476,8 @@ namespace OpenBve.Graphics
 				routeFolder = FolderOfRoute(routePath);
 				chosenTrain = trainPath;
 				chosenRoute = routePath;
-				conductor = asConductor;
+				conductor = role == "conductor";
+				aiConductor = role == "aiconductor";
 				Write();
 			}
 			catch (Exception ex)
@@ -506,7 +510,7 @@ namespace OpenBve.Graphics
 				File.WriteAllText(SettingsPath,
 					"; OpenBVE VR start menu: where the lists come from, and the last choices\r\n" +
 					"trainFolder=" + trainFolder + "\r\nrouteFolder=" + routeFolder + "\r\ntrain=" + chosenTrain + "\r\nroute=" + chosenRoute +
-					"\r\nrole=" + (conductor ? "conductor" : "driver") + "\r\n");
+					"\r\nrole=" + (conductor ? "conductor" : aiConductor ? "aiconductor" : "driver") + "\r\n");
 			}
 			catch (Exception ex)
 			{
@@ -653,7 +657,7 @@ namespace OpenBve.Graphics
 			{
 				case Hit.Train:
 					train = i;
-					if (!trains[i].Conductor) conductor = false;
+					if (!trains[i].Conductor) conductor = aiConductor = false;
 					break;
 				case Hit.Route:
 					route = i;
@@ -663,10 +667,13 @@ namespace OpenBve.Graphics
 				case Hit.RouteUp: Scroll(ref routeTop, routes.Count, -Rows + 1); break;
 				case Hit.RouteDown: Scroll(ref routeTop, routes.Count, Rows - 1); break;
 				case Hit.Driver:
-					conductor = false;
+					conductor = aiConductor = false;
 					break;
 				case Hit.Conductor:
-					if (train >= 0 && trains[train].Conductor) conductor = true;
+					if (train >= 0 && trains[train].Conductor) { conductor = true; aiConductor = false; }
+					break;
+				case Hit.AiConductor:
+					if (train >= 0 && trains[train].Conductor) { aiConductor = true; conductor = false; }
 					break;
 				case Hit.Settings:
 					settingsFrom = Shown;
@@ -737,6 +744,7 @@ namespace OpenBve.Graphics
 			if (Inside(DownArrow(RouteList), x, y)) return Hit.RouteDown;
 			if (Inside(DriverButton, x, y)) return Hit.Driver;
 			if (Inside(ConductorButton, x, y)) return Hit.Conductor;
+			if (Inside(AiConductorButton, x, y)) return Hit.AiConductor;
 			if (Inside(StartButton, x, y)) return Hit.Start;
 			if (Inside(QuitButton, x, y)) return Hit.Quit;
 			return Hit.None;
@@ -784,6 +792,7 @@ namespace OpenBve.Graphics
 				case Hit.RouteDown: return DownArrow(RouteList);
 				case Hit.Driver: return DriverButton;
 				case Hit.Conductor: return ConductorButton;
+				case Hit.AiConductor: return AiConductorButton;
 				case Hit.Start: return StartButton;
 				case Hit.Quit: return QuitButton;
 				case Hit.Settings: return Shown == Page.Pause ? PauseSettingsButton : SettingsButton;
@@ -890,14 +899,17 @@ namespace OpenBve.Graphics
 					Folder(g, routeFolder, RouteList, small);
 
 					bool canConductor = train >= 0 && trains[train].Conductor;
-					Button(g, DriverButton, "Driver", head, !conductor, true);
+					Button(g, DriverButton, "Driver", head, !conductor && !aiConductor, true);
+					Button(g, AiConductorButton, "Driver + AI conductor", head, aiConductor, canConductor);
 					Button(g, ConductorButton, "Conductor", head, conductor, canConductor);
 					string about = conductor
 						? "You work the doors from the conductor's cab in the middle of the train. The AI drives."
-						: "You drive from the cab: the handle, the doors, the horn.";
-					if (!canConductor && train >= 0) about += "\r\n\r\nConductor mode: this train has no conductor's panel yet.";
+						: aiConductor
+							? "You drive. The AI conductor works the doors and buzzes you twice when ready: buzz back twice on the cab's BUZZER, then go."
+							: "You drive from the cab: the handle, the doors, the horn.";
+					if (!canConductor && train >= 0) about += "\r\n\r\nThe conductor modes: this train has no conductor's panel yet.";
 					if (train >= 0 && !trains[train].Kit) about += "\r\n\r\nThis train has no VR kit: its cab's buttons won't work by hand.";
-					g.DrawString(about, small, Brush(Dim), new RectangleF(DriverButton.Left, 360, DriverButton.Width, 280));
+					g.DrawString(about, small, Brush(Dim), new RectangleF(DriverButton.Left, 460, DriverButton.Width, 190));
 					Button(g, SettingsButton, "Settings", head, false, true);
 
 					bool ready = train >= 0 && route >= 0;
@@ -940,7 +952,7 @@ namespace OpenBve.Graphics
 			Centred(g, "Paused", big, Text, new Rectangle(0, 50, W, 70));
 			string trainName = MainLoop.currentResult.TrainFolder ?? chosenTrain, routeName = MainLoop.currentResult.RouteFile ?? chosenRoute;
 			string run = Path.GetFileName((trainName ?? "").TrimEnd('\\', '/')) + "  on  " + Path.GetFileNameWithoutExtension(routeName ?? "") + "   ·   " +
-			             (VrConductor.Active || VrConductor.Requested ? "conductor" : "driver");
+			             (VrConductor.Active || VrConductor.Requested ? "conductor" : VrAiConductor.Requested ? "driver + AI conductor" : "driver");
 			Centred(g, run, row, Dim, new Rectangle(60, 140, W - 120, 50));
 			Fill(g, ResumeButton, Go, 16);
 			Centred(g, "Resume", big, Color.White, ResumeButton);

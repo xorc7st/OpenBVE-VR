@@ -146,11 +146,11 @@ Double-click **`Start OpenBVE VR.bat`** in the repo folder, or run `bin_release\
 headset on.
 
 - **The start menu** appears in front of you. Point with either controller and pull the trigger to choose a
-  **train**, a **route**, and **Driver** or **Conductor** (Conductor is only offered for trains with a conductor's
-  panel). Then press **Start**. The thumbstick scrolls a list; the grip brings the panel back in front of you.
+  **train**, a **route**, and **Driver**, **Driver + AI conductor** or **Conductor** (the last two are only offered
+  for trains with a conductor's panel). Then press **Start**. The thumbstick scrolls a list; the grip brings the panel back in front of you.
 - To skip the menu, give the route and train on the command line:
   `OpenBve.exe /vr=1 "/route=C:\…\route.csv" "/train=C:\…\TrainFolder"`, and add `/vrrole=conductor` for conductor
-  mode.
+  mode or `/vrrole=aiconductor` for driver + AI conductor.
 
 ### Controls
 
@@ -186,6 +186,12 @@ panel, and use OPEN / CLOSE. Each panel works the doors on its own side of the t
 works cars 1–5 and the right column cars 6–10. PARTIAL CLOSE shuts one leaf of each doorway. Give the ready signal with
 two buzzes on the BUZZER once all doors are shut; the train operator buzzes back and leaves (or leaves 6 s after the
 doors shut).
+
+**Driver + AI conductor:** you drive; the doors are the conductor's (the cab's door buttons, X and A do nothing, and
+there's no key on your belt). Stop within the platform's stop marker: the conductor opens the doors about 1.5 s later.
+At the departure time they play the "stand clear" announcement and close the doors, then give **two long buzzes** in
+your cab. Answer with **two buzzes on the cab's BUZZER** (short or long), then go. Stopped short of or past the stop,
+the doors stay shut; move up. Leaving without the signal isn't stopped, only written to the log.
 
 ### Settings
 

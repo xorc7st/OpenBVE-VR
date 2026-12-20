@@ -290,7 +290,7 @@ namespace OpenBve {
 			else if (Graphics.VrRenderer.Requested && result.RouteFile != null && result.TrainFolder != null)
 			{
 				// remember a command-line start for the menu next time
-				Graphics.VrMenu.RememberCommandLine(result.TrainFolder, result.RouteFile, Graphics.VrConductor.Requested);
+				Graphics.VrMenu.RememberCommandLine(result.TrainFolder, result.RouteFile, Graphics.VrConductor.Requested ? "conductor" : Graphics.VrAiConductor.Requested ? "aiconductor" : "driver");
 			}
 			// --- show the main WinForms menu if necessary ---
 			if (Graphics.VrMenu.Pending) {

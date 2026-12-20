@@ -83,7 +83,7 @@ namespace OpenBve.Graphics
 		/// <summary>The panel has a keyhole (vr.xml keyhole=): the door key is needed.</summary>
 		internal static bool HasKeyhole => Locks.Count > 0;
 		/// <summary>The key is on your belt for this panel: it has a keyhole and you're the driver.</summary>
-		internal static bool KeyedForDriver => HasKeyhole && !VrConductor.Requested;
+		internal static bool KeyedForDriver => HasKeyhole && !VrConductor.Requested && !VrAiConductor.Requested;
 		internal static string KeyModel = "";
 
 		internal static bool Closing(int side) => pending.Exists(p => p.Side == side);

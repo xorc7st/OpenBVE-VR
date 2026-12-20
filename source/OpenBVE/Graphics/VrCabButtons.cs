@@ -127,6 +127,7 @@ namespace OpenBve.Graphics
 				b.Holder = -1;
 				if (b.CommandDown && b.Def.Command != OpenBveApi.Interface.Translations.Command.None) VrCabControls.Set(b.Def.Command, false);
 				if (b.CommandDown && b.Def.Signal) VrConductor.Buzzer(TrainManager.PlayerTrain, false);
+				if (b.CommandDown && VrAiConductor.IsBuzzer(b.Def)) VrAiConductor.DriverBuzzer(TrainManager.PlayerTrain, false);
 				b.CommandDown = false;
 			}
 		}
@@ -270,7 +271,9 @@ namespace OpenBve.Graphics
 				bool dead = b.Def.Keyed && !VrKey.OnAt(b.Def.Lock);
 				Program.FileSystem.AppendToLogFile("VR: " + (b.Holder == 0 ? "left" : "right") + " finger pushes " + b.Def.Name + (b.Def.Latch ? (b.Latched ? " (latched in)" : " (released)") : "") +
 				                                   (dead ? " (the panel is off: no key)" : "") + ".");
-				if (!dead) VrDoorPanel.Press(train, b.Def.Door, b.Def.Car, b.HaveLocal ? b.LocalFace : (Vector3?)null, b.Def.Keyed && VrKey.CrewAt(b.Def.Lock), b.Def.Half);
+				// driver + AI conductor: the doors are the conductor's, the driver's panel doesn't work them
+				bool theirs = b.Def.Car < 0 && b.Def.Door != VrDoorPanel.Action.None && VrAiConductor.BlocksDriverDoors(b.Def.Name);
+				if (!dead && !theirs) VrDoorPanel.Press(train, b.Def.Door, b.Def.Car, b.HaveLocal ? b.LocalFace : (Vector3?)null, b.Def.Keyed && VrKey.CrewAt(b.Def.Lock), b.Def.Half);
 			}
 			if (b.FingerDepth <= Rearm)
 			{
@@ -298,8 +301,13 @@ namespace OpenBve.Graphics
 			{
 				// The conductor's BUZZER only signals the T/O (VrConductor sounds it): the driver's button's command is the
 				// train's own secondary horn, which on the R142A is its "stand clear" recording (DESIGN §17.25).
-				if (b.Def.Command != OpenBveApi.Interface.Translations.Command.None && !b.Def.Signal) VrCabControls.Set(b.Def.Command, down);
+				// Driver + AI conductor: the cab's BUZZER answers the conductor (VrAiConductor sounds it), and door commands are
+				// the conductor's.
+				bool toConductor = VrAiConductor.IsBuzzer(b.Def);
+				bool doorCommand = b.Def.Car < 0 && VrAiConductor.Active && (b.Def.Command == OpenBveApi.Interface.Translations.Command.DoorsLeft || b.Def.Command == OpenBveApi.Interface.Translations.Command.DoorsRight);
+				if (b.Def.Command != OpenBveApi.Interface.Translations.Command.None && !b.Def.Signal && !toConductor && !doorCommand) VrCabControls.Set(b.Def.Command, down);
 				if (b.Def.Signal) VrConductor.Buzzer(train, down);
+				if (toConductor) VrAiConductor.DriverBuzzer(train, down);
 				b.CommandDown = down;
 			}
 

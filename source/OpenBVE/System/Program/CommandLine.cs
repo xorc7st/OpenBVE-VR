@@ -69,6 +69,11 @@ namespace OpenBve
 								Graphics.VrConductor.Requested = true;
 								Result.AIDriver = true;
 							}
+							// aiconductor = you drive and the AI is the conductor: it works the doors and buzzes you (DESIGN-LOG §17.34)
+							else if (value.ToLowerInvariant() == "aiconductor")
+							{
+								Graphics.VrAiConductor.Requested = true;
+							}
 							break;
 						case "/vrgraphics":
 							// OpenBVE VR: how the eyes reach the runtime: auto, opengl or d3d11 (DESIGN §17.23); overrides vr.cfg

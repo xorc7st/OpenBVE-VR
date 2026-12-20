@@ -314,6 +314,16 @@ namespace CsvRwRouteParser
 					{
 						FreeObj.Boards.Remove(pending.Index1);
 					}
+					// OpenBVE VR: and which are the models the route's VR file asks about (punch boxes, DESIGN §17.33)
+					string watched = RouteManager2.VrPlacedObject.Match(pending.Path, Plugin.CurrentRoute?.VrWatchedObjects);
+					if (watched != null)
+					{
+						FreeObj.Watched[pending.Index1] = watched;
+					}
+					else
+					{
+						FreeObj.Watched.Remove(pending.Index1);
+					}
 					break;
 				case StructureTarget.WeatherObjects:
 					Data.Structure.WeatherObjects.Add(pending.Index1, obj, pending.TypeName);

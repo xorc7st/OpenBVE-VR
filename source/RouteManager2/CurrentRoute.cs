@@ -90,6 +90,12 @@ namespace RouteManager2
 		/// <summary>OpenBVE VR: the conductor's indication boards ("zebra boards") the route places.</summary>
 		public List<ConductorBoard> ConductorBoards = new List<ConductorBoard>();
 
+		/// <summary>OpenBVE VR: free object files the route's VR file names (VrPlacedObject.Key), set before the route is read.</summary>
+		public HashSet<string> VrWatchedObjects = new HashSet<string>();
+
+		/// <summary>OpenBVE VR: where the route put those free objects.</summary>
+		public List<VrPlacedObject> VrPlacedObjects = new List<VrPlacedObject>();
+
 		/// <summary>The current in game time, expressed as the number of seconds since midnight on the first day</summary>
 		public double SecondsSinceMidnight;
 

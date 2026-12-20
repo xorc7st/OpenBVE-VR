@@ -1,0 +1,13 @@
+; OpenBVE VR punch box test route: a conductor's board (black and white), its middle 3 m up.
+CreateMeshBuilder
+Cube,0.01,0.3,0.5
+Translate,0,3.0,0
+SetColor,240,240,240
+CreateMeshBuilder
+Cube,0.012,0.3,0.1
+Translate,0,3.0,-0.25
+SetColor,15,15,15
+CreateMeshBuilder
+Cube,0.012,0.3,0.1
+Translate,0,3.0,0.25
+SetColor,15,15,15

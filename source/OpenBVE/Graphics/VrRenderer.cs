@@ -294,6 +294,10 @@ namespace OpenBve.Graphics
 			VrCord.Update(session.Input, gripToWorld, realTimeElapsed); // pull cords (step 12)
 			HeadInWorld(out Vector3 eyeNow, out _, out _);
 			VrZebra.Update(session.Input, eyeNow, realTimeElapsed);
+			// the yellow reach board, and the route's punch boxes pressed by a fingertip or the board (DESIGN §17.33)
+			VrReachBoard.Update(session.Input, gripToWorld, realTimeElapsed);
+			VrRouteButtons.Update(session.Input, eyeNow, realTimeElapsed);
+			VrAiConductor.Update(TrainManager.PlayerTrain, realTimeElapsed); // driver + AI conductor: the doors and the ready signal
 			if (VrConductor.Active)
 			{
 				// Conductor mode (step 10b): the key on the belt or in the lock, the buzzer signals, and the view to the post
@@ -311,8 +315,8 @@ namespace OpenBve.Graphics
 				HeadInWorld(out Vector3 keyHead, out Vector3 keyRight, out Vector3 keyBack);
 				VrKey.Update(session.Input, gripToWorld, keyHead, keyRight, keyBack, headUp, PlayerScale);
 			}
-			VrHands.Shift(0, VrCabButtons.HandStop[0]);
-			VrHands.Shift(1, VrCabButtons.HandStop[1]);
+			VrHands.Shift(0, VrCabButtons.HandStop[0] + VrRouteButtons.HandStop[0]);
+			VrHands.Shift(1, VrCabButtons.HandStop[1] + VrRouteButtons.HandStop[1]);
 			HandleControllerCamera(realTimeElapsed);
 			}
 

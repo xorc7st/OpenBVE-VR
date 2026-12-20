@@ -80,6 +80,8 @@ namespace OpenBve.Graphics
 
 		internal static readonly List<Monitor> Monitors = new List<Monitor>();
 		internal static int Stations, Rendered, Looked, Missed;
+		/// <summary>Stations the route's VR file turned the monitors off at.</summary>
+		internal static int TurnedOff;
 		/// <summary>This stop: the platform has been looked at; the monitors of the station stopped at (or none).</summary>
 		internal static bool Seen;
 		internal static int StopStation = -1;
@@ -104,7 +106,7 @@ namespace OpenBve.Graphics
 				}
 			}
 			Monitors.Clear();
-			Stations = Rendered = Looked = Missed = 0;
+			Stations = Rendered = Looked = Missed = TurnedOff = 0;
 			Seen = false;
 			StopStation = -1;
 			frame = next = 0;
@@ -134,6 +136,7 @@ namespace OpenBve.Graphics
 			{
 				RouteStation st = stations[i];
 				if (st == null || st.Dummy || st.Stops == null || st.Stops.Length == 0 || !st.PlayerStops()) continue;
+				if (VrRouteFile.MonitorsOff(i)) { TurnedOff++; continue; } // the route's VR file: monitors="off" (DESIGN §17.33)
 				int n = st.GetStopIndex(train);
 				if (n < 0) continue;
 				double stop = st.Stops[n].TrackPosition;
@@ -149,8 +152,8 @@ namespace OpenBve.Graphics
 				}
 				if (any) Stations++;
 			}
-			Log(string.Format(CultureInfo.InvariantCulture, "platform monitors: {0} pair(s) at {1} station(s), {2} camera(s) ({3}x{4}, one redrawn every {5} frames, live within {6:0} m).",
-				Monitors.Count, Stations, Monitors.Count * 2, PictureWidth, PictureHeight, RenderEvery, LiveReach));
+			Log(string.Format(CultureInfo.InvariantCulture, "platform monitors: {0} pair(s) at {1} station(s), {2} camera(s) ({3}x{4}, one redrawn every {5} frames, live within {6:0} m){7}.",
+				Monitors.Count, Stations, Monitors.Count * 2, PictureWidth, PictureHeight, RenderEvery, LiveReach, TurnedOff > 0 ? "; " + TurnedOff + " station(s) turned off by the route's VR file" : ""));
 		}
 
 		private static TrackFollower At(int rail, double position)

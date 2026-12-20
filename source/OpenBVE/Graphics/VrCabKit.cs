@@ -45,6 +45,10 @@
 // <Cord control name from texture travel action>: a pull cord (the SMEE horn): what of the cab part `from` is drawn with
 //   the picture `texture`, pulled down by hand up to `travel`; `action` (Command:...) is held while it's past half way,
 //   and it springs back up when let go (step 12, VrCord).
+// <ReachBoard position yaw conductor conductoryaw>: where the yellow reach board's handle hangs, in the driver's car
+//   (position) and in the conductor's car (conductor), the board hanging down flat against a side wall, turned by
+//   yaw degrees about the car's up (VrReachBoard, DESIGN §17.33). Without it: under the driver's side window, just
+//   behind the driver, and under the conductor's panel.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -126,6 +130,8 @@ namespace OpenBve.Graphics
 			global::TrainManager.Car.CarBase.VrOwnDoors = true; // each car's doors show its own state (half-train doors, partial close)
 			bool loaded = LoadKit(train);
 			VrPlatformMonitor.Build(train); // platform CCTV monitors at every station, driver mode (DESIGN §17.28)
+			VrRouteButtons.Build(train); // the route's punch boxes (its VR file, DESIGN §17.33)
+			VrReachBoard.Build(train); // the yellow reach board in the cab, or at the conductor's post
 			// One body (§17.17): what of the driver car's body lies on the cab comes out of it, for every train; after the
 			// kit, so the parts it lifts out of the cab (windows, buttons) count as the cab. Both have to be in place, so it
 			// waits for the cab view if that isn't on yet.
@@ -150,10 +156,12 @@ namespace OpenBve.Graphics
 			Lamps.Clear();
 			VrDoorPanel.Reset();
 			VrConductor.Reset();
+			VrAiConductor.Reset();
 			VrWindow.Reset();
 			VrZebra.Reset();
 			VrTod.Reset();
 			VrCord.Reset();
+			VrReachBoard.ResetKit();
 			Source = null;
 			Division = "";
 			Attached = 0;
@@ -192,6 +200,7 @@ namespace OpenBve.Graphics
 			{
 				Program.FileSystem.AppendToLogFile("VR: conductor mode asked for, but this train's vr.xml has no <Conductor> panel: the AI drives and the doors are its own.");
 			}
+			VrAiConductor.Loaded(); // driver + AI conductor: on, or why not
 		}
 
 		internal static string Find(TrainBase train)
@@ -270,6 +279,9 @@ namespace OpenBve.Graphics
 						break;
 					case "Cord":
 						VrCord.Configure(train, e);
+						break;
+					case "ReachBoard":
+						VrReachBoard.Configure(e); // where the yellow reach board hangs (DESIGN §17.33)
 						break;
 					case "TodSounds":
 						break; // read with the plugin (VrTod.LoadPlugin), before the cab is built

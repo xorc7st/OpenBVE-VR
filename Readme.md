@@ -15,7 +15,9 @@ headset: Meta Quest and Rift, Valve Index, HTC Vive, Windows Mixed Reality and R
 - **Conductor mode.** The AI drives. You stand at the conductor's post in car 5, open and close the doors (each
   half of the train, or a partial close), signal the operator with the buzzer, pull the window down, lean out, and
   point at the zebra boards.
-- **A start menu inside the headset** to pick the train, the route and driver or conductor.
+- **Driver + AI conductor.** You drive; an AI conductor opens and closes the doors at each stop and buzzes you twice
+  when the train is ready. Buzz back twice on the cab's BUZZER, then go.
+- **A start menu inside the headset** to pick the train, the route and driver, driver + AI conductor, or conductor.
 - **The headset's own frame rate** (72 fps on a Quest 2), on a mid-range PC (RTX 3060 Ti).
 
 Without a headset it's still the normal OpenBVE.
@@ -51,12 +53,15 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 | `VrCabTouch.cs`, `VrTod.cs` | Touching the TOD; the R142's TOD fitted onto other NTT trains |
 | `VrDoorPanel.cs`, `VrKey.cs` | Door panels with announcements and chimes; the door key (belt, either hip, either hand, OFF/ON/CREW) |
 | `VrConductor.cs`, `VrWindow.cs`, `VrZebra.cs` | Conductor mode; side windows you pull down; acknowledging zebra boards |
+| `VrAiConductor.cs` | Driver + AI conductor: the AI works the doors at stations and gives you the ready signal |
 | `VrWalk.cs`, `VrOneBody.cs` | Walking through the train with walls; the cab and car body made one space (no z-fighting) |
 | `VrCord.cs` | The R32's pull-cord horn |
+| `VrRouteFile.cs`, `VrRouteButtons.cs`, `VrReachBoard.cs` | A route's own VR file (`<route>.vr.xml`, see [docs/route-vr-xml.md](docs/route-vr-xml.md)): named points, conductor's boards, stations without monitors, and punch boxes whose buttons set the points; the yellow reach board in every cab for the boxes an arm can't reach |
 | `VrMenu.cs` | The start menu in the headset |
 | `VrSelfTest.cs` | An automatic test that plays the train on the desktop with fake hands (`/vrselftest=1`) |
 | `OpenBveApi/FunctionScripts/VrVariables.cs` | Animation variables so VR buttons, levers and doors move a train's models |
 | `RouteManager2/ConductorBoard.cs` | The zebra boards a route places |
+| `RouteManager2/VrPlacedObject.cs` | Where the route put the models its VR file names (punch boxes, boards) |
 | `TrainManager/SafetySystems/Plugin/PluginAssemblyResolver.cs` | Lets a train plugin load the helper DLLs next to it (the R142 needs it) |
 
 ### Changes inside OpenBVE's existing files
@@ -74,11 +79,13 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 | AI | `OpenBVE/Game/AI/AI.SimpleHuman.cs` | In conductor mode the AI leaves the doors to you and waits for your signal (or 6 s) |
 | Animation | `FunctionScripts.cs`, `OpenBveApi/FunctionScripts/FunctionScript.cs`, `Instructions.cs` | VR variables for animated objects; per-car doors |
 | | `AnimatedObject.cs`, `Plugins/Object.Animated/Plugin.Parser.cs` | Remember which file each cab part came from, so a kit can name it |
-| Routes | `Plugins/Route.CsvRw/…ObjectLoader.cs`, `Structures/Route/FreeObject.cs`, `RouteManager2/CurrentRoute.cs` | Notice zebra boards in a route by their file name |
+| Routes | `Plugins/Route.CsvRw/…ObjectLoader.cs`, `Structures/Route/FreeObject.cs`, `RouteManager2/CurrentRoute.cs` | Notice zebra boards in a route by their file name; note where the route puts the models its VR file names |
+| | `RouteManager2/Tracks/Switch.cs` | The rails a set of points can be set to, readable (`AvailableTracks`), so a punch box sets them the way asked |
+| | `OpenBVE/System/Loading.cs` | Read the route's VR file before the route, apply it after |
 | Small hooks | `LibRender2/Camera/Camera.cs`, `openGL/FrameBufferObject.cs`, `Shadows/*.cs` | Move the camera to each eye without redoing visibility; shadow and picking passes return to the eye's framebuffer, not the window |
 | | `OpenBVE/Game/World.cs` | In VR your real head does the tilting: the view no longer pitches and rolls with the car |
 | | `OpenBVE/System/Loading.cs`, `TrainManager/SafetySystems/Plugin/Plugin.Functions.cs` | The R142's TOD plugin on other NTT trains; plugins find their helper DLLs |
-| | `OpenBVE/Game/Game.cs`, `Route.CsvRw/CsvRwRouteParser.cs` | Reset the zebra board list per route |
+| | `OpenBVE/Game/Game.cs`, `Route.CsvRw/CsvRwRouteParser.cs` | Reset the zebra board list (and the VR file's model places) per route |
 | | `ObjectViewer/…`, `RouteViewer/…` | Keep the two viewer tools building with the new animation variables |
 | Build | `OpenBVE.sln`, `OpenBve.csproj`, `TrainManager.csproj`, `OpenBveApi.csproj`, `RouteManager2.csproj` | The new project and files; `assets/**` copied into `Data/` |
 

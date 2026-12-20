@@ -229,10 +229,12 @@ namespace OpenBve.Graphics
 				}
 			}
 
-			// Doors: X opens/closes the left side, A the right side (OpenBVE's door keys).
+			// Doors: X opens/closes the left side, A the right side (OpenBVE's door keys). Not with an AI conductor: the
+			// doors are theirs (VrAiConductor).
 			VrHandState leftHand = input.Hand(0), rightHand = input.Hand(1);
-			SetDoorButton(input, 0, OpenBveApi.Interface.Translations.Command.DoorsLeft, leftHand.PoseValid && leftHand.Primary && !leftHand.Secondary);
-			SetDoorButton(input, 1, OpenBveApi.Interface.Translations.Command.DoorsRight, rightHand.PoseValid && rightHand.Primary);
+			bool ownDoors = !VrAiConductor.Active;
+			SetDoorButton(input, 0, OpenBveApi.Interface.Translations.Command.DoorsLeft, ownDoors && leftHand.PoseValid && leftHand.Primary && !leftHand.Secondary);
+			SetDoorButton(input, 1, OpenBveApi.Interface.Translations.Command.DoorsRight, ownDoors && rightHand.PoseValid && rightHand.Primary);
 		}
 
 		/// <summary>The handle a grip here takes: a reverser key when the pinch is on it (anywhere along it), else the nearest

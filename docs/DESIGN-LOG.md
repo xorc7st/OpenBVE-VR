@@ -2055,3 +2055,126 @@ The owner: "release it". Â§17.31 committed (4867a50) and released as 1.3.0 (ta
 before publishing: the zip installed with `/silent ... /latest` against the real GitHub (newest was 1.2.0, so it kept
 1.3.0), then the R142 driver self-test from the installed copy: all passed. The pause panel, the settings page and
 Back to the start menu are still to be tried in the headset.
+
+### 17.33 A route's own VR file, punch boxes and the yellow reach board (2026-12-20)
+
+RouteBuilder Studio is getting VR tools for route builders: punch boxes by the line whose buttons set the points, and
+a yellow board in the cab to reach the far ones. The two sides meet in a file beside the route, `<route>.vr.xml`; its
+format is written down once, in [route-vr-xml.md](route-vr-xml.md) (format 1, the same file in both projects).
+
+- **Reading it** (`VrRouteFile`): only in VR or the self-test. The file with the route's name and `.vr.xml` (any case)
+  is read in `Loading.cs` after `Game.Reset` and before the route itself, so the CSV parser knows which models to
+  note: every `Track.FreeObj` whose file is one the VR file names in `object=` (relative to the Object folder, matched
+  on the end of the path, any case) has its placement kept in `CurrentRoute.VrPlacedObjects` (its origin and its x, y,
+  z axes after its own yaw/pitch/roll and the rail's frame; `FreeObj.Watch`). After the route has loaded:
+  - `<Points>` are found among `CurrentRoute.Switches` by name; when two share a name, the nearest to `position` on
+    the right toe rail with the right `branch` wins;
+  - `<ConductorBoard>`s go into the boards found by file name (§17.14), and any of those within 2 m of one is dropped
+    as the same. Its place is its middle, so it's worked out from the numbers; its model, if found, gives only the way
+    it faces (a model's origin is seldom its middle);
+  - `<Station monitors="off">`: no platform monitors there (`VrPlatformMonitor.Build` skips it, and says how many);
+  - anything wrong (unknown points, a missing rail, a station whose name differs) is logged `VR: route VR file: ...`.
+- **Placing**: an interactable sits on its own model where the route put it (the placement of that file nearest the
+  file's numbers, within 5 m), so it lines up on curves. Without one, from the numbers: a track follower on that rail
+  at `position`, then `x` along its right and `y` along its up (with its cant), turned by `yaw`.
+- **Buttons** (`VrRouteButtons`): each button gets a round cap (20 sides, its label in dark letters on its face,
+  a lit copy for `lamp`), made at load as a world object like the platform monitors. `x, y, z` is the cap's face at
+  rest; its body runs 30 mm back along `push` into the box and it goes 8 mm in. The cab buttons' rules (§11b): a
+  pointing fingertip, or the reach board's far end, must come in through the face; the cap follows it, fires once at
+  60%, re-arms below 30%, springs back (latching: stays 40% in until pushed again). A click in that hand (on contact
+  and on firing; the board's holder for the board) and the cab buttons' click sounds at the cap. The hand stops at the
+  cap's bottom. Buttons are looked at only with a tip within 4 m of their box; caps are drawn within 250 m.
+- **What a press does**: first every `<SetPoints>` is checked; if any can't be done the whole press does nothing, and
+  a sign says why: a car of any train over the points (its span ± 0.5 m covers the switch's position and it's on one
+  of its rails), `FixedRoute`, no such points, no such way. Otherwise each switch is turned (`Toggle()`) until
+  `CurrentlySetTrack` is the rail wanted (normal: the toe rail; reverse: `branch`, else the other rail), and each
+  `<Message>` shows. Log lines: `VR: points P1 set from rail 0 to rail 1 (reverse).`, `VR: the press does nothing:
+  ...`, `VR: message: ...`.
+- **Signs**: a message (or why a press did nothing) shows on a dark blue board with a yellow edge 0.32 m above the
+  box's top button, turned to you, for 5 s; it's also put through OpenBVE's own messages.
+- **Lamps**: lit while everything the button sets is set that way (a lamp on a button that sets nothing: while it's
+  latched in).
+- **The yellow reach board** (`VrReachBoard`): 1 m long, its far end 0.9 m past the fist (route-vr-xml.md's 0.9 m),
+  10 cm wide, black handle and black tip. It hangs on the wall under the driver's side window, just behind the driver
+  (handle 45 cm below the eye, 30 cm back); in conductor mode on the panel's pillar, 40 cm under the keyhole (first
+  tries hung it over the R142 conductor's window and behind the driver's seat; the pictures showed it). A rising grip within 15 cm of its handle takes it (not with the
+  hand holding the key); it points out past the thumb (the grip pose's -z). Let go and it's back on its hook. Its far
+  end presses route buttons, not the cab's. A kit may say where it hangs: `<ReachBoard position="x,y,z" yaw="deg"
+  conductor="x,y,z" conductoryaw="deg" />`, its handle's place in the driver's car and in the conductor's car (the
+  car's frame), the board hanging down from it flat against a side wall, turned by yaw (documented in
+  `VrCabKit.cs`).
+- **Upstream changes** (all marked): `RouteManager2/VrPlacedObject.cs` (new), two lists on `CurrentRoute`,
+  `Switch.AvailableTracks` (the rails a switch can be set to, read-only), the CSV parser's free objects
+  (`FreeObject.cs`, `ObjectLoader.cs`, `CsvRwRouteParser.cs`), `Loading.cs` (two calls), `Game.Reset`.
+- **Test route** `vr-dev/routes/punchbox-test/` (ours, not a real line): a straight Rail 0, 25 m blocks; Rail 1 leaves
+  it to the right at 500 m through points P1 (`Track.Switch 0;1;0;;P1`); Test Station (stop at 400 m) with a punch box
+  on a post 2.4 m right at 399.5 m, its two holes facing the track; a zebra board at 320 m; Far Station (1355 m) on
+  Rail 0. `Punchbox test.vr.xml`: P1; the board, listed with its model (so it must be counted once); Far Station's
+  monitors off; PB 1 with button 1 (P1 reverse, a message, a lamp) and button 2 (P1 normal, a message, a lamp).
+- **Self-test** (stages 200–205, when the route has a VR file with buttons, driver mode): the file reads without
+  problems; every `<Points>` found; every interactable placed, on its own model, the numbers within 50 mm of the
+  model's placement; every cap made; the listed boards in and none twice (the test route's board is also found by its
+  file name, and is dropped as the same); a fake fingertip pushes button 1 (P1 goes
+  reverse, its lamp lit, button 2's dark, its message up); button 2 sets P1 back; the reach board, held by a fake hand,
+  pushes button 1; the train is moved onto the points and button 2 does nothing (and the sign says why); the train is
+  moved on past the points and every car is on Rail 1. Every run: the board hangs within 1.2 m of your eye, in both
+  modes; stations the VR file turns off have no monitors. Pictures: `punchbox`, `punchbox-set`, `reach-board`,
+  `reach-board-hook` (`conductor-reach-board-hook`), `after-points`.
+- **Fixed on the way**: a listed board with `object=` was put at its model's origin (3 m below the middle on the test
+  board), so the board found by file name wasn't dropped and it counted twice; now the middle comes from the numbers.
+  A self-test race: the key check after the platform-monitor pictures could come before the fake hand had let go (the
+  pictures make one slow frame), and failed once; it now waits for the hand to let go (up to 2 s).
+- **Runs** (one at a time): the R142 on the test route, driver: all passed (290 ok); the R142 on Lexington (4) VR,
+  conductor: all passed (63 ok; the board hangs 0.69 m from your eye at the post in car 4); the R142 on Lexington (4)
+  VR, driver (no VR file there, so no route stages): all passed (268 ok). Then a route saved by RouteBuilder Studio
+  itself (its own CSV and `.vr.xml`: a stop at 400 m, home signal H1 just past it with a made punch box, a siding
+  leaving at 500 m through `Track.Switch 0;1;;;P1`, made zebra boards, the far station's monitors off), the R142,
+  driver: all passed; the box on RouteBuilder's model 0 mm out, both buttons, the board, the refusal and the run onto
+  the siding as above. route-vr-xml.md then got what this reader does (cap faces, labels, board middles, `object=`
+  matching, a refused press, the board's 0.8 m over a hand, `<ReachBoard>`), the same in both projects.
+- **Not tried in the headset**: pressing a real cap with a finger, taking the board off its hook and how it sits in
+  the hand, reaching a far box with it, the looks of the caps, labels and signs, the clicks.
+### 17.34 Driver + AI conductor (2026-12-20)
+
+The owner: "add a driver + ai conductor mode". Conductor mode turned round: you drive, the AI is the conductor
+(`VrAiConductor.cs`). `/vrrole=aiconductor`, or **Driver + AI conductor** in the start menu (between Driver and
+Conductor; offered for trains whose kit has a `<Conductor>`; `vrmenu.cfg role=aiconductor`).
+
+- **The doors are the conductor's.** The driver's door-panel buttons (any `Door:` action in the driver's cab, and any
+  `Command:DoorsLeft/Right`) do nothing and log `VR: AI conductor: <button>: the doors are the conductor's`; the
+  controllers' X/A door buttons are off; the Vapor key isn't on your belt (`VrDoorPanel.KeyedForDriver` is false), so
+  the panel's other buttons work without it.
+- **At a stop**: stopped (< 0.3 km/h) at a station the train stops at, with doors to open, within the stop's
+  backward/forward tolerances and not yet boarded (`StationState` Pending): 1.5 s later (their look at the zebra
+  board) the conductor opens the platform side(s) through `VrDoorPanel.Press`, so OpenBVE counts the arrival as usual.
+  Short of or past the stop (within 60 m): logged once, doors stay shut. Doors already open while stopped at a
+  station (OpenBVE opens them at the start station and on a jump) are taken over.
+- **Closing**: at OpenBVE's departure time for the stop (`StationDepartureTime`: the timetable, at least the stop's
+  dwell; one left over from an earlier stop means the stop's dwell, at least 15 s, from opening), never sooner than
+  5 s after opening, as the panel's CLOSE does it: the train's "stand clear" announcement, the chime, then the doors.
+  At a terminal the doors stay open.
+- **The ready signal**: 1.2 s after the last door is shut, `<Conductor signal=>` (2) long buzzes (0.9 s on, 0.45 s
+  off) in your cab, with the train's own buzzer sound (`buzzer=`/`buzzerend=`, the same as in conductor mode).
+- **Your answer**: on the cab's BUZZER, the driver's button named as the conductor's `buzzerbutton=` or with BUZZER in
+  its name, or SIGNAL (R142 family: BUZZER on both door panels; R32: BUZZER and the door panel's SIGNAL; R62a: BUZZER
+  and SIGNAL BUZZER). Its own command (the secondary horn) isn't sent in this mode; it buzzes quietly in the cab.
+  The same number of buzzes, any length, under 1.5 s apart, is the answer (`the T/O answers with 2 buzzes: the train
+  may go`); anything else is logged and the conductor waits. Buzzes while theirs are sounding don't count.
+- **Leaving early** (moving before the answer, or with doors open) isn't stopped: logged (`the train leaves without
+  the conductor's signal`, `the train moves with doors open`) and counted (`Violations`), like the zebra-board misses
+  (ground rule 6).
+- **Upstream changes**: `CommandLine.cs` (`/vrrole=aiconductor`), `Program.cs` (the menu remembers the role).
+- **Self-test** (stages 170-177, with `/vrrole=aiconductor`; the cab's own checks are a plain driver run's): mode on,
+  no AI, no key on the belt, a buzzer found; the driver's door button does nothing; the conductor has the start
+  station's doors; with the dwell cut short they close and the signal comes (2 buzzes); one buzz isn't the answer, two
+  are; nothing counted against you; a jump to the next station with the doors shut there: they open after 1.5 s on
+  the platform's side and OpenBVE counts the stop (Boarding).
+- **Runs** (2026-12-20, branch `ai-conductor` in its own worktree, built from 2720361): R142 on Lexington VR
+  (aiconductor): all passed (Woodlawn taken over, Moshulu Parkway opened 1.9 s after the stop); R32 Phase I on the A
+  VR copy (aiconductor): all passed (207th Street, Dyckman Street 1.6 s); R142 driver and R142 conductor: all passed.
+  Start menu drawn with `/vrmenupreview`: the three buttons and the text fit.
+  Merged into main's checkout the same day beside §17.33 (both added to the self-test, VrRenderer and the docs):
+  R142 aiconductor, driver and conductor, R32 Phase I aiconductor and the punch-box test route all passed.
+- **Guessed, for the owner**: the driver needs no key in this mode; the cab's BUZZER answers without it; leaving
+  without the signal is only logged; the conductor's buzzes are long and yours may be any length.
+- **Not tried in the headset**: the buzzes heard in the cab, answering by hand, a whole run with real stops.

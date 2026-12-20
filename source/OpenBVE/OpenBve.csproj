@@ -209,6 +209,7 @@
     <Compile Include="Graphics\VrTod.cs" />
     <Compile Include="Graphics\VrDoorPanel.cs" />
     <Compile Include="Graphics\VrConductor.cs" />
+    <Compile Include="Graphics\VrAiConductor.cs" />
     <Compile Include="Graphics\VrKey.cs" />
     <Compile Include="Graphics\VrKeySwitch.cs" />
     <Compile Include="Graphics\VrPlatformMonitor.cs" />
@@ -218,6 +219,9 @@
     <Compile Include="Graphics\VrCord.cs" />
     <Compile Include="Graphics\VrOneBody.cs" />
     <Compile Include="Graphics\VrZebra.cs" />
+    <Compile Include="Graphics\VrRouteFile.cs" />
+    <Compile Include="Graphics\VrRouteButtons.cs" />
+    <Compile Include="Graphics\VrReachBoard.cs" />
     <Compile Include="Graphics\VrCabButtons.cs" />
     <Compile Include="Graphics\Renderers\Events.cs" />
     <Compile Include="Graphics\Renderers\Overlays.Lamp.cs" />

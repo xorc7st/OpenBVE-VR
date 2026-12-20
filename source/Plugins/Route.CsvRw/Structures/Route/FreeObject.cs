@@ -22,6 +22,9 @@ namespace CsvRwRouteParser
 		/// <summary>OpenBVE VR: the free object types (route indices) that are conductor's boards, and their files.</summary>
 		internal static readonly Dictionary<int, string> Boards = new Dictionary<int, string>();
 
+		/// <summary>OpenBVE VR: the free object types whose files the route's VR file names (VrPlacedObject.Key).</summary>
+		internal static readonly Dictionary<int, string> Watched = new Dictionary<int, string>();
+
 		internal FreeObj(double trackPosition, int type, Vector2 position, double yaw, double pitch = 0, double roll = 0) : base(trackPosition)
 		{
 			Type = type;
@@ -38,6 +41,7 @@ namespace CsvRwRouteParser
 			FreeObjects.TryGetValue(Type, out UnifiedObject obj);
 			obj?.CreateObject(WorldPosition, RailTransformation, new Transformation(Yaw, Pitch, Roll), new ObjectCreationParameters(TrackPositionOverride, StartingDistance, EndingDistance));
 			Board(obj, WorldPosition, RailTransformation, TrackPositionOverride);
+			Watch(obj, WorldPosition, RailTransformation, TrackPositionOverride);
 		}
 
 		internal void CreateRailAligned(ObjectDictionary FreeObjects, Vector3 WorldPosition, Transformation RailTransformation, double StartingDistance, double EndingDistance)
@@ -47,6 +51,7 @@ namespace CsvRwRouteParser
 			FreeObjects.TryGetValue(Type, out UnifiedObject obj);
 			obj?.CreateObject(WorldPosition, RailTransformation, new Transformation(Yaw, Pitch, Roll), new ObjectCreationParameters(TrackPosition, StartingDistance, EndingDistance));
 			Board(obj, WorldPosition, RailTransformation, TrackPosition);
+			Watch(obj, WorldPosition, RailTransformation, TrackPosition);
 		}
 
 		internal void CreateGroundAligned(ObjectDictionary FreeObjects, Vector3 WorldPosition, Transformation GroundTransformation, Vector2 Direction, double Height, double StartingDistance, double EndingDistance)
@@ -56,6 +61,28 @@ namespace CsvRwRouteParser
 			FreeObjects.TryGetValue(Type, out UnifiedObject obj);
 			obj?.CreateObject(wpos, GroundTransformation, new Transformation(Yaw, Pitch, Roll), new ObjectCreationParameters(TrackPosition, StartingDistance, EndingDistance));
 			Board(obj, wpos, GroundTransformation, TrackPosition);
+			Watch(obj, wpos, GroundTransformation, TrackPosition);
+		}
+
+		/// <summary>OpenBVE VR: if the route's VR file asks about this model, note where it went: its origin and its own axes.</summary>
+		private void Watch(UnifiedObject obj, Vector3 position, Transformation baseTransformation, double trackPosition)
+		{
+			if (obj == null || !Watched.TryGetValue(Type, out string file) || Plugin.CurrentRoute?.VrPlacedObjects == null)
+			{
+				return;
+			}
+			Transformation own = new Transformation(Yaw, Pitch, Roll);
+			Vector3 Axis(Vector3 a)
+			{
+				Vector3 v = new Vector3(a);
+				v.Rotate(own);
+				v.Rotate(baseTransformation);
+				return v;
+			}
+			Plugin.CurrentRoute.VrPlacedObjects.Add(new VrPlacedObject
+			{
+				File = file, Position = position, X = Axis(new Vector3(1, 0, 0)), Y = Axis(new Vector3(0, 1, 0)), Z = Axis(new Vector3(0, 0, 1)), TrackPosition = trackPosition
+			});
 		}
 
 		/// <summary>OpenBVE VR: if this is a conductor's board, note where it went (its middle, and the way it faces).</summary>

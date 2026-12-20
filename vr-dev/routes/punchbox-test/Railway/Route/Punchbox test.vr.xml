@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenBVE VR self-test route's VR file, written by hand to docs/route-vr-xml.md (format 1). -->
+<VrRoute version="1" generator="hand-written (OpenBVE VR self-test)">
+  <Points name="P1" position="500" rail="0" branch="1" trailing="false" />
+  <!-- the same board the route places by file name (zebra.csv): it must be counted once -->
+  <ConductorBoard position="320" rail="0" x="2.6" y="3.0" yaw="180" object="PunchboxTest\zebra.csv" />
+  <Station index="0" name="Test Station" monitors="auto" />
+  <Station index="1" name="Far Station" monitors="off" />
+  <Interactable id="pb1" name="PB 1 (test)" kind="punchbox" position="399.5" rail="0" x="2.4" y="0" yaw="0"
+                object="PunchboxTest\punchbox.csv">
+    <Button id="b1" label="1" x="-0.092" y="2.15" z="0" size="0.03" push="1,0,0" lamp="true">
+      <SetPoints name="P1" reverse="true" />
+      <Message text="Route set: P1 reverse, to Rail 1" />
+    </Button>
+    <Button id="b2" label="2" x="-0.092" y="1.97" z="0" size="0.03" push="1,0,0" colour="#E8E4D8" lamp="true">
+      <SetPoints name="P1" reverse="false" />
+      <Message text="Route set: P1 normal, straight on" />
+    </Button>
+  </Interactable>
+</VrRoute>

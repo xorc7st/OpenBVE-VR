@@ -82,6 +82,11 @@ namespace OpenBve.Graphics
 
 		private static string keyModel;
 		private static SoundBuffer buzzStart, buzzEnd;
+		/// <summary>The buzzer's sound (vr.xml buzzer=, buzzerend=) and the panel button that is the buzzer (buzzerbutton=):
+		/// also the AI conductor's (VrAiConductor), whose buzzes sound in your cab.</summary>
+		internal static SoundBuffer BuzzStart => buzzStart;
+		internal static SoundBuffer BuzzEnd => buzzEnd;
+		internal static string BuzzerName => panelBuzzer ?? "BUZZER";
 
 		/// <summary>Running; DoorsOpen at a station; Ready: doors shut, waiting for the conductor's signal; Signalled: the
 		/// T/O is about to answer; Answering: the T/O's buzzes; Clear: answered, the train may go.</summary>
@@ -601,7 +606,7 @@ namespace OpenBve.Graphics
 			Keyhole(train, out Vector3 hole, out _, out _) ? VrWalk.ToCar(train.Cars[Car], hole) : Vector3.Zero;
 
 		/// <summary>Are any doors open (or told to open, or not yet fully shut)?</summary>
-		private static bool DoorsOpen(TrainBase train)
+		internal static bool DoorsOpen(TrainBase train)
 		{
 			foreach (CarBase c in train.Cars)
 			{

@@ -1,0 +1,9 @@
+; OpenBVE VR punch box test route: a 155 m platform on the right, its edge 1.6 m from the rail, top 1.06 m up.
+CreateMeshBuilder
+Cube,1.5,0.68,77.5
+Translate,3.1,0.38,77.5
+SetColor,150,148,142
+CreateMeshBuilder
+Cube,0.15,0.01,77.5
+Translate,1.75,1.065,77.5
+SetColor,235,200,30

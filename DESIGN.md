@@ -5,7 +5,7 @@ project is, how it's put together, what's done, what's next, and the tricks lear
 step-by-step working log, with every decision and measurement, is [docs/DESIGN-LOG.md](docs/DESIGN-LOG.md). The code
 refers to its sections as `DESIGN §n`.
 
-Last updated 2026-12-19.
+Last updated 2026-12-20.
 
 ---
 
@@ -24,6 +24,8 @@ In the headset you:
 - or play **conductor mode** (every train with a kit): the AI drives, and you stand at the conductor's post in the
   middle of the train. You work the doors, give
   the ready signal, lean out of the window and point at the zebra boards;
+- or **driver + AI conductor** (log §17.34): you drive, and an AI conductor opens and closes the doors at stations and
+  buzzes you twice when the train is ready; buzz back twice on the cab's BUZZER, then go;
 - pick the train, the route and the mode from a **start menu inside the headset**.
 
 Without a headset, or with `/vr` off, it is plain OpenBVE.
@@ -71,6 +73,9 @@ source/OpenBVE/Graphics/   the game side
   VrConductor.cs           conductor mode (AI drives; post in car 5; buzzer signals)
   VrWindow.cs, VrZebra.cs  side windows you pull down; pointing at the conductor's boards
   VrPlatformMonitor.cs     OPTO: platform CCTV monitors at every station, live pictures from platform cameras
+  VrRouteFile.cs           a route's own VR file, <route>.vr.xml (docs/route-vr-xml.md): points, boards, stations
+  VrRouteButtons.cs        punch boxes by the line: caps pushed by a fingertip, setting the points; signs; lamps
+  VrReachBoard.cs          the yellow reach board in every cab, for the punch boxes an arm can't reach
   VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
   VrCord.cs                pull-cord horn (R32)
   VrMenu.cs                the start menu in the headset; its Settings page; the pause panel in the train (≡ button)
@@ -114,11 +119,16 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 | The car you're in is drawn in full however you got there, and end doors show in every car (log §17.29: the R142 conductor run, nothing in car 5 worked) | fixed; **tried in the headset** (2026-12-18): walked between cars 4 and 5, the conductor's OPEN, PARTIAL CLOSE and CLOSE work |
 | Settings page and pause panel (log §17.31): ≡ (left controller) in the train pauses: Resume, Settings (every vr.cfg setting, also on the start menu), Back to the start menu (the game starts itself again at the menu), Quit | built and self-tested (the panel's clicks, settings saved); **not tried in the headset** (the panel drawn over the cab, the menu button, the restart) |
 | Setup picks the newest (log §17.31): a downloaded Setup checks GitHub and installs the newest release instead (it downloads it and hands over to its Setup); new wizard look | built; the hand-over tested silently (1.2.9 → a test 1.3.0 feed); the window looked at; works from the first release that has it |
+| Route VR files and punch boxes (log §17.33): `<route>.vr.xml` read with the route (points by name, conductor's boards, stations without monitors, punch boxes); route buttons pushed by a fingertip set the points (refused with a train over them); the yellow reach board in every cab presses them from further away | built and self-tested on a test route (`vr-dev/routes/punchbox-test`), **not tried in the headset** |
+| Driver + AI conductor (log §17.34): you drive, the AI conductor opens the doors at the stop, closes them at the departure time with the train's announcement, buzzes the ready signal; you answer on the cab's BUZZER; the driver's door buttons, X/A and the key are off; leaving early is logged only | built and self-tested (R142, R32 Phase I); **not tried in the headset** |
 | Latest batch (log §17.22): fixed door groups (left column cars 1–5, right column 6–10), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
 2025 Kawasaki R142A by Apex, Kawasaki R211A 2025, R32 Phase I/II (three folders), and the R62a Lenox set. Kits are
 matched by **exact train folder name**.
+
+A test route of our own for route VR files: `vr-dev/routes/punchbox-test/` (a straight line, points P1 to a branch,
+two stations, a punch box at the first stop; `Punchbox test.vr.xml`).
 
 Test routes: copies of Lexington Ave (4), the A to Coney Island, the 6 (Pelham Bay) and the Franklin Ave Shuttle
 with zebra boards at the conductor's window, named `… VR.csv`. Routes aren't in this repo; the board positions are in log §17.14 and §17.21.
@@ -158,6 +168,7 @@ roles, plus one SMEE train (an R32).
 **Other switches:**
 - `/vr=1`: use the headset.
 - `/vrrole=conductor`: conductor mode.
+- `/vrrole=aiconductor`: driver + AI conductor (you drive, the AI works the doors and signals you).
 - `/vrmenu=1`: show the start menu even when a route and train are given.
 - `/vrmenupreview=out.png`: draw the start menu to a picture and quit, to check its layout with no headset.
 - `/vrmsaa=N`: anti-aliasing samples.
@@ -258,14 +269,19 @@ In rough order (log §17.1 has the full step table):
 2. **Other headsets**: any headset a tester has besides the Quest 2 (log §17.23).
 3. **Frame rate, if still short**: draw both eyes in one call (instanced stereo), or merge the route's static objects
    by texture within a block (log §17.22).
-4. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
-5. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
-6. **Headset try of §17.31**: the pause panel over the cab (≡), each setting live, Back to the start menu and on to
+4. **Headset try of §17.34** (driver + AI conductor): the conductor's buzzes heard in the cab, answering on the BUZZER,
+   the doors at each stop; the owner's word on what's guessed (no key for the driver, leaving early only logged).
+5. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
+6. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
+7. **Headset try of §17.31**: the pause panel over the cab (≡), each setting live, Back to the start menu and on to
    another train or route.
-7. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn and the settings page
+8. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn and the settings page
    are done).
-8. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
+9. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
    log's `platform monitors: n picture(s) in 10 s, x ms each` gives their cost) and the owner's word on the procedure.
-9. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
+10. **Headset try of §17.33**: push a punch box's caps from the cab window, take the reach board off its hook and
+   press a far box with it; does the board sit right in the hand (it points along the grip's -z), and is the window
+   reach right. Then RouteBuilder Studio's routes with their own `.vr.xml`.
+11. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
 
 Open questions for the owner are in log §21 (SMEE brake positions, deadman type, TOD functions, B Division lines).
