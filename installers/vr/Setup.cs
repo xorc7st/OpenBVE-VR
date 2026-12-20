@@ -34,14 +34,14 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("OpenBVE VR Setup")]
 [assembly: AssemblyProduct("OpenBVE VR")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace OpenBveVrSetup
 {
 	internal static class Program
 	{
 		internal const string Product = "OpenBVE VR";
-		internal const string Version = "1.3.0";
+		internal const string Version = "1.4.0";
 		internal const string R142 = "R142 Route System Update v1.0.1";
 
 		[STAThread]
