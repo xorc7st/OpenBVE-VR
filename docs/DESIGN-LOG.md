@@ -2178,3 +2178,12 @@ Conductor; offered for trains whose kit has a `<Conductor>`; `vrmenu.cfg role=ai
 - **Guessed, for the owner**: the driver needs no key in this mode; the cab's BUZZER answers without it; leaving
   without the signal is only logged; the conductor's buzzes are long and yours may be any length.
 - **Not tried in the headset**: the buzzes heard in the cab, answering by hand, a whole run with real stops.
+
+### 17.35 Release 1.4.0 (2026-12-20)
+
+The owner: "commit and release". §17.33 and §17.34 committed together (7e70dff, they share the self-test, VrRenderer
+and the docs) and released as 1.4.0 (tag v1.4.0, f1963ab) from a clean clone (its `packages` folder copied from the
+main checkout, since a clean clone has no NuGet packages). Checked before publishing: the zip installed with `/silent
+... /noshortcuts /latest` against the real GitHub (newest was 1.3.0, so it kept 1.4.0; `version.txt` 1.4.0, 8
+VR-ready trains), then the R142 driver + AI conductor self-test on Lexington from the installed copy: all passed.
+The AI conductor, the punch boxes and the reach board are still to be tried in the headset.
