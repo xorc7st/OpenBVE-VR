@@ -40,6 +40,12 @@
 // <Window part other travel control conductor>: the cab's side windows, pulled down and up by hand (VrWindow): the driver's
 //   cab's drop sash `part`, on the other side the cab's own sash `other` or else a mirror image of `part`, and (with a <Conductor>) both again in the conductor's
 //   car on its part `conductor`; vrstate[control .. control+3] is how far down each is (metres, up to `travel`).
+//   body ("a; b"), bodymin, bodymax: the car body's parts with walls behind the window, and the box to open in them (in
+//   the parts' own coordinates, the same for the cab and those parts).
+// <Window part photo size frame pane sill control conductor driver name>: a window only painted on the wall (DESIGN §17.41):
+//   a sash is made from the wall's picture `photo`; frame, pane, sill and cut (what the wall loses; the top bar if
+//   not given) are pixels of it (`size` wide and high). The
+//   conductor's is vrstate[control + 2]; driver="none": only the conductor's.
 // <Tod source plugin beep from to lift screen>: the R142's TOD (its pages, touch zones, route system plugin and its
 //   sounds) fitted onto this cab's TOD picture (step 11, VrTod). <TodSounds beep>: the R142's own TOD beep.
 // <Cord control name from texture travel action>: a pull cord (the SMEE horn): what of the cab part `from` is drawn with

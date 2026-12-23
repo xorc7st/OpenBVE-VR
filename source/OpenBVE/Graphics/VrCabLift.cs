@@ -229,6 +229,302 @@ namespace OpenBve.Graphics
 			return Derive(source, new[] { new ObjectState(part) { Translation = sourceState.Translation } }, null, "vr-lift:" + name);
 		}
 
+		/// <summary>A window sash made from the cab's own photo of it (DESIGN §17.41).</summary>
+		internal sealed class Sash
+		{
+			internal AnimatedObject Part;
+			/// <summary>The middle of its top bar on the inside, the way down along the wall, and the way out (the part's coordinates).</summary>
+			internal Vector3 Handle, Down, Outward;
+			/// <summary>From shut to its bottom edge on the sill (metres).</summary>
+			internal double Travel;
+			/// <summary>Wall triangles still showing the painted top bar behind the sash (0: it's cut away, and an open window is open).</summary>
+			internal int BarLeft;
+			/// <summary>The cab's wall round the window, less what was cut, and whether no more than that went.</summary>
+			internal AnimatedObject Wall;
+			internal bool WallKept;
+		}
+
+		private const double SashGap = 0.003, SashThick = 0.014;
+
+		/// <summary>Makes a sash that can move out of one that's only painted on the cab's wall: a frame 14 mm thick just
+		/// inside the wall, both faces carrying the wall's own picture of it (with the picture's see-through pane, so its
+		/// corners and latches stay), its edges the frame's colours. The places are pixels of the photo (left, top, right,
+		/// bottom): `frame` round the outside of the sash, `pane` round its opening, `sill` the line its bottom edge comes
+		/// down to; `cut` what the wall itself loses (null: the top bar). The wall may lean. Null if that photo isn't on the part there.</summary>
+		internal static Sash MakeSash(TrainBase train, int car, string file, string photo, double[] size, double[] frame, double[] pane, double sill, double[] cut, string name)
+		{
+			AnimatedObject source = VrCabButtons.FindPart(train, car, file, -1);
+			ObjectState sourceState = source?.States != null && source.States.Length > 0 ? source.States[Math.Max(0, Math.Min(source.States.Length - 1, source.CurrentState))] : null;
+			Mesh mesh = sourceState?.Prototype?.Mesh;
+			if (mesh?.Faces == null || mesh.Vertices == null)
+			{
+				Program.FileSystem.AppendToLogFile("VR: " + name + ": no part " + file + (car < 0 ? " in the driver's cab" : " in car " + car) + "; not made.");
+				return null;
+			}
+			// the wall triangle the pane's middle is painted on (the biggest, if the photo is used more than once)
+			double mu = 0.5 * (pane[0] + pane[2]) / size[0], mv = 0.5 * (pane[1] + pane[3]) / size[1];
+			double best = 0.0, u0 = 0, v0 = 0;
+			Triangle wall = default(Triangle);
+			foreach (Triangle t in Collect(mesh, v => true, false))
+			{
+				string path = (mesh.Materials[t.Material].DaytimeTexture?.Origin as OpenBveApi.Textures.PathOrigin)?.Path;
+				if (path == null || !string.Equals(System.IO.Path.GetFileName(path), photo, StringComparison.OrdinalIgnoreCase)) continue;
+				Vector2 a = mesh.Vertices[t.A.Index].TextureCoordinates, b = mesh.Vertices[t.B.Index].TextureCoordinates, c = mesh.Vertices[t.C.Index].TextureCoordinates;
+				double area = Vector3.Cross(mesh.Vertices[t.B.Index].Coordinates - mesh.Vertices[t.A.Index].Coordinates, mesh.Vertices[t.C.Index].Coordinates - mesh.Vertices[t.A.Index].Coordinates).Norm();
+				if (area <= best) continue;
+				// the picture repeats: which copy of it this triangle shows
+				for (int i = (int)Math.Floor(Math.Min(a.X, Math.Min(b.X, c.X)) - mu); i <= Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) - mu); i++)
+				{
+					for (int j = (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - mv); j <= Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) - mv); j++)
+					{
+						if (!InPicture(a, b, c, mu + i, mv + j, out double s, out double r) || s < -1e-6 || r < -1e-6 || s + r > 1.000001) continue;
+						best = area; wall = t; u0 = i; v0 = j;
+					}
+				}
+			}
+			if (best <= 0.0)
+			{
+				Program.FileSystem.AppendToLogFile("VR: " + name + ": " + photo + " isn't on " + file + " there; not made.");
+				return null;
+			}
+			Vector2 ua = mesh.Vertices[wall.A.Index].TextureCoordinates, ub = mesh.Vertices[wall.B.Index].TextureCoordinates, uc = mesh.Vertices[wall.C.Index].TextureCoordinates;
+			Vector3 pa = mesh.Vertices[wall.A.Index].Coordinates, e1 = mesh.Vertices[wall.B.Index].Coordinates - pa, e2 = mesh.Vertices[wall.C.Index].Coordinates - pa;
+			Vector2 Uv(double x, double y) => new Vector2(x / size[0] + u0, y / size[1] + v0);
+			Vector3 At(double x, double y)
+			{
+				Vector2 uv = Uv(x, y);
+				InPicture(ua, ub, uc, uv.X, uv.Y, out double s, out double r);
+				return pa + e1 * s + e2 * r;
+			}
+			Vector3 inward = Vector3.Normalize(Vector3.Cross(e1, e2));
+			if (inward.X * pa.X > 0.0) inward = -inward; // towards the car's middle
+			double midX = 0.5 * (frame[0] + frame[2]);
+			Vector3 fall = At(midX, frame[3]) - At(midX, frame[1]);
+			if (fall.Y > 0.0)
+			{
+				Program.FileSystem.AppendToLogFile("VR: " + name + ": " + photo + " is upside down there; not made.");
+				return null;
+			}
+			List<VertexTemplate> vertices = new List<VertexTemplate>();
+			List<Triangle> triangles = new List<Triangle>();
+			void Quad(Vector3 normal, params (double X, double Y, double Px, double Py, double Lift)[] corner)
+			{
+				int first = vertices.Count;
+				foreach (var c in corner) vertices.Add(new Vertex(At(c.X, c.Y) + inward * c.Lift, Uv(c.Px, c.Py)));
+				MeshFaceVertex V(int k) => new MeshFaceVertex(first + k, normal);
+				triangles.Add(new Triangle { A = V(0), B = V(1), C = V(2), Material = 0, Face2 = FaceFlags.Face2Mask });
+				triangles.Add(new Triangle { A = V(0), B = V(2), C = V(3), Material = 0, Face2 = FaceFlags.Face2Mask });
+			}
+			const double back = SashGap, front = SashGap + SashThick;
+			double fl = frame[0], ft = frame[1], fr = frame[2], fb = frame[3];
+			Quad(inward, (fl, ft, fl, ft, front), (fr, ft, fr, ft, front), (fr, fb, fr, fb, front), (fl, fb, fl, fb, front));
+			Quad(-inward, (fl, ft, fl, ft, back), (fr, ft, fr, ft, back), (fr, fb, fr, fb, back), (fl, fb, fl, fb, back));
+			// the edges round the outside and round the opening, in the picture's colours just inside the frame there
+			Vector3 downward = Vector3.Normalize(fall), across = Vector3.Normalize(At(fr, ft) - At(fl, ft));
+			void Edge(double x1, double y1, double x2, double y2, double dx, double dy, Vector3 normal) =>
+				Quad(normal, (x1, y1, x1 + dx, y1 + dy, front), (x2, y2, x2 + dx, y2 + dy, front), (x2, y2, x2 + 2 * dx, y2 + 2 * dy, back), (x1, y1, x1 + 2 * dx, y1 + 2 * dy, back));
+			double px = Math.Max(2.0, size[0] / 256.0), py = Math.Max(2.0, size[1] / 512.0);
+			Edge(fl, ft, fr, ft, 0, py, -downward);
+			Edge(fl, fb, fr, fb, 0, -py, downward);
+			Edge(fl, ft, fl, fb, px, 0, -across);
+			Edge(fr, ft, fr, fb, -px, 0, across);
+			// round the opening, but not across its rounded corners (a tenth of it each way)
+			double cx = 0.1 * (pane[2] - pane[0]), cy = 0.1 * (pane[3] - pane[1]);
+			Edge(pane[0] + cx, pane[1], pane[2] - cx, pane[1], 0, -py, downward);
+			Edge(pane[0] + cx, pane[3], pane[2] - cx, pane[3], 0, py, -downward);
+			Edge(pane[0], pane[1] + cy, pane[0], pane[3] - cy, -px, 0, across);
+			Edge(pane[2], pane[1] + cy, pane[2], pane[3] - cy, px, 0, -across);
+			// the painted top bar goes from the wall itself, or an open window would still have it, latches and all. What's
+			// left of those faces is a part of its own: a face added to a part already on show is never drawn
+			int wallMaterial = wall.Material;
+			OwnCopy(source, sourceState);
+			Mesh cutMesh = sourceState.Prototype.Mesh;
+			if (cut == null) cut = new[] { pane[0], ft, pane[2], pane[1] };
+			Mesh wallMesh = new Mesh { Vertices = new VertexTemplate[0], Faces = new MeshFace[0], Materials = cutMesh.Materials };
+			List<Triangle> wallLeft = new List<Triangle>();
+			// the picture's area the wall shows, and how many layers of it there are behind the bar
+			double Shown()
+			{
+				double sum = 0.0;
+				foreach (Mesh m in new[] { cutMesh, wallMesh })
+				{
+					foreach (Triangle t in m == cutMesh ? Collect(m, v => true, false, k => k == wallMaterial) : wallLeft)
+					{
+						Vector2 p = m.Vertices[t.A.Index].TextureCoordinates, q = m.Vertices[t.B.Index].TextureCoordinates - p, w = m.Vertices[t.C.Index].TextureCoordinates - p;
+						sum += 0.5 * Math.Abs(q.X * w.Y - q.Y * w.X);
+					}
+				}
+				return sum;
+			}
+			double shownBefore = Shown();
+			int layers = Math.Max(1, Showing(midX, 0.5 * (ft + pane[1])));
+			wallMesh = CutPicture(cutMesh, wallMaterial, Uv(cut[0], cut[1]), Uv(cut[2], cut[3]), out wallLeft);
+			double lost = shownBefore - Shown(), asked = (cut[2] - cut[0]) * (cut[3] - cut[1]) / (size[0] * size[1]);
+			changed[cutMesh] = sourceState.Prototype.Dynamic;
+			int Showing(double x, double y)
+			{
+				Vector2 uv = Uv(x, y);
+				int n = 0;
+				foreach (Mesh m in new[] { cutMesh, wallMesh })
+				{
+					foreach (Triangle t in m == cutMesh ? Collect(m, v => true, false, k => k == wallMaterial) : wallLeft)
+					{
+						if (InPicture(m.Vertices[t.A.Index].TextureCoordinates, m.Vertices[t.B.Index].TextureCoordinates, m.Vertices[t.C.Index].TextureCoordinates, uv.X, uv.Y, out double s, out double r)
+							&& s >= 0.0 && r >= 0.0 && s + r <= 1.0) n++;
+					}
+				}
+				return n;
+			}
+			Mesh sashMesh = new Mesh { Vertices = vertices.ToArray(), Faces = new MeshFace[0], Materials = new[] { mesh.Materials[wall.Material] } };
+			Sash made = new Sash
+			{
+				Part = Derive(source, new[] { new ObjectState(Build(sashMesh, triangles, null, false, Vector3.Zero)) { Translation = sourceState.Translation } }, null, "vr-sash:" + name),
+				Handle = At(midX, 0.5 * (ft + pane[1])) + inward * front,
+				Down = downward,
+				Outward = -inward,
+				Travel = (At(midX, sill) - At(midX, fb)).Norm(),
+				BarLeft = Showing(midX, 0.5 * (ft + pane[1])),
+				WallKept = lost > 0.0 && lost < asked * layers * 1.02,
+				Wall = wallLeft.Count == 0 ? null : Derive(source, new[] { new ObjectState(Build(wallMesh, wallLeft, null, false, Vector3.Zero)) { Translation = sourceState.Translation } }, null, "vr-wall:" + name)
+			};
+			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: made the {0} from {1}: {2:0.00} m wide, {3:0.00} m tall, comes down {4:0.00} m.",
+				name, photo, (At(fr, ft) - At(fl, ft)).Norm(), fall.Norm(), made.Travel));
+			return made;
+		}
+
+		/// <summary>The point (u, v) of the picture in a triangle's own terms: a + s (b - a) + t (c - a). False if the
+		/// triangle shows no area of it.</summary>
+		private struct Corner
+		{
+			internal Vector3 At, Normal;
+			internal Vector2 Uv;
+			/// <summary>Where it is in the plane the cutting is done in: its place in the picture, or along and up the wall.</summary>
+			internal Vector2 Key;
+		}
+
+		/// <summary>Cuts the rectangle lo..hi of its picture out of a mesh's faces of one material (see CutFaces).</summary>
+		private static Mesh CutPicture(Mesh mesh, int material, Vector2 lo, Vector2 hi, out List<Triangle> left) =>
+			CutFaces(mesh, m => m == material, v => v.TextureCoordinates, x => true, lo, hi, out left);
+
+		/// <summary>Cuts the rectangle lo..hi (of what `key` gives) out of a mesh's faces: each face with a triangle under it is
+		/// folded away. Returns what lies round the rectangle, as triangles of a mesh of their own.</summary>
+		private static Mesh CutFaces(Mesh mesh, Func<int, bool> uses, Func<VertexTemplate, Vector2> key, Func<double, bool> depth, Vector2 lo, Vector2 hi, out List<Triangle> left)
+		{
+			List<VertexTemplate> vertices = new List<VertexTemplate>();
+			left = new List<Triangle>();
+			foreach (MeshFace face in mesh.Faces)
+			{
+				MeshFaceVertex[] whole = face.Vertices;
+				if (whole == null || whole.Length < 3 || !uses(face.Material)) continue;
+				List<Triangle> triangles = Collect(new Mesh { Vertices = mesh.Vertices, Faces = new[] { face }, Materials = mesh.Materials }, v => true, false);
+				if (!triangles.Exists(t => Under(mesh, t, key, depth, lo, hi))) continue;
+				foreach (Triangle t in triangles)
+				{
+					List<Corner> all = Corners(mesh, t, key);
+					if (!Under(mesh, t, key, depth, lo, hi)) { Put(all, vertices, t, left); continue; }
+					Put(Clip(all, 0, lo.X, true), vertices, t, left);
+					Put(Clip(all, 0, hi.X, false), vertices, t, left);
+					List<Corner> between = Clip(Clip(all, 0, lo.X, false), 0, hi.X, true);
+					Put(Clip(between, 1, lo.Y, true), vertices, t, left);
+					Put(Clip(between, 1, hi.Y, false), vertices, t, left);
+				}
+				for (int k = 1; k < whole.Length; k++) whole[k].Index = whole[0].Index;
+			}
+			return new Mesh { Vertices = vertices.ToArray(), Faces = new MeshFace[0], Materials = mesh.Materials };
+		}
+
+		private static List<Corner> Corners(Mesh mesh, Triangle t, Func<VertexTemplate, Vector2> key)
+		{
+			Corner Of(MeshFaceVertex v) => new Corner { At = mesh.Vertices[v.Index].Coordinates, Uv = mesh.Vertices[v.Index].TextureCoordinates, Normal = v.Normal, Key = key(mesh.Vertices[v.Index]) };
+			return new List<Corner> { Of(t.A), Of(t.B), Of(t.C) };
+		}
+
+		/// <summary>Whether part of a triangle lies in the rectangle, at a depth (x) that counts.</summary>
+		private static bool Under(Mesh mesh, Triangle t, Func<VertexTemplate, Vector2> key, Func<double, bool> depth, Vector2 lo, Vector2 hi)
+		{
+			List<Corner> piece = Clip(Clip(Clip(Clip(Corners(mesh, t, key), 0, lo.X, false), 0, hi.X, true), 1, lo.Y, false), 1, hi.Y, true);
+			if (piece.Count < 3) return false;
+			double x = 0.0;
+			foreach (Corner c in piece) x += c.At.X;
+			return depth(x / piece.Count);
+		}
+
+		/// <summary>Opens a box min..max (the part's own coordinates) in a side wall of car `car`'s body: a body with a cab wall
+		/// of its own, a little off the driver's cab's, shows through that cab's window (the R211A, DESIGN §17.41). What's left
+		/// of the faces it cuts comes back as a part of its own (null: nothing was there), and `still` says how many triangles
+		/// are left inside the box.</summary>
+		internal static AnimatedObject OpenWall(TrainBase train, int car, string file, Vector3 min, Vector3 max, string name, out int still)
+		{
+			still = 0;
+			AnimatedObject source = VrCabButtons.FindPart(train, car, file, -1);
+			ObjectState sourceState = source?.States != null && source.States.Length > 0 ? source.States[Math.Max(0, Math.Min(source.States.Length - 1, source.CurrentState))] : null;
+			if (sourceState?.Prototype?.Mesh?.Faces == null || sourceState.Prototype.Mesh.Vertices == null)
+			{
+				Program.FileSystem.AppendToLogFile("VR: " + name + ": no part " + file + " in car " + car + " to open.");
+				return null;
+			}
+			OwnCopy(source, sourceState);
+			Mesh mesh = sourceState.Prototype.Mesh;
+			Vector2 Key(VertexTemplate v) => new Vector2(v.Coordinates.Z, v.Coordinates.Y);
+			bool Depth(double x) => x >= min.X && x <= max.X;
+			Vector2 lo = new Vector2(min.Z, min.Y), hi = new Vector2(max.Z, max.Y);
+			int before = Collect(mesh, v => true, false).FindAll(t => Under(mesh, t, Key, Depth, lo, hi)).Count;
+			Mesh wall = CutFaces(mesh, m => true, Key, Depth, lo, hi, out List<Triangle> left);
+			changed[mesh] = sourceState.Prototype.Dynamic;
+			still = Collect(mesh, v => true, false).FindAll(t => Under(mesh, t, Key, Depth, lo, hi)).Count + left.FindAll(t => Under(wall, t, Key, Depth, lo, hi)).Count;
+			Program.FileSystem.AppendToLogFile("VR: " + name + ": opened " + file + " of car " + car + " behind it (" + before + " triangle(s) cut, " + still + " left in the way).");
+			return left.Count == 0 ? null : Derive(source, new[] { new ObjectState(Build(wall, left, null, false, Vector3.Zero)) { Translation = sourceState.Translation } }, null, "vr-wall:" + name);
+		}
+
+		/// <summary>The part of a polygon on one side of a line (axis 0 or 1 of its corners' keys).</summary>
+		private static List<Corner> Clip(List<Corner> polygon, int axis, double at, bool below)
+		{
+			List<Corner> kept = new List<Corner>();
+			double Side(Corner c) => (below ? 1.0 : -1.0) * (at - (axis == 0 ? c.Key.X : c.Key.Y));
+			for (int i = 0; i < polygon.Count; i++)
+			{
+				Corner a = polygon[i], b = polygon[(i + 1) % polygon.Count];
+				double da = Side(a), db = Side(b);
+				if (da >= 0.0) kept.Add(a);
+				if (da > 0.0 && db < 0.0 || da < 0.0 && db > 0.0)
+				{
+					double k = da / (da - db);
+					kept.Add(new Corner { At = a.At + (b.At - a.At) * k, Uv = a.Uv + (b.Uv - a.Uv) * k, Key = a.Key + (b.Key - a.Key) * k, Normal = a.Normal });
+				}
+			}
+			// only a line or a point left: nothing
+			double area = 0.0;
+			for (int i = 0; i < kept.Count; i++)
+			{
+				Vector2 p = kept[i].Key, q = kept[(i + 1) % kept.Count].Key;
+				area += p.X * q.Y - q.X * p.Y;
+			}
+			return Math.Abs(area) < 1e-9 ? new List<Corner>() : kept;
+		}
+
+		private static void Put(List<Corner> polygon, List<VertexTemplate> vertices, Triangle like, List<Triangle> into)
+		{
+			for (int k = 1; k + 1 < polygon.Count; k++)
+			{
+				MeshFaceVertex Add(Corner c)
+				{
+					vertices.Add(new Vertex(c.At, c.Uv));
+					return new MeshFaceVertex(vertices.Count - 1, c.Normal);
+				}
+				into.Add(new Triangle { A = Add(polygon[0]), B = Add(polygon[k]), C = Add(polygon[k + 1]), Material = like.Material, Face2 = like.Face2 });
+			}
+		}
+
+		private static bool InPicture(Vector2 a, Vector2 b, Vector2 c, double u, double v, out double s, out double t)
+		{
+			double x1 = b.X - a.X, y1 = b.Y - a.Y, x2 = c.X - a.X, y2 = c.Y - a.Y, det = x1 * y2 - x2 * y1;
+			s = t = 0.0;
+			if (Math.Abs(det) < 1e-12) return false;
+			s = ((u - a.X) * y2 - x2 * (v - a.Y)) / det;
+			t = (x1 * (v - a.Y) - (u - a.X) * y1) / det;
+			return true;
+		}
+
 		/// <summary>How far a painted button's cap stands out of the wall (it can't be pushed further in than this).</summary>
 		internal const double PaintedProud = 0.004;
 		private const double PaintedLampProud = 0.0012;

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- OpenBVE VR for a standalone headset (docs/standalone-study.md, stage S1; DESIGN-LOG §17.40).
+       Draws a route pack baked on the PC (/vrbake) with OpenXR and OpenGL ES 3 multiview. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>OpenBveVr.Quest</RootNamespace>
+    <ApplicationId>org.openbvevr.quest</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- the tools installed for this project (see quest/README.md) -->
+    <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == '' And Exists('$(USERPROFILE)\Android\Sdk')">$(USERPROFILE)\Android\Sdk</AndroidSdkDirectory>
+    <JavaSdkDirectory Condition="'$(JavaSdkDirectory)' == '' And Exists('$(USERPROFILE)\Android\jdk17')">$(USERPROFILE)\Android\jdk17</JavaSdkDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- shared with the PC build -->
+    <Compile Include="..\source\OpenBveVr\OpenXr.cs" Link="Shared\OpenXr.cs" />
+    <Compile Include="..\source\VrPack\Pack.cs" Link="Shared\Pack.cs" />
+  </ItemGroup>
+  <!-- The Khronos OpenXR loader for Android (libopenxr_loader.so from openxr_loader_for_android-*.aar). Not in the repo:
+       see quest/README.md. Without it the app builds but can't start OpenXR. -->
+  <ItemGroup Condition="Exists('lib\arm64-v8a\libopenxr_loader.so')">
+    <AndroidNativeLibrary Include="lib\arm64-v8a\libopenxr_loader.so" Abi="arm64-v8a" />
+  </ItemGroup>
+</Project>

@@ -26,7 +26,13 @@ namespace OpenBve.Graphics
 		internal static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
 		/// <summary>Set by the command line: that run keeps its own value and the settings page shows it.</summary>
-		internal static bool StatsFromCommandLine, MirrorFromCommandLine, MsaaFromCommandLine;
+		internal static bool StatsFromCommandLine, MirrorFromCommandLine, MsaaFromCommandLine, TexArrayFromCommandLine;
+
+		/// <summary>The faster drawing path (VrTexArray, DESIGN §17.41): 0 off, else its texture layers' size (256 or 512 px).
+		/// From the next start.</summary>
+		internal static int FastDrawing;
+		private static readonly int[] FastSteps = { 0, 256, 512 };
+		private static readonly string[] VignetteNames = { "Off", "Light", "Strong" };
 
 		/// <summary>Check GitHub for a newer release when the shortcut starts the game (update.cfg check=).</summary>
 		internal static bool UpdateCheck = true;
@@ -50,15 +56,39 @@ namespace OpenBve.Graphics
 			},
 			new Setting
 			{
-				Name = "Walking speed", Note = "left stick, top speed",
+				Name = "Walking speed", Note = "top speed, with the stick",
 				Value = () => VrRenderer.WalkSpeed.ToString("0.0", Inv) + " m/s",
 				Step = d => VrRenderer.WalkSpeed = Clamp(Math.Round(VrRenderer.WalkSpeed * 10 + d) / 10, VrRenderer.MinWalkSpeed, VrRenderer.MaxWalkSpeed)
 			},
 			new Setting
 			{
-				Name = "Turning", Note = "right stick left and right",
+				Name = "Turning", Note = "with the other stick",
 				Value = () => VrRenderer.SnapTurnDegrees <= 0 ? "Smooth" : VrRenderer.SnapTurnDegrees.ToString("0", Inv) + "° a push",
 				Step = d => VrRenderer.SnapTurnDegrees = TurnSteps[Next(Array.IndexOf(TurnSteps, Nearest(TurnSteps, VrRenderer.SnapTurnDegrees)), d, TurnSteps.Length)]
+			},
+			new Setting
+			{
+				Name = "Sticks", Note = "which hand's stick walks",
+				Value = () => VrComfort.LeftHanded ? "Right walks" : "Left walks",
+				Step = d => VrComfort.LeftHanded = !VrComfort.LeftHanded
+			},
+			new Setting
+			{
+				Name = "Seat height", Note = "seated, from the train's own",
+				Value = () => Math.Abs(VrComfort.SeatHeight) < 0.005 ? "The train's" : (VrComfort.SeatHeight * 100).ToString("+0;-0", Inv) + " cm",
+				Step = d => VrRenderer.SetSeatHeight(Clamp(Math.Round(VrComfort.SeatHeight * 50 + d) / 50, VrComfort.MinSeatHeight, VrComfort.MaxSeatHeight))
+			},
+			new Setting
+			{
+				Name = "Vignette", Note = "dark edges while a stick moves you",
+				Value = () => VignetteNames[VrComfort.Vignette],
+				Step = d => VrComfort.Vignette = Next(VrComfort.Vignette, d, VignetteNames.Length)
+			},
+			new Setting
+			{
+				Name = "Faster drawing", Note = "softer textures; from the next start",
+				Value = () => FastDrawing <= 0 ? "Off" : FastDrawing <= 256 ? "On" : "On, sharper",
+				Step = d => FastDrawing = FastSteps[Next(Array.IndexOf(FastSteps, NearestInt(FastSteps, FastDrawing)), d, FastSteps.Length)]
 			},
 			new Setting
 			{
@@ -98,7 +128,7 @@ namespace OpenBve.Graphics
 			},
 			new Setting
 			{
-				Name = "Headset graphics", Note = "how the picture reaches the headset; next start",
+				Name = "Headset graphics", Note = "OpenGL or D3D; from the next start",
 				Value = () => VrRenderer.Graphics == "opengl" ? "OpenGL" : VrRenderer.Graphics == "d3d11" ? "Direct3D 11" : "Automatic",
 				Step = d => VrRenderer.Graphics = GraphicsSteps[Next(Math.Max(0, Array.IndexOf(GraphicsSteps, VrRenderer.Graphics)), d, GraphicsSteps.Length)]
 			},
@@ -152,6 +182,18 @@ namespace OpenBve.Graphics
 						case "snapturn":
 							if (number) VrRenderer.SnapTurnDegrees = Clamp(value, 0.0, 90.0);
 							break;
+						case "sticks":
+							VrComfort.LeftHanded = v == "right";
+							break;
+						case "seatheight":
+							if (number) VrRenderer.SetSeatHeight(Clamp(value, VrComfort.MinSeatHeight, VrComfort.MaxSeatHeight));
+							break;
+						case "vignette":
+							if (number) VrComfort.Vignette = (int)Clamp(value, 0, VignetteNames.Length - 1);
+							break;
+						case "fastdrawing":
+							if (number) FastDrawing = value <= 0 ? 0 : NearestInt(FastSteps, Math.Max(256, (int)value));
+							break;
 						case "farscenery":
 							if (number) VrRenderer.FarScenery = value <= 0.0 ? 0.0 : Math.Max(100.0, value);
 							break;
@@ -188,6 +230,10 @@ namespace OpenBve.Graphics
 					{ "playersize", "playerSize=" + VrRenderer.PlayerScale.ToString("0.000", Inv) },
 					{ "walkspeed", "walkSpeed=" + VrRenderer.WalkSpeed.ToString("0.00", Inv) },
 					{ "snapturn", "; right stick left/right turns the view: degrees a push (0 = smooth)\r\nsnapTurn=" + VrRenderer.SnapTurnDegrees.ToString("0", Inv) },
+					{ "sticks", "; the stick that walks: left or right\r\nsticks=" + (VrComfort.LeftHanded ? "right" : "left") },
+					{ "seatheight", "; seated, your eyes this far above the train's own driver's eye (metres)\r\nseatHeight=" + VrComfort.SeatHeight.ToString("0.00", Inv) },
+					{ "vignette", "; dark edges while a stick moves you: 0 off, 1 light, 2 strong\r\nvignette=" + VrComfort.Vignette.ToString(Inv) },
+					{ "fastdrawing", "; draw the scenery from texture arrays, faster but softer: 0 off, else 256 or 512 pixels; from the next start\r\nfastDrawing=" + FastDrawing.ToString(Inv) },
 					{ "farscenery", "; scenery farther than this (metres) isn't drawn in the headset, for frame rate (0 = the game's viewing distance)\r\nfarScenery=" + VrRenderer.FarScenery.ToString("0", Inv) },
 					{ "platformmonitors", "; OPTO platform CCTV monitors at stations (driver mode)\r\nplatformMonitors=" + (VrPlatformMonitor.Enabled ? "true" : "false") },
 					{ "stats", "; frame times in the headset\r\nstats=" + (VrRenderer.ShowStats ? "true" : "false") },

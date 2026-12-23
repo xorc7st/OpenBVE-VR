@@ -140,6 +140,10 @@ namespace OpenBve.Graphics
 				if (l == null) continue;
 				foreach (FaceState f in l) yield return f;
 			}
+			if (VrTexArray.Active)
+			{
+				foreach (FaceState f in VrTexArray.TakenFaces) yield return f;
+			}
 		}
 
 		/// <summary>The faces whose objects can be in the view, in the same order.</summary>
@@ -400,6 +404,12 @@ namespace OpenBve.Graphics
 						overlayOpaqueFaces = VrCull(overlayOpaqueFaces);
 						overlayAlphaFaces = VrCull(overlayAlphaFaces);
 					}
+					// OpenBVE VR: the static scenery the texture-array path draws in one call per mesh (DESIGN §17.38)
+					if (VrTexArray.Active)
+					{
+						VrTexArray.Take(ref opaqueFaces, ref alphaFaces);
+						VrTexArray.Take(ref overlayOpaqueFaces, ref overlayAlphaFaces, true); // the cab's (DESIGN §17.40)
+					}
 					vrOpaqueFaces = opaqueFaces;
 					vrAlphaFaces = alphaFaces;
 					vrOverlayOpaqueFaces = overlayOpaqueFaces;
@@ -412,6 +422,11 @@ namespace OpenBve.Graphics
 			AlphaDrawCalls = 0;
 			RenderOpaqueFaces(opaqueFaces);
 			EndAlphaToCoverage(alphaToCoverage);
+			if (VrEyeActive && VrTexArray.Active)
+			{
+				OpaqueDrawCalls += VrTexArray.Draw(this);
+				lastObjectState = null;
+			}
 
 			// alpha face
 			ResetOpenGlState();
@@ -536,6 +551,12 @@ namespace OpenBve.Graphics
                 bool overlayAlphaToCoverage = BeginAlphaToCoverage();
                 RenderOpaqueFaces(overlayOpaqueFaces);
                 EndAlphaToCoverage(overlayAlphaToCoverage);
+				// OpenBVE VR: the cab's faces on the texture-array path (DESIGN §17.40)
+				if (VrEyeActive && VrTexArray.Active)
+				{
+					OpaqueDrawCalls += VrTexArray.Draw(this, true);
+					lastObjectState = null;
+				}
 
 				// OpenBVE VR: the player's hands, after the cab's solid faces and before its glass.
 				if (VrEyeActive)

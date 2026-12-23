@@ -55,4 +55,10 @@
              buzzer="Sounds/Other/Buzzer.wav" key="../Common/VaporKey.csv">
     <Panel name="conductor's left panel" panel="LeftDoorPanel.csv" min="-1.20,2.05,6.33" max="-1.16,2.70,6.60" face="-1,0,0" keyhole="-1.18,2.5,6.465" middle="-1.18,2.5,6.4506" />
   </Conductor>
+
+  <!-- The cab's side window (DESIGN §17.41): one sash, painted on the wall (WallSide.png) and made to move: grip its top bar
+       and it drops down inside the wall, as on the real car. The places are the photo's pixels. The conductor's cab has the
+       same wall. The half cab has no left-hand window. -->
+  <Window part="3D Cab/halfCab.b3d" photo="WallSide.png" size="512,1024" frame="112,116,431,507" pane="140,135,403,494" cut="112,116,431,507" sill="833"
+          control="30" conductor="R62a Exterior/Interior/Cab/HalfCab.b3d" />
 </VrCab>

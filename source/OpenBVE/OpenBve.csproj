@@ -203,6 +203,14 @@
     <Compile Include="Graphics\VrCabControls.cs" />
     <Compile Include="Graphics\VrCabTouch.cs" />
     <Compile Include="Graphics\VrSelfTest.cs" />
+    <Compile Include="Graphics\VrComfort.cs" />
+    <Compile Include="Graphics\VrQuestBudget.cs" />
+    <Compile Include="Graphics\VrStaticMerge.cs" />
+    <Compile Include="Graphics\VrTexArray.cs" />
+    <Compile Include="Graphics\VrHeapReport.cs" />
+    <Compile Include="..\VrPack\Pack.cs">
+      <Link>Graphics\VrPack\Pack.cs</Link>
+    </Compile>
     <Compile Include="Graphics\VrWalk.cs" />
     <Compile Include="Graphics\VrCabKit.cs" />
     <Compile Include="Graphics\VrCabLift.cs" />

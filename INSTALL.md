@@ -177,9 +177,13 @@ Shown with Touch's names. On other controllers the same jobs are on these button
 | **Right stick up / down** | raise or lower your view |
 | **Hold Y + right stick** | player size (how big the train feels); saved |
 | **Hold Y + left stick** | walking speed; saved |
-| **Grip a side window** and pull | open it; lean out |
+| **Grip a side window's top bar** and pull down | open it; lean out (every kit train has one on the right; the R142 family and the R211A on the left too) |
 | **Point at the zebra board** (conductor) | acknowledge it at a stop |
 | **≡ menu button** (left controller) | pause: Resume, Settings, Back to the start menu (pick another train or route), Quit |
+
+**Left-handed:** Settings → Sticks → *Right walks* swaps the two sticks: the right one walks, its click held sits and
+stands, and B held changes size and speed; the left one turns and raises. The door key starts on your left hip. Your hands
+work everything the same either way.
 
 **Conductor mode:** you start at the conductor's post in car 5 with the key on your belt. Turn the key to ON in a door
 panel, and use OPEN / CLOSE. Each panel works the doors on its own side of the train; on either panel the left column
@@ -203,6 +207,10 @@ straight away. They live in `vr.cfg` in the settings folder:
 | `playerSize` | your size relative to the train (smaller = train feels bigger) | 0.90 |
 | `walkSpeed` | walking speed, m/s (0.2–2) | 1.25 |
 | `snapTurn` | degrees per snap turn; 0 = smooth turning | 30 |
+| `sticks` | the stick that walks: `left` or `right` | left |
+| `seatHeight` | seated, your eyes this far above the train's own driver's eye, m (-0.30 to 0.30) | 0 |
+| `vignette` | dark edges while a stick moves or smoothly turns you: 0 off, 1 light, 2 strong | 0 |
+| `fastDrawing` | the faster drawing path: 0 off, or its texture size, 256 or 512 px (softer textures, about half the drawing calls; from the next start) | 0 |
 | `farScenery` | how far scenery is drawn, m (0 = OpenBVE's own distance) | 350 |
 | `platformMonitors` | OPTO platform CCTV monitors at stations (driver mode) | true |
 | `stats` | frame times shown in the headset | true |

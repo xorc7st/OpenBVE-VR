@@ -312,6 +312,21 @@ namespace LibRender2.Objects
 			return classification;
 		}
 
+		/// <summary>OpenBVE VR: whether a static object's face is drawn in the solid pass (so its draw order never matters
+		/// and it can be merged with others, VrStaticMerge, docs/standalone-study.md §4).</summary>
+		public bool IsSolidStaticFace(ObjectState state, MeshFace face)
+		{
+			return !ClassifyFace(state, face, ObjectType.Static).Alpha;
+		}
+
+		/// <summary>OpenBVE VR: whether a see-through face is a cut-out (its texture's pixels are fully clear or fully solid,
+		/// not additive), which could be drawn with an alpha test in the solid pass, unsorted (docs/standalone-study.md §4).</summary>
+		public bool IsCutoutFace(ObjectState state, MeshFace face)
+		{
+			AlphaFaceClassification c = ClassifyFace(state, face, ObjectType.Static);
+			return c.Alpha && c.BinaryAlpha && !c.AdditiveBlend;
+		}
+
 		/// <summary>Gets the transparency type of a material texture, defaulting to opaque if it cannot be decoded</summary>
 		private TextureTransparencyType GetTextureTransparencyType(Texture handle)
 		{

@@ -16,6 +16,13 @@
 		{
 			version = ExecuteGitCommand("describe --tags");
 			infoVersion = version;
+			// OpenBVE VR: our tags are "v1.4.0", which isn't a valid assembly version: use the date-based one then
+			Version parsed;
+			if (!Version.TryParse(version, out parsed))
+			{
+				version = string.Empty;
+				infoVersion = string.Empty;
+			}
 		}
 	}
 	catch
@@ -33,13 +40,32 @@
 			//The revision represents the total number of minutes since midnight when this version was built.
 			int revision = (int)DateTime.Now.TimeOfDay.TotalMinutes;
 			version = string.Format("{0}.{1}.{2}.{3}", major, minor, build, revision);
-			infoVersion = string.Format("{0}-{1}", version, Environment.UserName);
+			infoVersion = version; // OpenBVE VR: no user name in the version shown
 		}
 		catch
 		{
 			version = string.Format("{0}.{1}.0.0", major, minor);
 			infoVersion = string.Format("{0}-unknown", version);
 		}
+	}
+	// OpenBVE VR: the version shown (start screen, About, crash logs) is the OpenBVE VR release, from the installer's
+	// Version constant (installers/vr/Setup.cs), which every release bumps. The assembly version stays OpenBVE's own,
+	// so OpenBVE's "check for updates" still compares against upstream as before.
+	try
+	{
+		string setup = Path.Combine(Path.GetDirectoryName(Host.TemplateFile), "..", "..", "..", "installers", "vr", "Setup.cs");
+		foreach (string line in File.ReadAllLines(setup))
+		{
+			int at = line.IndexOf("const string Version = \"");
+			if (at < 0) continue;
+			int start = at + "const string Version = \"".Length;
+			int end = line.IndexOf('"', start);
+			if (end > start) infoVersion = line.Substring(start, end - start);
+			break;
+		}
+	}
+	catch
+	{
 	}
  #>
 

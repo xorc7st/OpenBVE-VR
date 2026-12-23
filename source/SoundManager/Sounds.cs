@@ -227,6 +227,22 @@ namespace SoundManager
 
 		// --- registering buffers ---
 
+		/// <summary>OpenBVE VR: how many sound buffers are loaded and their size in bytes (as OpenAL holds them), for the
+		/// Quest budget run (docs/standalone-study.md §7).</summary>
+		public long LoadedBufferBytes(out int count)
+		{
+			long bytes = 0;
+			count = 0;
+			for (int i = 0; i < Buffers.Count; i++)
+			{
+				if (Buffers[i] == null || Buffers[i].Loaded != SoundBufferState.Loaded || Buffers[i].OpenAlBufferName == 0) continue;
+				OpenTK.Audio.OpenAL.AL.GetBuffer(Buffers[i].OpenAlBufferName, OpenTK.Audio.OpenAL.ALGetBufferi.Size, out int size);
+				bytes += size;
+				count++;
+			}
+			return bytes;
+		}
+
 		/// <summary>Registers a sound buffer and returns a handle to the buffer.</summary>
 		/// <param name="path">The path to the sound.</param>
 		/// <param name="radius">The default effective radius.</param>

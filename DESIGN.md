@@ -79,6 +79,7 @@ source/OpenBVE/Graphics/   the game side
   VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
   VrCord.cs                pull-cord horn (R32)
   VrMenu.cs                the start menu in the headset; its Settings page; the pause panel in the train (≡ button)
+  VrComfort.cs             left-handed sticks, seat height, the vignette
   VrSettings.cs            every headset setting: vr.cfg (and update.cfg) read and written, the settings page's rows
   VrSelfTest.cs            desktop self-test with fake hands (see §5)
 
@@ -118,6 +119,7 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 | Conductor mode now goes to the post on any train and route (log §17.28: the conductor's panel in a far car was left out as a small part) | fixed; **tried in the headset** (R142, (4) to Flatbush, 2026-12-18): at the post from the start |
 | The car you're in is drawn in full however you got there, and end doors show in every car (log §17.29: the R142 conductor run, nothing in car 5 worked) | fixed; **tried in the headset** (2026-12-18): walked between cars 4 and 5, the conductor's OPEN, PARTIAL CLOSE and CLOSE work |
 | Settings page and pause panel (log §17.31): ≡ (left controller) in the train pauses: Resume, Settings (every vr.cfg setting, also on the start menu), Back to the start menu (the game starts itself again at the menu), Quit | built and self-tested (the panel's clicks, settings saved); **not tried in the headset** (the panel drawn over the cab, the menu button, the restart) |
+| Comfort settings, "Faster drawing", window sashes on the R32s, R62a and R211A, the R211A's walk-back, the pause panel no longer showing the loading page (log §17.41) | built and self-tested, **not tried in the headset** |
 | Setup picks the newest (log §17.31): a downloaded Setup checks GitHub and installs the newest release instead (it downloads it and hands over to its Setup); new wizard look | built; the hand-over tested silently (1.2.9 → a test 1.3.0 feed); the window looked at; works from the first release that has it |
 | Route VR files and punch boxes (log §17.33): `<route>.vr.xml` read with the route (points by name, conductor's boards, stations without monitors, punch boxes); route buttons pushed by a fingertip set the points (refused with a train over them); the yellow reach board in every cab presses them from further away | built and self-tested on a test route (`vr-dev/routes/punchbox-test`), **not tried in the headset** |
 | Driver + AI conductor (log §17.34): you drive, the AI conductor opens the doors at the stop, closes them at the departure time with the train's announcement, buzzes the ready signal; you answer on the cab's BUZZER; the driver's door buttons, X/A and the key are off; leaving early is logged only | built and self-tested (R142, R32 Phase I); **not tried in the headset** |
@@ -134,10 +136,7 @@ Test routes: copies of Lexington Ave (4), the A to Coney Island, the 6 (Pelham B
 with zebra boards at the conductor's window, named `… VR.csv`. Routes aren't in this repo; the board positions are in log §17.14 and §17.21.
 
 **Known issues**
-- R211A self-test: walking back stops in car 0 (z −8.16). Its cars are 15.54 m apart in its own config but about
-  18.3 m long as modelled, so the bodies overlap by nearly 3 m and the end doors land inside the next car (log §17.28).
-- Windows: only the R142 family's and the R211A's right-hand sash move. The R211A's left window, the R32s' and the
-  R62a's are see-through photos on the wall with no sash to move; you lean out through them all the same.
+- The R32s' and the R62a's cabs have no left-hand window (a blank wall there), so nothing to pull down on that side.
 - The R32's door panel isn't labelled in its photo: its buttons are read as the R62a's labelled panel (above the key
   CLOSE, below it OPEN, bottom row SIGNAL and a spare). Needs the owner's check.
 - Zebra boards sit for one train's post: on the A copy the 8-car R32 stops with the board 2.7 m back, and the 4-car
@@ -174,6 +173,21 @@ roles, plus one SMEE train (an R32).
 - `/vrmsaa=N`: anti-aliasing samples.
 - `/vrmirror=N`: mirror every Nth frame to the window.
 - `/vrstats=0|1`: the stats overlay.
+- `/vrquestbudget=1`: the Quest budget run (docs/standalone-study.md §7): jumps to 12 stations, logs draw calls, a
+  breakdown of what's drawn, the memory and a verdict (`VR quest budget:` lines, and `vrquestbudget.txt`), then quits.
+  `vr-dev/tools/questbudget.sh` wraps it. With it: `/vrviewdist=N` (scenery drawn to N m) and `/vrmerge=1` (the
+  per-block merge; worse than none, kept for the record, log §17.37), `/vrheap=1` (a heap snapshot by type at the end).
+- `/vrtexarray=1` (or `=N`, layer size in px, default 256): the static scenery is drawn from texture arrays, one call
+  per mesh, with cut-outs in the solid pass (`VrTexArray.cs`, headset view only, log §17.38). Halves the draw calls
+  and the CPU time on Lexington; textures are softer at 256 px. Off by default until tested in the headset. The
+  budget run saves each sampled view with it on and off (`VrSelfTest/qb-NN-arrays.png` / `-plain.png`).
+  Since log §17.40 it also takes see-through faces (a second, blended pass; `/vrseethrough=0` leaves them out), the
+  player's train (`/vrarraytrain=0` leaves it out), the cab pass, and emissive and unlit materials.
+- `/vrbake=FILE.obvrpack`: writes the route pack for the standalone headset (texture layers, meshes, placed objects,
+  Rail 0, stations, light and fog, the cab from the driver's seat; `source/VrPack/Pack.cs`, log §17.40). Uses the
+  texture-array path; the pack is saved a few seconds in, once the cab has been seen.
+- `/vrpack=FILE.obvrpack`: draws the static scenery from a pack with the pack's own visibility, and the cab pass from
+  the pack's cab, as the Quest app does; for checking a pack on the PC (with `/vrquestbudget=1` it is pictured).
 
 **Reading a headset run.** The log (`log.txt` in the settings folder) gets these lines every 10 s:
 - `VR stats (10 s): fps, missed frames, CPU/GPU ms, draw calls`;
@@ -182,7 +196,9 @@ roles, plus one SMEE train (an R32).
 Every `VR:` line is an event: doors, the key, buttons, the conductor, boards. Ask the tester to play, then read the
 log. At 72 Hz the budget is 13.9 ms.
 
-**Making a release.** Build Release from a clean clone (so nothing local slips in), then run
+**Making a release.** First set the new version in `installers/vr/Setup.cs` (`const string Version`) and commit it:
+the game's own version label (start screen, About, crash logs) is read from there at build time (log §17.39). Build
+Release from a clean clone (so nothing local slips in), then run
 `installers/vr/make-release.sh VERSION <clone>/bin_release`. It packs `OpenBVE-VR-VERSION.zip` in `installers/vr/out/`:
 `Setup.exe` (compiled from `installers/vr/Setup.cs` with the .NET Framework's `csc`, no extra tools), `README.txt` and
 the game in `OpenBVE VR/`, without `.pdb`s, `UserData` or the R142's `LeftDoorPanel.png` (the installer copies that
@@ -272,16 +288,26 @@ In rough order (log §17.1 has the full step table):
 4. **Headset try of §17.34** (driver + AI conductor): the conductor's buzzes heard in the cab, answering on the BUZZER,
    the doors at each stop; the owner's word on what's guessed (no key for the driver, leaving early only logged).
 5. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
-6. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines).
+6. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines). Waits for the
+   owner: which line first, and whose announcements (log §17.41).
 7. **Headset try of §17.31**: the pause panel over the cab (≡), each setting live, Back to the start menu and on to
    another train or route.
-8. **Step 14**: comfort and settings in VR (left-handed mode, seat height, vignette; snap turn and the settings page
-   are done).
+8. **Headset try of §17.41**: the comfort settings (sticks swapped, seat height, vignette), "Faster drawing" on and off
+   over Link (frame rate and how soft the textures look), and the new window sashes on the R32s, the R62a and the R211A.
 9. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
    log's `platform monitors: n picture(s) in 10 s, x ms each` gives their cost) and the owner's word on the procedure.
 10. **Headset try of §17.33**: push a punch box's caps from the cab window, take the reach board off its hook and
    press a far box with it; does the board sit right in the hand (it points along the grip's -z), and is the window
    reach right. Then RouteBuilder Studio's routes with their own `.vr.xml`.
-11. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest.
+11. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest. The study is in
+   [docs/standalone-study.md](docs/standalone-study.md) (log §17.36): possible, Quest 3 / 3S first, the engine ported to
+   Android plus a PC-side route bake. S0 (the PC test, log §17.37) passed on paper. S0b (log §17.38) built texture
+   arrays and cut-outs in the solid pass (`/vrtexarray=1`) and measured them: median 412 → 178 draw calls both eyes,
+   most 556 → 286 (143 with multiview: PASS; 254 at 250 m). 2.0 of the 2.7 GiB live data is decoded texture pixels
+   kept by `ByteArrayOrigin`. 2026-12-21 overnight (log §17.40): a route pack format and bake (`/vrbake`, `/vrpack`,
+   `source/VrPack/`), and a Quest app (`quest/`) that builds to an APK and rides a pack in the cab; not run on a
+   headset; the OpenXR loader for Android is in `quest/lib/` (gitignored). The texture-array path
+   now also takes see-through faces, the train, the cab, emissive and unlit (Lexington 172/202 both eyes). Next: the
+   APK on a Quest; `/vrtexarray=1` over Link; the owner's answers (headset, sideload or store, routes).
 
 Open questions for the owner are in log §21 (SMEE brake positions, deadman type, TOD functions, B Division lines).

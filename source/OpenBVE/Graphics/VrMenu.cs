@@ -68,7 +68,8 @@ namespace OpenBve.Graphics
 		private static readonly Rectangle QuitButton = new Rectangle(1400, 900, 360, 60);
 		private static readonly Rectangle SettingsButton = new Rectangle(1400, 660, 360, 80);
 		// the settings page: a row per setting, with a step down and a step up
-		private const int SetTop = 136, SetRow = 72;
+		// two columns
+		private const int SetTop = 130, SetRow = 100, SetRows = 7, SetWide = 850;
 		private static readonly Rectangle DoneButton = new Rectangle(1400, 880, 360, 90);
 		// the pause page
 		private static readonly Rectangle ResumeButton = new Rectangle(550, 250, 700, 130);
@@ -220,7 +221,17 @@ namespace OpenBve.Graphics
 			picture?.Dispose();
 			picture = null;
 			Used = false;
+			loadingText = ""; // or the pause panel would draw the loading page (§17.41)
 		}
+
+		/// <summary>Self-test: what choosing Start leaves behind (it starts from the command line, with no menu).</summary>
+		internal static void PretendStarted()
+		{
+			loadingText = "a train  on  a route";
+			Used = true;
+		}
+		/// <summary>True while the panel would draw the loading page.</summary>
+		internal static bool LoadingShown => loadingText.Length > 0;
 
 		// ---- the pause panel in the train (DESIGN §17.31) ----
 
@@ -231,6 +242,7 @@ namespace OpenBve.Graphics
 			InGameOpen = true;
 			Shown = Page.Pause;
 			confirming = Hit.None;
+			loadingText = "";
 			placed = false;
 			dirty = true;
 			for (int h = 0; h < 2; h++) armed[h] = false; // a trigger already held doesn't click
@@ -753,10 +765,11 @@ namespace OpenBve.Graphics
 		private static bool Inside(Rectangle r, int x, int y) => x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
 		private static Rectangle UpArrow(Rectangle list) => new Rectangle(list.Right + 6, list.Top, 38, 60);
 		private static Rectangle DownArrow(Rectangle list) => new Rectangle(list.Right + 6, list.Bottom - 60, 38, 60);
-		private static Rectangle SettingRow(int i) => new Rectangle(40, SetTop + i * SetRow, W - 80, SetRow - 8);
-		private static Rectangle LessButton(int i) => new Rectangle(1040, SetTop + i * SetRow + 6, 100, SetRow - 20);
-		private static Rectangle ValueBox(int i) => new Rectangle(1150, SetTop + i * SetRow + 6, 450, SetRow - 20);
-		private static Rectangle MoreButton(int i) => new Rectangle(1610, SetTop + i * SetRow + 6, 100, SetRow - 20);
+		private static Rectangle SettingRow(int i) => new Rectangle(SetLeft(i), SetTop + i % SetRows * SetRow, SetWide, SetRow - 10);
+		private static int SetLeft(int i) => i < SetRows ? 40 : W - 40 - SetWide;
+		private static Rectangle LessButton(int i) => new Rectangle(SetLeft(i) + 390, SetTop + i % SetRows * SetRow + 9, 90, SetRow - 28);
+		private static Rectangle ValueBox(int i) => new Rectangle(SetLeft(i) + 488, SetTop + i % SetRows * SetRow + 9, 256, SetRow - 28);
+		private static Rectangle MoreButton(int i) => new Rectangle(SetLeft(i) + 752, SetTop + i % SetRows * SetRow + 9, 90, SetRow - 28);
 
 		/// <summary>The middle of a button (picture pixels), for the self-test's clicks.</summary>
 		internal static bool Centre(Hit what, int index, out double px, out double py)
@@ -930,9 +943,9 @@ namespace OpenBve.Graphics
 			{
 				VrSettings.Setting st = VrSettings.All[i];
 				Rectangle r = SettingRow(i);
-				Fill(g, r, i % 2 == 0 ? Panel : Color.FromArgb(255, 30, 35, 46), 10);
-				g.DrawString(st.Name, head, Brush(Text), r.Left + 24, r.Top + 4);
-				g.DrawString(st.Note, small, Brush(Dim), r.Left + 24, r.Top + 38);
+				Fill(g, r, i % SetRows % 2 == 0 ? Panel : Color.FromArgb(255, 30, 35, 46), 10);
+				g.DrawString(st.Name, head, Brush(Text), r.Left + 20, r.Top + 12);
+				g.DrawString(st.Note, small, Brush(Dim), r.Left + 20, r.Top + 50);
 				Rectangle less = LessButton(i), more = MoreButton(i), value = ValueBox(i);
 				Fill(g, less, Line, 10);
 				Fill(g, more, Line, 10);
@@ -941,7 +954,7 @@ namespace OpenBve.Graphics
 				Fill(g, value, Back, 10);
 				Centred(g, st.Value(), head, Color.White, value);
 			}
-			g.DrawString("Saved in UserData\\Settings\\vr.cfg. Anti-aliasing and headset graphics take effect the next time the game starts.", small, Brush(Dim),
+			g.DrawString("Saved in UserData\\Settings\\vr.cfg. Faster drawing, anti-aliasing and headset graphics take effect the next time the game starts.", small, Brush(Dim),
 				new RectangleF(40, DoneButton.Top + 10, 1300, 70));
 			Fill(g, DoneButton, Accent, 14);
 			Centred(g, "Done", head, Color.White, DoneButton);

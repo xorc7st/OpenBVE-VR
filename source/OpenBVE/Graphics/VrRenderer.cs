@@ -283,6 +283,7 @@ namespace OpenBve.Graphics
 			menuWasDown = menuDown;
 			VrMenu.InGameUpdate();
 			bool panelUp = VrMenu.InGameOpen;
+			VrComfort.Moving = false;
 			if (!panelUp)
 			{
 			VrCabHandle.Update(session.Input, gripToWorld, PlayerScale, InCab(), realTimeElapsed);
@@ -319,6 +320,7 @@ namespace OpenBve.Graphics
 			VrHands.Shift(1, VrCabButtons.HandStop[1] + VrRouteButtons.HandStop[1]);
 			HandleControllerCamera(realTimeElapsed);
 			}
+			VrComfort.Update(realTimeElapsed);
 
 			// The desktop window only needs a picture now and then; refreshing it every frame costs headset time.
 			mirrorCounter++;
@@ -364,6 +366,13 @@ namespace OpenBve.Graphics
 					// Time moves on once per frame, not once per eye (particles, background fades).
 					renderer.RenderScene(eye == 0 ? timeElapsed : 0.0, eye == 0 ? realTimeElapsed : 0.0);
 					drawCalls += renderer.OpaqueDrawCalls + renderer.AlphaDrawCalls;
+					if (VrComfort.Amount > 0.0)
+					{
+						GL.BindFramebuffer(FramebufferTarget.Framebuffer, FrameBufferObject.DefaultFramebuffer);
+						GL.Viewport(0, 0, session.EyeWidth(eye), session.EyeHeight(eye));
+						AheadInEye(eye, out double ax, out double ay, out double az);
+						VrComfort.Draw(renderer.VrTanLeft, renderer.VrTanRight, renderer.VrTanUp, renderer.VrTanDown, ax, ay, az);
+					}
 					if (panelUp)
 					{
 						GL.BindFramebuffer(FramebufferTarget.Framebuffer, FrameBufferObject.DefaultFramebuffer);
@@ -518,9 +527,32 @@ namespace OpenBve.Graphics
 			refZ = 0.5 * (lz + rz);
 			Rotate(qx, qy, qz, qw, 0.0, 0.0, -1.0, out double fx, out _, out double fz);
 			refYaw = Math.Atan2(-fx, -fz);
+			if (VrWalk.Seated) refY -= VrComfort.SeatHeight / PlayerScale; // sit this much above the train's own eye point
 			haveReference = true;
 			StickTurn = 0.0;
-			Log("VR: seat position set (head at " + refY.ToString("0.00", CultureInfo.InvariantCulture) + " m in the play space).");
+			Log("VR: seat position set (head at " + (0.5 * (ly + ry)).ToString("0.00", CultureInfo.InvariantCulture) + " m in the play space).");
+		}
+
+		/// <summary>Seat height changed on the settings page: seated, the view moves with it straight away.</summary>
+		internal static void SetSeatHeight(double metres)
+		{
+			if (VrWalk.Seated && haveReference) refY -= (metres - VrComfort.SeatHeight) / PlayerScale;
+			VrComfort.SeatHeight = metres;
+		}
+
+		/// <summary>The head's straight ahead (between the two eyes' own) in one eye's frame.</summary>
+		private static void AheadInEye(int eye, out double x, out double y, out double z)
+		{
+			double sx = 0, sy = 0, sz = 0;
+			for (int e = 0; e < 2; e++)
+			{
+				session.GetEyePose(e, out _, out _, out _, out double qx, out double qy, out double qz, out double qw);
+				Rotate(qx, qy, qz, qw, 0.0, 0.0, -1.0, out double fx, out double fy, out double fz);
+				sx += fx; sy += fy; sz += fz;
+			}
+			double n = Math.Sqrt(sx * sx + sy * sy + sz * sz);
+			session.GetEyePose(eye, out _, out _, out _, out double ex, out double ey, out double ez, out double ew);
+			Rotate(-ex, -ey, -ez, ew, sx / n, sy / n, sz / n, out x, out y, out z);
 		}
 
 		/// <summary>Turns the view by `angle` radians (plus: to the right) about the head where it is now: the seat's turn
@@ -647,6 +679,12 @@ namespace OpenBve.Graphics
 			VrSettings.Load();
 		}
 
+		/// <summary>vr.cfg, before anything that needs it (once).</summary>
+		internal static void EnsureSettings()
+		{
+			if (!settingsLoaded) LoadSettings();
+		}
+
 		internal static void SaveSettings() => VrSettings.Save();
 
 		private static double Deadzone(float v)
@@ -754,7 +792,10 @@ namespace OpenBve.Graphics
 				StopCameraMove(camera);
 				return;
 			}
-			VrHandState left = input.Hand(0), right = input.Hand(1);
+			// `left` is the hand whose stick walks, `right` the one whose stick turns: the other way round for the
+			// left-handed (VrComfort)
+			int walkHand = VrComfort.WalkHand, turnHand = VrComfort.TurnHand;
+			VrHandState left = input.Hand(walkHand), right = input.Hand(turnHand);
 
 			// Settings while Y is held: right stick up/down = player size (up = train bigger),
 			// left stick up/down = walking speed.
@@ -798,11 +839,11 @@ namespace OpenBve.Graphics
 				sitHold += dt;
 				if (!sitHoldDone)
 				{
-					input.Vibrate(0, 0.12f + 0.25f * (float)Math.Min(1.0, sitHold / SitHoldTime), 0.02);
+					input.Vibrate(walkHand, 0.12f + 0.25f * (float)Math.Min(1.0, sitHold / SitHoldTime), 0.02);
 					if (sitHold >= SitHoldTime)
 					{
 						sitHoldDone = true;
-						input.Vibrate(0, 0.9f, 0.06);
+						input.Vibrate(walkHand, 0.9f, 0.06);
 						if (VrConductor.Active)
 						{
 							// Conductor mode: back to the post at the door panel (standing).
@@ -829,14 +870,14 @@ namespace OpenBve.Graphics
 			}
 
 			// Right stick left/right: turn the view (a snap each push, or smooth), about your head.
-			float turnStick = VrCabHandle.UsesStick(1) ? 0f : right.StickX;
+			float turnStick = VrCabHandle.UsesStick(turnHand) ? 0f : right.StickX;
 			if (SnapTurnDegrees > 0.0)
 			{
 				if (turnArmed && Math.Abs(turnStick) > 0.7)
 				{
 					turnArmed = false;
 					TurnView(Math.Sign(turnStick) * SnapTurnDegrees * Math.PI / 180.0);
-					input.Vibrate(1, 0.3f, 0.015);
+					input.Vibrate(turnHand, 0.3f, 0.015);
 				}
 				else if (Math.Abs(turnStick) < 0.35)
 				{
@@ -846,12 +887,17 @@ namespace OpenBve.Graphics
 			else
 			{
 				double t = Deadzone(turnStick);
-				if (t != 0.0) TurnView(t * SmoothTurnSpeed * Math.Min(dt, 0.1));
+				if (t != 0.0)
+				{
+					TurnView(t * SmoothTurnSpeed * Math.Min(dt, 0.1));
+					VrComfort.Moving = true;
+				}
 			}
 			double sx = Deadzone(left.StickX), sy = Deadzone(left.StickY), up = Deadzone(right.StickY);
 			// The stick of the hand on the cab handle works the reverser instead (VrCabHandle).
-			if (VrCabHandle.UsesStick(0)) sx = sy = 0.0;
-			if (VrCabHandle.UsesStick(1)) up = 0.0;
+			if (VrCabHandle.UsesStick(walkHand)) sx = sy = 0.0;
+			if (VrCabHandle.UsesStick(turnHand)) up = 0.0;
+			if (sx != 0.0 || sy != 0.0 || up != 0.0) VrComfort.Moving = true;
 			if (train != null) VrWalk.Update(train, camera);
 			// Standing: the left stick walks through the train (VrWalk keeps you out of seats and walls). Seated: it doesn't.
 			if (train != null && !VrWalk.Seated && (sx != 0.0 || sy != 0.0))
@@ -932,11 +978,12 @@ namespace OpenBve.Graphics
 
 			if (now < sizeShownUntil)
 			{
+				string upper = VrComfort.LeftHanded ? "B" : "Y", walking = VrComfort.LeftHanded ? "right" : "left", turning = VrComfort.LeftHanded ? "left" : "right";
 				// While the size is being changed, show it straight away (the normal lines refresh once a second).
 				Program.Renderer.VrStatsLines = new[]
 				{
-					string.Format(CultureInfo.InvariantCulture, "player size {0:0}%   (train looks {1:0}%)   Y + right stick", PlayerScale * 100.0, 100.0 / PlayerScale),
-					string.Format(CultureInfo.InvariantCulture, "walking speed {0:0.00} m/s   Y + left stick", WalkSpeed)
+					string.Format(CultureInfo.InvariantCulture, "player size {0:0}%   (train looks {1:0}%)   {2} + {3} stick", PlayerScale * 100.0, 100.0 / PlayerScale, upper, turning),
+					string.Format(CultureInfo.InvariantCulture, "walking speed {0:0.00} m/s   {1} + {2} stick", WalkSpeed, upper, walking)
 				};
 			}
 			else if (now - screenWindowStart >= 1.0)

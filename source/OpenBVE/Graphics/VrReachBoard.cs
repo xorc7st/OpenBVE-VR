@@ -113,6 +113,9 @@ namespace OpenBve.Graphics
 					// its width along the wall
 					Vector3 along = Vector3.Normalize(Vector3.Cross(up, into));
 					HangAt = p.Hole - up * 0.40 - into * 0.03;
+					// the hole is in the panel part's own coordinates: a cab placed by its `position` (the R211A's, 9.2 m along
+					// the car) puts it elsewhere in the car (DESIGN §17.41)
+					if (p.Part?.States != null && p.Part.States.Length > 0) HangAt = VrCabTouch.ModelToWorld(p.Part.States[0].Translation, HangAt);
 					HangAlong = -up;
 					HangWidth = along;
 					HangFrom = "the conductor's pillar, under the panel";

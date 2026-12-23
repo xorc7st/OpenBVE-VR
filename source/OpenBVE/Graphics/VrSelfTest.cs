@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Globalization;
+using OpenTK.Graphics.OpenGL;
 using LibRender2.Trains;
 using TrainManager.Car;
 using OpenBveApi.Math;
@@ -199,6 +201,7 @@ namespace OpenBve.Graphics
 			string keepUpdate = System.IO.File.Exists(updateCfg) ? System.IO.File.ReadAllText(updateCfg) : null;
 			var snap = (VrRenderer.PlayerScale, VrRenderer.WalkSpeed, VrRenderer.SnapTurnDegrees, VrRenderer.FarScenery, VrPlatformMonitor.Enabled,
 				VrRenderer.ShowStats, VrRenderer.MirrorEvery, VrRenderer.RequestedMsaa, VrRenderer.Graphics, VrSettings.UpdateCheck);
+			var snap2 = (VrComfort.LeftHanded, VrComfort.SeatHeight, VrComfort.Vignette, VrSettings.FastDrawing);
 			try
 			{
 				bool inRange = true;
@@ -215,13 +218,21 @@ namespace OpenBve.Graphics
 				           VrRenderer.WalkSpeed >= VrRenderer.MinWalkSpeed && VrRenderer.WalkSpeed <= VrRenderer.MaxWalkSpeed &&
 				           VrRenderer.SnapTurnDegrees >= 0 && VrRenderer.SnapTurnDegrees <= 90 && (VrRenderer.FarScenery == 0 || VrRenderer.FarScenery >= 100) &&
 				           VrRenderer.MirrorEvery >= 0 && VrRenderer.RequestedMsaa >= 0;
-				Check(inRange && VrSettings.All.Count >= 10, "every setting on the settings page steps both ways and stays in range (" + string.Join(", ", seen) + ").");
+				Check(inRange && VrSettings.All.Count >= 14, "every setting on the settings page steps both ways and stays in range (" + string.Join(", ", seen) + ").");
 
 				System.IO.File.WriteAllText(vrCfg, "playerSize=0.9\r\nsomethingElse=42\r\n");
 				VrPlatformMonitor.Enabled = false;
 				VrRenderer.PlayerScale = 0.85;
 				VrSettings.UpdateCheck = false;
+				VrComfort.LeftHanded = true;
+				VrComfort.Vignette = 2;
+				VrRenderer.SetSeatHeight(0.08);
+				VrSettings.FastDrawing = 512;
 				VrSettings.Save();
+				VrComfort.LeftHanded = false;
+				VrComfort.Vignette = 0;
+				VrRenderer.SetSeatHeight(0.0);
+				VrSettings.FastDrawing = 0;
 				VrPlatformMonitor.Enabled = true;
 				VrRenderer.PlayerScale = 1.0;
 				VrSettings.UpdateCheck = true;
@@ -229,14 +240,69 @@ namespace OpenBve.Graphics
 				string text = System.IO.File.ReadAllText(vrCfg);
 				Check(!VrPlatformMonitor.Enabled && Math.Abs(VrRenderer.PlayerScale - 0.85) < 1e-6 && !VrSettings.UpdateCheck && text.Contains("somethingElse=42"),
 					"saving the settings keeps every one (platform monitors off, player size, no update check) and a line it doesn't know.");
+				Check(VrComfort.LeftHanded && VrComfort.WalkHand == 1 && VrComfort.TurnHand == 0 && VrComfort.Vignette == 2 && Math.Abs(VrComfort.SeatHeight - 0.08) < 1e-6 && VrSettings.FastDrawing == 512,
+					"the comfort settings are kept too: right stick walks, strong vignette, seat 8 cm up, faster drawing at 512.");
+				VignetteCheck();
 			}
 			finally
 			{
 				(VrRenderer.PlayerScale, VrRenderer.WalkSpeed, VrRenderer.SnapTurnDegrees, VrRenderer.FarScenery, VrPlatformMonitor.Enabled,
 					VrRenderer.ShowStats, VrRenderer.MirrorEvery, VrRenderer.RequestedMsaa, VrRenderer.Graphics, VrSettings.UpdateCheck) = snap;
+				VrRenderer.SetSeatHeight(snap2.Item2);
+				(VrComfort.LeftHanded, _, VrComfort.Vignette, VrSettings.FastDrawing) = snap2;
 				if (keepVr != null) System.IO.File.WriteAllText(vrCfg, keepVr); else System.IO.File.Delete(vrCfg);
 				if (keepUpdate != null) System.IO.File.WriteAllText(updateCfg, keepUpdate); else System.IO.File.Delete(updateCfg);
 			}
+		}
+
+		/// <summary>The comfort vignette (DESIGN §17.41), drawn over a white picture: the middle stays white, the corners go
+		/// black, it fades in while a stick moves you and out again after, and never comes in when it's off.</summary>
+		private static void VignetteCheck()
+		{
+			const int size = 64;
+			int oldRead = GL.GetInteger(GetPName.ReadFramebufferBinding), oldDraw = GL.GetInteger(GetPName.DrawFramebufferBinding);
+			int[] view = new int[4];
+			GL.GetInteger(GetPName.Viewport, view);
+			float[] oldClear = new float[4];
+			GL.GetFloat(GetPName.ColorClearValue, oldClear);
+			int fbo = GL.GenFramebuffer(), buffer = GL.GenRenderbuffer();
+			GL.BindFramebuffer(FramebufferTarget.Framebuffer, fbo);
+			GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, buffer);
+			GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Rgba8, size, size);
+			GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, buffer);
+			GL.Viewport(0, 0, size, size);
+			byte[] middle = new byte[4], corner = new byte[4], after = new byte[4];
+			void Shot(byte[] mid, byte[] edge)
+			{
+				GL.ClearColor(1f, 1f, 1f, 1f);
+				GL.Clear(ClearBufferMask.ColorBufferBit);
+				VrComfort.Draw(-1.1, 1.1, 1.1, -1.1, 0.0, 0.0, -1.0);
+				if (mid != null) GL.ReadPixels(size / 2, size / 2, 1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, mid);
+				GL.ReadPixels(1, 1, 1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, edge);
+			}
+			VrComfort.Vignette = 1;
+			VrComfort.Moving = true;
+			for (int i = 0; i < 20; i++) VrComfort.Update(1.0 / 72.0);
+			double full = VrComfort.Amount;
+			Shot(middle, corner);
+			VrComfort.Moving = false;
+			for (int i = 0; i < 40; i++) VrComfort.Update(1.0 / 72.0);
+			double gone = VrComfort.Amount;
+			Shot(null, after);
+			VrComfort.Vignette = 0;
+			VrComfort.Moving = true;
+			VrComfort.Update(0.1);
+			double off = VrComfort.Amount;
+			VrComfort.Moving = false;
+			VrComfort.Amount = 0.0;
+			GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, oldRead);
+			GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, oldDraw);
+			GL.DeleteFramebuffer(fbo);
+			GL.DeleteRenderbuffer(buffer);
+			GL.Viewport(view[0], view[1], view[2], view[3]);
+			GL.ClearColor(oldClear[0], oldClear[1], oldClear[2], oldClear[3]);
+			Check(full == 1.0 && middle[0] > 250 && corner[0] < 5 && gone == 0.0 && after[0] > 250 && off == 0.0,
+				string.Format(CultureInfo.InvariantCulture, "the comfort vignette darkens only the edges, only while a stick moves you (middle {0}, corner {1}, corner after {2}).", middle[0], corner[0], after[0]));
 		}
 
 		/// <summary>The pause panel (DESIGN §17.31), clicked as a hand would: it pauses the game; Settings and Done; a
@@ -253,6 +319,10 @@ namespace OpenBve.Graphics
 			VrMenu.RestartedWith = null;
 			try
 			{
+				VrMenu.PretendStarted();
+				bool loadingFirst = VrMenu.LoadingShown;
+				VrMenu.Finished();
+				Check(loadingFirst && !VrMenu.LoadingShown, "a run started from the start menu leaves no loading page for the pause panel to draw.");
 				VrMenu.OpenInGame(null);
 				Check(VrMenu.InGameOpen && VrMenu.Shown == VrMenu.Page.Pause && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Pause,
 					"the menu button's pause panel pauses the game.");
@@ -385,6 +455,11 @@ namespace OpenBve.Graphics
 			t += dt;
 			TrainBase train = TrainManager.PlayerTrain;
 			VrRenderer.PlainCabView(Program.Renderer.Camera);
+			// /vrquestbudget=1: only the Quest budget run (docs/standalone-study.md §7, S0)
+			if (VrQuestBudget.Requested)
+			{
+				return VrQuestBudget.Frame(dt, Log);
+			}
 			switch (stage)
 			{
 				case 0:
@@ -827,6 +902,10 @@ namespace OpenBve.Graphics
 			PerfInner(train, where);
 		}
 
+		/// <summary>The last Perf's numbers (both eyes, a frame's average), for the Quest budget run (VrQuestBudget).</summary>
+		internal static int LastDrawCalls, LastSolidFaces, LastSeeThroughFaces;
+		internal static double LastCpuMs, LastGpuMs;
+
 		private static void PerfInner(TrainBase train, string where)
 		{
 			NewRenderer r = Program.Renderer;
@@ -917,6 +996,11 @@ namespace OpenBve.Graphics
 				OpenTK.Graphics.OpenGL.GL.DeleteQuery(query);
 			}
 			double ms = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+			LastDrawCalls = calls / Frames;
+			LastCpuMs = ticks * ms / Frames;
+			LastGpuMs = gpuNs / 1e6 / Frames;
+			LastSolidFaces = opaque;
+			LastSeeThroughFaces = alpha;
 			Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
 				"perf from {0}: {11} cars shown, both eyes {1:0.00} ms CPU, {2:0.00} ms GPU (at {3}x{4}), {5} draw calls; train update {6:0.00} ms, route objects {12:0.00} ms; faces: world {7} solid + {8} see-through, cab pass {9} + {10}.",
 				where, ticks * ms / Frames, gpuNs / 1e6 / Frames, w, h, calls / Frames, updateTicks * ms / Frames, opaque, alpha, overlayOpaque, overlayAlpha,
@@ -926,7 +1010,7 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>Draws one frame the way a VR eye is drawn (or the desktop way) into the window and saves it.</summary>
-		private static void Snapshot(string name, bool oneSpace)
+		internal static void Snapshot(string name, bool oneSpace)
 		{
 			NewRenderer r = Program.Renderer;
 			int w = r.Screen.Width, h = r.Screen.Height;
@@ -1134,7 +1218,9 @@ namespace OpenBve.Graphics
 				{
 					double a = Math.Min(-0.03 + frames * 0.001, button.Def.Travel);
 					TipInCar(button, a < button.Def.Travel - 1e-9 || t < 0.9 ? button.Face + button.Push * a : button.Face - button.Push * 0.03);
-					if (t > 1.3)
+					// the finger moves 1 mm a frame: on a slow window (the screen asleep) it needs more than 1.3 s to get to the
+					// bottom and back out, so wait for the frames too (DESIGN §17.40)
+					if (t > 1.3 && frames * 0.001 - 0.03 > button.Def.Travel + 0.005)
 					{
 						Check((train.SafetySystems.Headlights?.CurrentState ?? -1) == headlightsBefore, "button " + button.Def.Name + ": pushed again, headlights back to " + headlightsBefore + ".");
 						Next(50);
@@ -2067,6 +2153,15 @@ namespace OpenBve.Graphics
 			VrWindow.Update(null, null);
 		}
 
+		/// <summary>A window from inside the cab, a little back from it.</summary>
+		private static void WindowPicture(TrainBase train, VrWindow.Window w, Vector3 handle, Vector3 down, Vector3 outward, string how)
+		{
+			int ci = w.Car < 0 ? train.DriverCar : w.Car;
+			Vector3 middle = VrWalk.ToCar(train.Cars[ci], handle + down * (0.25 - w.Open));
+			Vector3 eye = VrWalk.ToCar(train.Cars[ci], handle + down * (0.12 - w.Open) - outward * 0.85);
+			View(train, ci, eye, middle - eye, "window" + windowIndex + "-" + how);
+		}
+
 		private static bool WindowStage(TrainBase train, double dt)
 		{
 			global::TrainManager.Car.CarBase.VrTrainVisible = true;
@@ -2100,6 +2195,12 @@ namespace OpenBve.Graphics
 				case 81:
 					// grab the top bar
 					if (!placed) { if (t > 1.0) { Check(false, "window " + w.Name + " never placed."); Next(99); } return false; }
+					if (frames == 1)
+					{
+						WindowPicture(train, w, handle, down, outward, "shut");
+						Check(w.WallKept, "the wall round the window is still there, only the painted frame cut out.");
+						Check(w.BarLeft == 0, "nothing of the wall behind is left in the window (" + w.BarLeft + " triangle(s)).");
+					}
 					WindowHand(train, w, handle, t < 0.1 ? 0.0 : 1.0);
 					if (t > 0.25)
 					{
@@ -2125,6 +2226,7 @@ namespace OpenBve.Graphics
 					if (t > 0.2)
 					{
 						Check(w.Holder < 0 && Math.Abs(w.Open - w.Travel) < 0.001, "let go, it stays down.");
+						WindowPicture(train, w, handle, down, outward, "down");
 						windowIndex++;
 						Next(windowIndex < testWindows.Count ? 81 : 84);
 					}
@@ -2244,6 +2346,7 @@ namespace OpenBve.Graphics
 			int wasCar = train.CameraCar;
 			Program.Renderer.Camera.CurrentMode = OpenBveApi.Runtime.CameraViewMode.Interior;
 			train.CameraCar = ci;
+			global::TrainManager.Car.CarBase.VrTrainVisible = true; // off again every frame without a headset
 			var car = train.Cars[ci];
 			double yaw = Math.Atan2(look.X, look.Z), pitch = Math.Atan2(look.Y, Math.Sqrt(look.X * look.X + look.Z * look.Z));
 			cam.Alignment = new LibRender2.Cameras.CameraAlignment(eye - VrWalk.AnchorOffset(train, ci), yaw, pitch, 0.0, 0.0, cam.Alignment.Zoom);

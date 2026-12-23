@@ -36,7 +36,8 @@ namespace OpenBve.Graphics
 			internal int Nx, Nz;
 			internal byte[] Cells;   // 0 = free, 1 = something there, 2 = too close to something, 3 = outside the car
 			internal double Floor;   // car frame, metres above the rail
-			internal double HalfLength, HalfWidth;
+			/// <summary>How far the car reaches from its middle (End), and half its width.</summary>
+			internal double FrontEnd, BackEnd, HalfWidth;
 			internal int Triangles;
 			internal int Doors;      // door columns opened through thin walls
 			internal long ReadMilliseconds;
@@ -67,7 +68,7 @@ namespace OpenBve.Graphics
 			if (task.IsFaulted)
 			{
 				Program.FileSystem.AppendToLogFile("VR: walk map for car " + car + " failed: " + task.Exception?.GetBaseException().Message);
-				maps[car] = System.Threading.Tasks.Task.FromResult(Open(train.Cars[car]));
+				maps[car] = System.Threading.Tasks.Task.FromResult(Open(train, car));
 				return maps[car].Result;
 			}
 			return task.IsCompleted ? task.Result : null;
@@ -104,14 +105,30 @@ namespace OpenBve.Graphics
 			mapsTrain = null;
 		}
 
-		/// <summary>A map with nothing in it but the car's sides (if reading the models failed).</summary>
-		private static Map Open(CarBase car)
+		/// <summary>How far a car reaches from its middle, forwards or backwards (metres): half its length. Some trains give
+		/// a car much shorter than its body and make it up with long couplers (the R211A: 15.54 m cars with 18.4 m bodies,
+		/// 2.8 m apart), so where the gap to the next car is longer than any real one, half the gap belongs to each car.</summary>
+		internal static double End(TrainBase train, int car, bool front)
 		{
-			Map m = new Map { HalfLength = 0.5 * car.Length, HalfWidth = 0.5 * (car.Width > 0.5 ? car.Width : 2.7), Floor = 1.1 };
+			double half = 0.5 * train.Cars[car].Length;
+			int next = front ? car - 1 : car + 1;
+			if (next < 0 || next >= train.Cars.Length) return half;
+			Frame(train.Cars[car], out Vector3 a, out _, out _, out _);
+			Frame(train.Cars[next], out Vector3 b, out _, out _, out _);
+			double gap = (b - a).Norm() - half - 0.5 * train.Cars[next].Length;
+			return gap > LongestGap && gap < 2.0 * half ? half + 0.5 * gap : half;
+		}
+		private const double LongestGap = 1.2;
+
+		/// <summary>A map with nothing in it but the car's sides (if reading the models failed).</summary>
+		private static Map Open(TrainBase train, int carIndex)
+		{
+			CarBase car = train.Cars[carIndex];
+			Map m = new Map { FrontEnd = End(train, carIndex, true), BackEnd = End(train, carIndex, false), HalfWidth = 0.5 * (car.Width > 0.5 ? car.Width : 2.7), Floor = 1.1 };
 			m.MinX = -m.HalfWidth - 0.2;
-			m.MinZ = -m.HalfLength - 0.8;
+			m.MinZ = -m.BackEnd - 0.8;
 			m.Nx = (int)Math.Ceiling(2 * (m.HalfWidth + 0.2) / Cell);
-			m.Nz = (int)Math.Ceiling(2 * (m.HalfLength + 0.8) / Cell);
+			m.Nz = (int)Math.Ceiling((m.FrontEnd + m.BackEnd + 1.6) / Cell);
 			m.Cells = new byte[m.Nx * m.Nz];
 			return m;
 		}
@@ -275,16 +292,16 @@ namespace OpenBve.Graphics
 			// short of the next car's end (plus 5 cm, so it doesn't flip back and forth).
 			Vector3 moved = FromCar(car, new Vector3(head.X + mx, head.Y, head.Z + mz));
 			int next = -1;
-			if (head.Z + mz > m.HalfLength && ci > 0)
+			if (head.Z + mz > m.FrontEnd && ci > 0)
 			{
-				double past = head.Z + mz - m.HalfLength;
-				double shortOf = -t.Cars[ci - 1].Length * 0.5 - ToCar(t.Cars[ci - 1], moved).Z;
+				double past = head.Z + mz - m.FrontEnd;
+				double shortOf = -End(t, ci - 1, false) - ToCar(t.Cars[ci - 1], moved).Z;
 				if (past > shortOf + 0.05) next = ci - 1;
 			}
-			else if (head.Z + mz < -m.HalfLength && ci < t.Cars.Length - 1)
+			else if (head.Z + mz < -m.BackEnd && ci < t.Cars.Length - 1)
 			{
-				double past = -m.HalfLength - (head.Z + mz);
-				double shortOf = ToCar(t.Cars[ci + 1], moved).Z - t.Cars[ci + 1].Length * 0.5;
+				double past = -m.BackEnd - (head.Z + mz);
+				double shortOf = ToCar(t.Cars[ci + 1], moved).Z - End(t, ci + 1, true);
 				if (past > shortOf + 0.05) next = ci + 1;
 			}
 			if (next >= 0)
@@ -342,7 +359,7 @@ namespace OpenBve.Graphics
 		{
 			CarBase car = train.Cars[carIndex];
 			clock = System.Diagnostics.Stopwatch.StartNew();
-			Map m = Open(car);
+			Map m = Open(train, carIndex);
 			tris = new List<Vector3>();
 			Frame(car, out Vector3 c, out Vector3 d, out Vector3 u, out Vector3 s);
 			if (car.CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior)) Collect(exterior, c, d, u, s, tris);
@@ -365,7 +382,7 @@ namespace OpenBve.Graphics
 				double len = n.Norm();
 				if (len < 1e-9 || Math.Abs(n.Y) < 0.95 * len) continue;
 				double y = (a.Y + b.Y + e.Y) / 3;
-				if (y < 0.5 || y > 2.0 || Math.Abs(a.X) > m.HalfWidth || Math.Abs(a.Z) > m.HalfLength) continue;
+				if (y < 0.5 || y > 2.0 || Math.Abs(a.X) > m.HalfWidth || a.Z > m.FrontEnd || a.Z < -m.BackEnd) continue;
 				int bin = (int)Math.Round(y / 0.02);
 				area.TryGetValue(bin, out double sum);
 				area[bin] = sum + 0.5 * len;
@@ -438,8 +455,8 @@ namespace OpenBve.Graphics
 				{
 					double x = m.MinX + (i + 0.5) * Cell;
 					bool outside = Math.Abs(x) > m.HalfWidth;
-					if (z > m.HalfLength) outside |= !carAhead || Math.Abs(x) > GangwayHalfWidth;
-					if (z < -m.HalfLength) outside |= !carBehind || Math.Abs(x) > GangwayHalfWidth;
+					if (z > m.FrontEnd) outside |= !carAhead || Math.Abs(x) > GangwayHalfWidth;
+					if (z < -m.BackEnd) outside |= !carBehind || Math.Abs(x) > GangwayHalfWidth;
 					if (outside) m.Cells[k * m.Nx + i] = 3;
 				}
 			}

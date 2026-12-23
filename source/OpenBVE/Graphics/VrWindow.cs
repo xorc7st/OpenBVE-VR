@@ -7,6 +7,10 @@
 //     see-through, but no sash);
 //   - with a conductor's panel (vr.xml <Conductor>, VrConductor): both again in the conductor's car's cab, on part
 //     `conductor` (turned round if that car runs reversed).
+// A sash that's only painted on the cab's wall (the R32s, the R62a, the R211A's left side; DESIGN §17.41) is made from that
+// photo: <Window part photo size frame pane sill control driver conductor>, in the photo's pixels (VrCabLift.MakeSash). The
+// conductor's cab gets its own from its own wall (conductor= that cab's part).
+//
 // Grip the sash's top bar and move your hand down or up: the sash follows, up to `travel` metres down, and stays where you
 // let go. A tick in the hand every 5 cm and a firmer one at each end. With a window down you can lean out of it: the
 // headset is never stopped, and the car's outside is drawn in VR (D17), so you see along the train.
@@ -39,11 +43,17 @@ namespace OpenBve.Graphics
 			/// <summary>The middle of the sash's top bar, on its inside face, and its outward side, in the part's coordinates
 			/// (shut).</summary>
 			internal Vector3 Handle, Outward;
+			/// <summary>The way it slides (straight down, or along a leaning wall), in the part's coordinates.</summary>
+			internal Vector3 Down = new Vector3(0.0, -1.0, 0.0);
 			/// <summary>The hand holding it, or -1; and where the hand and the sash were when it took hold.</summary>
 			internal int Holder = -1;
 			internal Vector3 GrabAt;
 			internal double GrabOpen;
 			internal int LastTick;
+			/// <summary>Wall triangles still showing a painted top bar behind a sash made from the photo (0 when all is well).</summary>
+			internal int BarLeft;
+			/// <summary>No more of that wall is gone than was cut out of it.</summary>
+			internal bool WallKept = true;
 			/// <summary>Which side of the train it is on (0 left, 1 right), worked out once placed; -1 until then.</summary>
 			internal int Side = -1;
 		}
@@ -71,6 +81,11 @@ namespace OpenBve.Graphics
 			string file = e.GetAttribute("part");
 			double travel = VrCabKit.Num(e, "travel", 0.6);
 			int control = (int)VrCabKit.Num(e, "control", 30);
+			if (e.HasAttribute("photo"))
+			{
+				ConfigurePhoto(train, e, file, control);
+				return;
+			}
 			bool boxed = e.HasAttribute("min") && e.HasAttribute("max");
 			Vector3 boxMin = VrCabKit.Vec(e, "min", Vector3.Zero), boxMax = VrCabKit.Vec(e, "max", Vector3.Zero);
 			if (boxed)
@@ -96,6 +111,16 @@ namespace OpenBve.Graphics
 				was = Math.Max(0.0, Math.Min(travel, own.TranslateZFunction.LastResult * own.TranslateZDirection.Norm()));
 			}
 			Add(train, own, -1, control, travel, was, "driver's cab window");
+			if (e.HasAttribute("body"))
+			{
+				// the car body has walls of its own behind this window: open them too (DESIGN §17.41)
+				foreach (string part in e.GetAttribute("body").Split(';'))
+				{
+					AnimatedObject wall = VrCabLift.OpenWall(train, train.DriverCar, part.Trim(), VrCabKit.Vec(e, "bodymin", boxMin), VrCabKit.Vec(e, "bodymax", boxMax), "driver's cab window", out int still);
+					if (wall != null) VrCabKit.AddTo(train, train.DriverCar, new List<AnimatedObject> { wall });
+					if (Windows.Count > 0) Windows[Windows.Count - 1].BarLeft += still;
+				}
+			}
 			// the other side: the cab's own sash there (other=), or a mirror image of this one
 			// other="none": the other side's opening is only a see-through photo of a different window, which no copy of this
 			// sash fits (the R211A's); likewise conductor="none" (DESIGN §17.25)
@@ -135,6 +160,51 @@ namespace OpenBve.Graphics
 			}
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: {0} window(s) to pull down by hand ({1:0.00} m travel); the driver's own was {2:0.00} m down.",
 				Windows.Count, travel, was));
+		}
+
+		/// <summary>A sash painted on the wall, made to move (VrCabLift.MakeSash): the driver's cab's (unless driver="none") and,
+		/// with a conductor's panel, that car's (on its part conductor=).</summary>
+		private static void ConfigurePhoto(TrainBase train, XmlElement e, string file, int control)
+		{
+			double[] size = Numbers(e, "size", 2), frame = Numbers(e, "frame", 4), pane = Numbers(e, "pane", 4), cut = Numbers(e, "cut", 4), sill = Numbers(e, "sill", 1);
+			if (size == null || frame == null || pane == null || sill == null)
+			{
+				Program.FileSystem.AppendToLogFile("VR: vr.xml <Window photo> needs size, frame, pane and sill; ignored.");
+				return;
+			}
+			string photo = e.GetAttribute("photo"), which = e.HasAttribute("name") ? " (" + e.GetAttribute("name") + ")" : "";
+			if (!string.Equals(e.GetAttribute("driver"), "none", StringComparison.OrdinalIgnoreCase))
+			{
+				AddSash(train, -1, file, photo, size, frame, pane, sill[0], cut, control, "driver's cab window" + which);
+			}
+			if (VrConductor.Configured && e.HasAttribute("conductor") && !string.Equals(e.GetAttribute("conductor"), "none", StringComparison.OrdinalIgnoreCase))
+			{
+				AddSash(train, VrConductor.Car, e.GetAttribute("conductor"), photo, size, frame, pane, sill[0], cut, control + 2, "conductor's cab window" + which);
+			}
+		}
+
+		private static void AddSash(TrainBase train, int car, string file, string photo, double[] size, double[] frame, double[] pane, double sill, double[] cut, int control, string name)
+		{
+			VrCabLift.Sash s = VrCabLift.MakeSash(train, car, file, photo, size, frame, pane, sill, cut, name);
+			if (s == null) return;
+			VrCabKit.AddTo(train, car, new List<AnimatedObject> { s.Part });
+			if (s.Wall != null) VrCabKit.AddTo(train, car, new List<AnimatedObject> { s.Wall });
+			s.Part.TranslateZFunction = new FunctionScript(Program.CurrentHost, "vrstate[" + control.ToString(CultureInfo.InvariantCulture) + "]", true);
+			s.Part.TranslateZDirection = s.Down;
+			VrVariables.State[control] = 0.0;
+			Windows.Add(new Window { Name = name, Car = car, Part = s.Part, Control = control, Travel = s.Travel, Handle = s.Handle, Outward = s.Outward, Down = s.Down, BarLeft = s.BarLeft, WallKept = s.WallKept });
+		}
+
+		private static double[] Numbers(XmlElement e, string name, int count)
+		{
+			string[] parts = e.GetAttribute(name).Split(',');
+			if (parts.Length != count) return null;
+			double[] n = new double[count];
+			for (int i = 0; i < count; i++)
+			{
+				if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out n[i])) return null;
+			}
+			return n;
 		}
 
 		private static void Add(TrainBase train, AnimatedObject part, int car, int control, double travel, double open, string name)
@@ -183,7 +253,7 @@ namespace OpenBve.Graphics
 			Matrix4D m = s.Rotate * s.Translation;
 			if (m.Row3.X == 0.0 && m.Row3.Y == 0.0 && m.Row3.Z == 0.0) return false;
 			handle = VrCabTouch.ModelToWorld(m, w.Handle);
-			down = Vector3.Normalize(VrCabTouch.ModelToWorld(m, w.Handle - new Vector3(0, 1, 0)) - handle);
+			down = Vector3.Normalize(VrCabTouch.ModelToWorld(m, w.Handle + w.Down) - handle);
 			outward = Vector3.Normalize(VrCabTouch.ModelToWorld(m, w.Handle + w.Outward) - handle);
 			if (w.Side < 0 && train != null)
 			{

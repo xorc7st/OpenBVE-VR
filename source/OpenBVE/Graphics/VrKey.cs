@@ -134,7 +134,7 @@ namespace OpenBve.Graphics
 			choose[0] = choose[1] = false;
 			thumbSide[0] = thumbSide[1] = 1.0;
 			LockIndex = -1;
-			Hip = 1;
+			Hip = VrComfort.LeftHanded ? 0 : 1;
 			VrHands.OnKey(0, false);
 			VrHands.OnKey(1, false);
 		}

@@ -234,7 +234,7 @@ namespace OpenBve.Graphics
 			VrHandState leftHand = input.Hand(0), rightHand = input.Hand(1);
 			bool ownDoors = !VrAiConductor.Active;
 			SetDoorButton(input, 0, OpenBveApi.Interface.Translations.Command.DoorsLeft, ownDoors && leftHand.PoseValid && leftHand.Primary && !leftHand.Secondary);
-			SetDoorButton(input, 1, OpenBveApi.Interface.Translations.Command.DoorsRight, ownDoors && rightHand.PoseValid && rightHand.Primary);
+			SetDoorButton(input, 1, OpenBveApi.Interface.Translations.Command.DoorsRight, ownDoors && rightHand.PoseValid && rightHand.Primary && !(VrComfort.LeftHanded && rightHand.Secondary));
 		}
 
 		/// <summary>The handle a grip here takes: a reverser key when the pinch is on it (anywhere along it), else the nearest

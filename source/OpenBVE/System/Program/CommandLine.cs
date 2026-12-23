@@ -91,6 +91,63 @@ namespace OpenBve
 							// OpenBVE VR: run the hand-driving and touch self-test on the desktop, log it and quit.
 							Graphics.VrSelfTest.Requested = value.ToLowerInvariant() == "true" || value == "1";
 							break;
+						case "/vrquestbudget":
+							// OpenBVE VR: the Quest budget run (docs/standalone-study.md §7, S0): draw calls and memory at a spread
+							// of stations, then quit. It runs in the self-test's frame hook, so that is turned on too.
+							Graphics.VrQuestBudget.Requested = value.ToLowerInvariant() == "true" || value == "1";
+							if (Graphics.VrQuestBudget.Requested) Graphics.VrSelfTest.Requested = true;
+							break;
+						case "/vrmerge":
+							// OpenBVE VR: merge the route's static objects block by block (docs/standalone-study.md §4)
+							Graphics.VrStaticMerge.Requested = value.ToLowerInvariant() == "true" || value == "1";
+							break;
+						case "/vrheap":
+							// OpenBVE VR: a heap snapshot by type at the end of the Quest budget run (DESIGN §17.38)
+							Graphics.VrQuestBudget.Heap = value.ToLowerInvariant() == "true" || value == "1";
+							break;
+						case "/vrarraytrain":
+							// OpenBVE VR: =0 leaves the player's train off the texture-array path (DESIGN §17.40)
+							Graphics.VrTexArray.Train = value != "0";
+							break;
+						case "/vrseethrough":
+							// OpenBVE VR: =0 leaves partly see-through faces off the texture-array path (DESIGN §17.40)
+							Graphics.VrTexArray.SeeThrough = value != "0";
+							break;
+						case "/vrbake":
+							// OpenBVE VR: write the route's baked pack for a standalone headset (DESIGN §17.40); uses the
+							// texture-array path, which builds it
+							Graphics.VrTexArray.BakeFile = value;
+							Graphics.VrSettings.TexArrayFromCommandLine = true;
+							Graphics.VrTexArray.Requested = true;
+							break;
+						case "/vrpack":
+							// OpenBVE VR: draw the static scenery from a pack file with the pack's own visibility (DESIGN §17.40)
+							Graphics.VrTexArray.PackFile = value;
+							Graphics.VrSettings.TexArrayFromCommandLine = true;
+							Graphics.VrTexArray.Requested = true;
+							break;
+						case "/vrtexarray":
+							// OpenBVE VR: draw the static scenery from texture arrays, one call per mesh (DESIGN §17.38).
+							// 1 = 256 px layers; a number from 32 up is the layer size.
+							Graphics.VrSettings.TexArrayFromCommandLine = true;
+							if (NumberFormats.TryParseIntVb6(value, out int layerSize) && layerSize >= 32)
+							{
+								Graphics.VrTexArray.Requested = true;
+								Graphics.VrTexArray.LayerSize = System.Math.Min(2048, layerSize);
+							}
+							else
+							{
+								Graphics.VrTexArray.Requested = value.ToLowerInvariant() == "true" || value == "1";
+							}
+							break;
+						case "/vrviewdist":
+							// OpenBVE VR: how far the headset draws scenery, in metres, for the budget run (the headset's own
+							// "far scenery" setting, 350 m by default; OpenBVE's viewing distance is cut to it in VR)
+							if (NumberFormats.TryParseIntVb6(value, out int viewDist) && viewDist >= 100)
+							{
+								Graphics.VrQuestBudget.FarScenery = viewDist;
+							}
+							break;
 						case "/vrmsaa":
 							if (NumberFormats.TryParseIntVb6(value, out int vrMsaa))
 							{

@@ -697,7 +697,7 @@ namespace OpenBve
 			Game.LogDateTime = DateTime.Now;
 
 			// OpenBVE VR: in the headset, loading a texture the first time it's seen stalls a frame, so load them all now.
-			if (Interface.CurrentOptions.LoadInAdvance || VrRenderer.Requested)
+			if (Interface.CurrentOptions.LoadInAdvance || VrRenderer.Requested || Graphics.VrQuestBudget.Requested)
 			{
 				Program.FileSystem.AppendToLogFile("Loading all textures in advance" + (VrRenderer.Requested ? " (VR)." : "."));
 				Program.Renderer.TextureManager.LoadAllTextures();
@@ -706,8 +706,29 @@ namespace OpenBve
 			{
 				Program.Renderer.TextureManager.UnloadAllTextures(false);
 			}
+			// OpenBVE VR: /vrmerge=1 joins the static objects block by block before they are shown (docs/standalone-study.md §4)
+			if (Graphics.VrStaticMerge.Requested)
+			{
+				Graphics.VrStaticMerge.Run(Program.Renderer);
+			}
 			// camera
 			Program.Renderer.InitializeVisibility();
+			// OpenBVE VR: /vrtexarray builds the texture-array copy of the static scenery (DESIGN §17.38); after the
+			// visibility set-up, which gives every face its place in its mesh's buffer
+			if (VrRenderer.Requested && !Graphics.VrSelfTest.Requested && !Graphics.VrSettings.TexArrayFromCommandLine)
+			{
+				// "Faster drawing" on the settings page (DESIGN §17.41)
+				VrRenderer.EnsureSettings();
+				if (Graphics.VrSettings.FastDrawing > 0)
+				{
+					Graphics.VrTexArray.Requested = true;
+					Graphics.VrTexArray.LayerSize = Graphics.VrSettings.FastDrawing;
+				}
+			}
+			if (Graphics.VrTexArray.Requested)
+			{
+				Graphics.VrTexArray.Build(Program.Renderer, m => Program.FileSystem.AppendToLogFile(m));
+			}
 			Program.Renderer.CameraTrackFollower.UpdateAbsolute(0.0, true, false);
 			Program.Renderer.CameraTrackFollower.UpdateAbsolute(-0.1, true, false);
 			Program.Renderer.CameraTrackFollower.UpdateAbsolute(0.1, true, false);

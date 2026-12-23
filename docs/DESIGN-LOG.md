@@ -2051,7 +2051,7 @@ being able to change trains or routes."
 
 ### 17.32 Release 1.3.0 (2026-12-19)
 
-The owner: "release it". Â§17.31 committed (4867a50) and released as 1.3.0 (tag v1.3.0) from a clean clone. Checked
+The owner: "release it". §17.31 committed (4867a50) and released as 1.3.0 (tag v1.3.0) from a clean clone. Checked
 before publishing: the zip installed with `/silent ... /latest` against the real GitHub (newest was 1.2.0, so it kept
 1.3.0), then the R142 driver self-test from the installed copy: all passed. The pause panel, the settings page and
 Back to the start menu are still to be tried in the headset.
@@ -2187,3 +2187,191 @@ main checkout, since a clean clone has no NuGet packages). Checked before publis
 ... /noshortcuts /latest` against the real GitHub (newest was 1.3.0, so it kept 1.4.0; `version.txt` 1.4.0, 8
 VR-ready trains), then the R142 driver + AI conductor self-test on Lexington from the installed copy: all passed.
 The AI conductor, the punch boxes and the reach board are still to be tried in the headset.
+
+### 17.36 Standalone Quest study (2026-12-20)
+
+The owner: "study how standalone can become a thing". Study written up in [standalone-study.md](standalone-study.md);
+no code changed. Findings: the stack is possible (.NET for Android + OpenGL ES 3.2 + OpenXR; StereoKit ships C# apps on
+Quest this way). Nearly all VR code carries over. What doesn't: the OpenTK 3 window, `System.Drawing` texture
+decoding, WinForms menus, the Win32 GL binding, and the R142's plugins. The real gap is speed and memory: 800–1,120
+draw calls and ~5.3 GB today, against Meta's < 200 draw calls and 5.75 GiB on the Quest 3 (< 100 and 4.4 GiB on the
+Quest 2, whose OS feature updates end by March 2027). Recommendation: port the engine and add a PC-side bake (merge
+per texture per block, ASTC atlases, per-block visibility). Do step 13 portable so it becomes the headset's R142
+runtime. First gate S0 runs on the PC: merged Lexington under ~200 draw calls and ~3.5 GB, or stop.
+
+### 17.37 Standalone S0: the Quest budget run on the PC (2026-12-20)
+
+The owner: "Start S0". Results in [standalone-study.md §7.1](standalone-study.md).
+- **New run** `/vrquestbudget=1` (`VrQuestBudget.cs`, inside the self-test's frame hook, which it turns on): loads
+  textures in advance as in the headset, jumps the train to up to 12 stations, calls `VrSelfTest.Perf` (both eyes, one
+  space, near cars, culling) and logs a breakdown of the last eye's faces. It then logs memory (live managed data
+  after a full GC, sound buffers through OpenAL, textures as RGBA and as ASTC 6x6, mesh buffers) and the gate.
+  `/vrviewdist=N` sets the VR far-scenery cut (`NewRenderer.VrFar`); OpenBVE's own viewing distance makes no difference
+  in VR. Script: `vr-dev/tools/questbudget.sh`.
+- **Per-block merge** `/vrmerge=1` (`VrStaticMerge.cs`): joins static objects with the same visibility range, baking
+  each one's rotation and position in, solid faces only, one triangle face per material. On Lexington: 23,393 objects
+  (134,665 faces) became 5,978 (65,627 faces) in 5.4 s. **It made things worse**: 1,918 median draw calls against 412,
+  and 6.9 GiB of live data against 2.7, because it undid the instancing OpenBVE already does for repeated objects.
+  Kept, off by default.
+- **Upstream changes** (marked `OpenBVE VR`): `VisibleObjectLibrary.IsSolidStaticFace` and `IsCutoutFace` (wrappers
+  around its face classification), `Sounds.LoadedBufferBytes`, the texture load-in-advance condition and the merge
+  hook in `GameWindow`.
+- **Numbers** (Lexington, R142): today 412 median / 556 most draw calls both eyes. Projected with texture arrays:
+  226 / 318; plus cut-outs in the solid pass: 92 / 204; plus scenery to 250 m: 82 / 172 (PASS). Most of the route's
+  see-through faces are cut-outs (68 of 72 at Woodlawn). Memory estimate 3.49 GiB with ASTC textures (gate 3.5),
+  dominated by 2.7 GiB of live managed data; not decoded pixels, which are released after upload.
+- **Next (S0b)**: build texture arrays and the cut-out pass for real and rerun; profile the managed heap by type.
+
+
+### 17.38 Standalone S0b: texture arrays measured, and the heap by type (2026-12-21)
+
+The owner: "Start S0b". Results in [standalone-study.md §7.2](standalone-study.md).
+- **`/vrtexarray=1`** (`VrTexArray.cs`, or `=N` for the layer size, default 256 px). Built after `InitializeVisibility`
+  (only then does each face have its place in its mesh's buffer, `IboStartIndex`, which the path uses to know a face;
+  built before it, nothing matched). For every static object without animation or texture shift: per mesh, one
+  vertex buffer of its eligible faces as triangles (two-sided faces twice, reversed), each vertex with its colour,
+  its material colour and its layer, plus wrap flags (clamping done in the shader). Eligible: normal blending, no
+  glow, not emissive or unlit, no night texture, solid or cut-out. Textures are read back with `glGetTexImage`
+  (missing ones loaded first), box-filtered to the layer size and put in `GL_TEXTURE_2D_ARRAY` layers (layer 0 white
+  for untextured faces). The shader (in the C# file) does the default shader's lighting and fog, not shadows (off in
+  VR by default; the build log says if they're on).
+- **Per frame**, after the VR cull, `VrTexArray.Take` moves the faces of objects on the path out of the solid and
+  see-through lists and groups their objects by mesh and day/night blend; `Draw` runs after the solid pass: one
+  instanced call per mesh per 256 copies (own uniform buffer at binding 2). The second eye reuses the groups. The
+  calls are added to `OpaqueDrawCalls`, so the self-test and the stats count them.
+- **Measured** (Lexington, R142, both eyes): median 412 → 178, most 556 → 286 (Grand Central); at 250 m 168 / 254.
+  CPU for both eyes 1.6 → 0.8 ms. Gate: FAIL without multiview, PASS with (143). What's left is mostly the train and
+  cab, and 66 truly see-through faces at Grand Central.
+- **Pictures**: with the path on, the budget run draws each sampled view twice, on and off
+  (`VrSelfTest.Snapshot`, now internal). They match apart from softer 256 px textures and slightly heavier thin
+  gratings.
+- **`/vrheap=1`** (`VrHeapReport.cs`): at the end of the budget run, walks everything reachable from the game's own
+  static fields, sizes it by type and says which field holds the big number arrays. 2.71 of 2.76 GiB reached in 2 s.
+  **2.05 GiB is decoded texture pixels in `ByteArrayOrigin.TextureBytes`** (§17.37 said they were released: not
+  these). Then `ObjectState` 268 MiB (395,331), `LibRenderVertex[]` 146 MiB, `MeshFaceVertex[]` 122 MiB, `Vertex`
+  77 MiB. The Quest estimate drops to about 1.5 GiB for a bake without those pixels.
+- Also: `VrStaticMerge.Triangulate` made internal for reuse; `questbudget.sh` prints the texture-array line and waits
+  up to 900 s.
+- **Self-test** (R142 driver, Lexington): all passed with the path off and with `/vrtexarray=1`
+  (`vr-dev/selftest-out/s0b-r142-*.log`). Not run: conductor role and an R32.
+- **Not done**: the path isn't tried in a headset yet (off by default). Freeing the `ByteArrayOrigin` pixels after
+  upload on the PC would save ~2 GiB of RAM there too; not tried (they may be used to reload textures).
+
+### 17.39 Version label: the OpenBVE VR release, no user name (2026-12-21)
+
+The owner sent a picture of the start screen's "v1.7.2610.153-(name) 64-bit": "change these numbers to the current
+openbve vr build and remove my name". The label is `AssemblyInformationalVersion`, which `AssemblyInfo.tt` makes on
+every build from the date plus `Environment.UserName`. Now (`OpenBVE VR` comments in the template): the shown version
+is read from `const string Version` in `installers/vr/Setup.cs` (1.4.0 now), so it reads "v1.4.0 64-bit"; failing
+that, the date-based number without a name. The assembly and file versions stay OpenBVE's own 1.7.x, because
+OpenBVE's "check for updates" compares the assembly version with upstream's, and 1.4.0 would offer upstream as
+"newer". Also fixed: on a commit with an exact tag (ours are `v1.4.0`), the tag went into `AssemblyVersion`, which
+doesn't compile; a tag that isn't a plain version is now ignored. Release steps in DESIGN.md now set `Setup.cs`'s
+version before the build (`make-release.sh` sets it only after).
+
+### 17.40 Standalone S1/S3 begun: route packs, a Quest app, and more on the texture-array path (2026-12-21)
+
+The owner, overnight: "do the other steps we need to go through with standalone. just ultra cook on this", then
+approved installing the Android tools (and accepting the SDK licences). Nothing is committed; nothing tried on a headset.
+
+- **Overnight self-tests** (path off, then `/vrtexarray=1`; the same either way): R142 conductor, R32 Phase I driver
+  and R32 Phase II on the S route passed. **R32 conductor** fails one check both ways: "this stop's conductor's board is
+  at the window: -2.70 m along" (limit 2.0 m); not from tonight's work, left for the owner. **R62a [Lenox]** driver
+  fails two kit checks both ways ("the cab and the car body are one: 14.866 m²", "the car body's copies of the moving
+  controls ... 2.8065 m² left"): the kit's, known.
+- **Self-test fix**: "button lights: pushed again, headlights back to 0" failed in runs where frames were slow (the
+  screen asleep: 8 min instead of 2.5). The press moves the button by frames, the check waited by time; it now waits
+  for both (`VrSelfTest.cs` case 55).
+- **Route pack** (`source/VrPack/Pack.cs`, shared as source by the game and the Quest app; `*.obvrpack`, gitignored):
+  magic `OBVRPACK`, a version (2), then a Deflate body: texture layers (RGBA, layer size, layers per array), meshes
+  (24 floats a vertex: position, normal, uv, colour, material colour, layer/repeat/flags, emission; runs per texture
+  array, solid/cut-out first then see-through; a bounding sphere), placed objects (mesh, row matrix, OpenBVE's
+  visibility start and end), Rail 0 every 5 m (position, direction, up), station stops, light and fog at the start,
+  the viewing distances, and the cab (below). `PackVisibility` gives OpenBVE's rule with objects sorted by start.
+  An old pack gets "pack version 1, this build reads 2".
+- **`/vrbake=FILE`**: the texture-array build writes the pack (route file name, size and SHA-1, "baked by"). The cab is
+  captured once the cab pass has run 120 frames from the driver's seat: its parts on the path, as matrices into the
+  driver's eye space (x right, y up, -z forward: the headset's), and the eye's height, side offset and lead over Rail
+  0. Before saving, `Compact` drops the meshes and layers nothing uses (the train's, apart from the cab). Lexington
+  with the R142: 688 layers, 566 meshes, 23,393 objects, 4 cab parts, 50,631 track points, 30 stations, 60.9 MiB,
+  2.5 s to write; the eye 2.40 m above Rail 0 and 0.73 m right of it. A check program (reads the pack, checks every
+  index and run, compares `PackVisibility` with a plain scan at every station) found no problems. **Open**: 29 of
+  the R142 cab's faces aren't on the path (night textures and the like) and so aren't in the pack; on the PC they
+  are drawn the normal way, so a picture can't show whether the headset will miss anything (the cab's left
+  window post, perhaps).
+- **`/vrpack=FILE`**: draws the scenery from a pack with its own visibility and a sphere/frustum cull (and the cab
+  pass from the pack's cab, if it has one), as the Quest app will. Lexington: the same draw calls as in-memory arrays
+  (median 178, most 286), pictures 0.00% different from in-memory arrays and 0–1.2% from plain OpenBVE (256 px
+  textures; thin gratings heavier) (`vr-dev/selftest-out/qb-lex-pack-pics/cmp-*.png`).
+- **More on the texture-array path** (`VrTexArray.cs`):
+  - see-through faces: a second pass, blended, no depth writes, meshes far to near and their copies far to near;
+    material alpha is a vertex attribute now (`/vrseethrough=0` leaves them out);
+  - the player's train: every state of every car section's and bogie's meshes are candidates; a state is drawn on the
+    path when it has no per-vertex matrices and no texture shift (`/vrarraytrain=0` leaves it out);
+  - the cab pass (`NewRenderer`: `Take` and `Draw` with `cab: true` after the overlay's solid faces);
+  - emissive and unlit materials (flags and the emissive colour per vertex; the shader does default.vert/.frag's
+    sums). Before this, 32,826 of the R142's faces on Lexington stayed on the normal path for this alone;
+  - not train parts with more than 8 states (sign rolls, number displays): the R142's added 32,740 meshes and 290 MiB
+    of vertices for 4 fewer calls.
+- **Measured** with see-through, train, cab, emissive and unlit on the path, both eyes, median / most (was):
+  Lexington R142 172/202 (178/286); 6 R62a 290/638 (340/648; Pelham Bay Park, a terminal full of animated objects
+  and the other train); A R32 224/472 (246/578; 42nd Street). With multiview, Lexington is about 86/101: PASS; the 6
+  and A still fail at a few stations. `/vrpack` on Lexington: 182/212 (the pack's cab plus the leftover cab faces).
+  Self-tests with the path: R142 driver (Lexington) and R32 driver (A) all passed.
+- **Quest app** (`quest/`, stage S1; `quest/README.md`): .NET 11 Android (`net11.0-android`, arm64, min API 29, target
+  32 as Horizon OS wants), no Java code of ours. EGL pbuffer context (GLES 3, needs `GL_OVR_multiview2`), OpenXR with
+  `XR_KHR_android_create_instance` and `XR_KHR_opengl_es_enable`, one two-layer swapchain, a framebuffer per image
+  with both eyes (4x MSAA resolved on tile when the GPU has it). `PackRenderer` draws a pack: OpenBVE's visibility,
+  a two-eye cull, instanced calls per mesh per texture array (256 copies a call), the solid pass then the blended one,
+  the cab's parts straight in the headset's space; light and fog as baked. `Ride` runs station to station (15 m/s,
+  1 m/s², 15 s stops) from the baked eye. Logs to logcat (`OpenBveVr`) and `log.txt`. `dotnet build -c Release` gives
+  a signed APK. The OpenXR loader: the owner said yes in the morning ("Yes, download it"); the Khronos
+  `openxr_loader_for_android-1.1.65.aar` (4.2 MB, OpenXR-SDK-Source releases) gave `jni/arm64-v8a/libopenxr_loader.so`
+  (arm64, built for Android 24), now in `quest/lib/` (gitignored) with its licence; the APK (7.7 MB, compressed) carries it.
+- **Android tools** (in `%USERPROFILE%\Android`, not AppData): JDK 17, SDK platform-tools, platform 37, build-tools 37;
+  the .NET `android` workload.
+
+### 17.41 The pause panel's loading page, comfort settings, faster drawing, the R211A's walk-back, window sashes (2026-12-22)
+
+The owner: "do all these and fix the menu button, it shows the loading screen instead of the menu. but the buttons are
+still there and function." ("These": the list of what the program still needs.)
+
+- **The pause panel showed the loading page.** `VrMenu.loadingText` was set when a run started from the start menu and
+  never cleared, and the panel draws the loading page whenever it's set; its buttons were still live underneath. Every
+  self-test starts from the command line, so none saw it. Cleared when the start menu finishes and when the panel opens;
+  the self-test now pretends a start from the menu before it opens the panel.
+- **Comfort settings** (`VrComfort.cs`, settings page and `vr.cfg`):
+  - *Sticks* (`sticks`): right walks, left turns; the size and speed button is then B, and the key starts on the left hip.
+    With B held, A doesn't open doors;
+  - *Seat height* (`seatHeight`): seated, up to 30 cm above or below the train's own driver's eye; live;
+  - *Vignette* (`vignette`): dark edges, light or strong, only while a stick walks or smoothly turns you. Drawn per eye,
+    round where that eye looks ahead, under the pause panel.
+  The settings page is two columns of seven now.
+- **Faster drawing** (`fastDrawing`, off): the texture-array path of §17.38 and §17.40 as a setting, 256 or 512 px
+  layers, from the next start. VR only; `/vrtexarray` on the command line wins.
+- **R211A: walking back works.** Its cars are declared 15.54 m long with 2.9 m between, but modelled about 18.4 m, so the
+  walk map's floor ended 60 cm short of the end door. A car's walking space now takes half the gap to its neighbour when
+  that gap is over 1.2 m (`VrWalk.End`).
+- **Windows that were only painted now pull down.** `<Window photo size frame pane sill>`: `VrCabLift.MakeSash` finds the
+  wall triangle showing the photo and makes a 14 mm sash from the train's own picture at run time (nothing of the
+  creators' is shipped); the painted frame (`cut`; the top bar if not given) is cut out of the wall (`CutPicture`), or an
+  open window would still show one. The rest of the cut wall comes back as a part of its own: a part's faces are listed
+  for drawing when it's first shown, so a face added later never appears (the whole wall vanished at first; the check
+  only looked for the bar, the picture showed it). On the three R32s and the R62a (right side; the left is a blank wall) and the R211A (left, and the conductor's
+  right). `Window.Down` lets a sash slide along a leaning wall. The self-test pulls each down and pushes it up, checks
+  that nothing is left in the opening and no more of the wall went than was cut, and saves `windowN-shut.png` and `windowN-down.png`.
+- **The R211A driver's right window never really opened** (seen in the new pictures). The car body has a cab wall of its
+  own (`Body/New cab/Cab.b3d`) whose window is 25 cm further forward, with an interior panel (`NewInt/INTA.b3d`) and the
+  shell (`Ext/ShellA.b3d`) to match: they covered the back half of the driver's window, and a painted sash stayed up
+  behind the real one. `<Window body bodymin bodymax>` opens those parts behind it in the driver's car
+  (`VrCabLift.OpenWall`), in memory. Leaning out now looks straight down the train.
+- **The conductor's reach board on the R211A hung 9.5 m from the post** (self-test, conductor run): its place was worked
+  out in the panel part's own coordinates, and only the R211A's cab part has a `position` (9.2 m). It takes that now.
+- **B Division on the TOD: not started; it waits for the owner.** The R142's TOD pages are painted pictures, one set per
+  numbered line (program lists, station lists, bullets), and its announcements are recordings for lines 1 to 6. A lettered
+  line needs its own set of both, so: which line first, and whose announcements.
+- **Quest app:** no headset was attached, so it still hasn't run on one.
+- **Self-tests** (one train at a time): driver on the R142 (faster drawing on), R142A, Apex R142A, R211A, R62a and the
+  three R32s; conductor on the R142, R62a and R211A; the AI conductor on the R142: all passed. The 4-car R32 Phase II as
+  conductor passes on the Franklin shuttle; on the A it finds no board at its window, as before (it doesn't belong there).
+  The conductor runs' reach-board picture had no train in it: the test's own view, fixed (`View` shows the train).

@@ -59,11 +59,17 @@
   </Conductor>
   <!-- Cab side windows (DESIGN §17.25): the right-hand drop sash is built into the cab's wall (New cab/cab.b3d, the 3D
        frame drawn with Right_Wall.png in the opening's top half), so it's lifted out by its box and pulled down by hand,
-       0.42 m to the opening's sill. The left-hand window is only a see-through photo on the leaning wall (Left_Wall.png),
-       narrower (0.41 m against 0.50) and 0.33 m further forward, so no copy of this sash fits it; car 5's cab (Body/New
-       cab/Cab.b3d) has both windows painted the same way. Those stay as they are: there's no glass, so you lean out
-       through them all the same. -->
-  <Window part="New cab/cab.b3d" min="1.19,2.345,-1.665" max="1.27,2.812,-1.15" travel="0.42" control="30" other="none" conductor="none" />
+       0.42 m to the opening's sill. The left-hand window is only a photo on the leaning wall (Left_Wall.png), and car 5's
+       cab (Body/New cab/Cab.b3d) has both painted: those upper sashes are made from the photos (DESIGN §17.41; the places are
+       the photos' pixels) and come down along the wall.
+       The body's cab wall (Body/New cab/Cab.b3d) has its window 25 cm further forward than the driver's cab's, so it
+       would show through the driver's window, with the interior panel and the shell made to match: they're opened there. -->
+  <Window part="New cab/cab.b3d" min="1.19,2.345,-1.665" max="1.27,2.812,-1.15" travel="0.42" control="30" other="none" conductor="none"
+          body="New cab/Cab.b3d; NewInt/INTA.b3d; Ext/ShellA.b3d" bodymin="1.12,1.95,-1.69" bodymax="1.42,2.83,-1.13" />
+  <Window name="left" part="New cab/cab.b3d" photo="Left_Wall.png" size="1765,5419" frame="428,809,1520,2072" pane="505,965,1457,2025" cut="428,809,1520,2072" sill="3092"
+          control="34" conductor="New cab/Cab.b3d" />
+  <Window name="right" part="New cab/cab.b3d" photo="Right_Wall.png" size="1083,1917" frame="514,301,920,681" pane="530,343,903,662" cut="514,301,920,681" sill="1009"
+          control="35" driver="none" conductor="New cab/Cab.b3d" />
 
   <!-- The TOD (step 11, DESIGN §17.15): this cab's middle screen (New cab/Cab.b3d, texture ScreenMid.png; the panel puts
        the cab at z + 9.2) is a photo of an operating screen. The R142's working TOD (pages, 48 touch zones on 7 screens, and its route system plugin

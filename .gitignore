@@ -74,3 +74,7 @@ vr-dev/tools/panel_from_photo/R142-left-door-panel-ingame.png
 # self-test output (vr-dev/tools/selftest.sh)
 vr-dev/selftest-out/
 installers/vr/out/
+
+# OpenBVE VR: the Quest app's OpenXR loader (downloaded, see quest/README.md) and baked route packs
+quest/lib/
+*.obvrpack
