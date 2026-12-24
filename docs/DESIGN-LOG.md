@@ -2650,3 +2650,17 @@ no harm: every changed file was checked for it.
 - Loading the R142's TOD takes 13 s; pictures aren't compressed on the card (that would save the most memory).
 - An installed 1.3.0 or 1.4.0 applies the next update with its own old Setup: the new care starts with the one after.
 - The self-test looks at a TOD zone with the zone's own numbers, not at where the screen's picture shows the button.
+
+### 17.45 Release 1.5.0 (2026-12-24)
+
+The owner: "once your finished testing commit and publish add every bug fix and update. bump the release number aswell
+as a lot of updates will be done". §17.36 to §17.41 were committed before (d9f4864), §17.42 to §17.44 together (2e74725:
+they share the self-test and most files). Released as 1.5.0 (tag v1.5.0, d47f322) from a clean clone with the main
+checkout's `packages` folder copied in. Checked before publishing: the zip (996 files, 24.6 MB: no settings, logs,
+creator's pictures or names in it), Setup's own 60 checks, a silent install (8 VR-ready trains, its files equal to the
+zip's), the R142's self-test from that installed copy (393 checks, all passed), and an installed 1.3.0 that updated
+itself to this very zip and kept its settings. The stress script run from the repository found nothing wrong with the
+game, but on a fresh copy its log went to `%APPDATA%/UserData` (OpenBVE only takes a copy's own settings folder when
+there is a `1.5.0` folder in it): fixed. After an 11-minute pause the R211A went on at 72 a second with its 32-bit
+plugin alive.
+**Not tried in a real headset**; the release notes say so.
