@@ -753,6 +753,7 @@ namespace OpenBve
 				OpenBveApi.Textures.VrSoftMap.On = VrRenderer.DrawOnce && (VrRenderer.Requested || VrSelfTest.Requested);
 				VrPreload.LogMemory("route and trains loaded");
 				int pictures = VrPreload.Mark(); // (its loop only takes the marked ones, and nothing marked them)
+				VrPreload.Squeeze();
 				Program.Renderer.TextureManager.LoadAllTextures(done => VrMenu.StillLoading(0.70 + 0.12 * done));
 				VrPreload.LogMemory(pictures + " pictures loaded");
 				if (VrRenderer.Requested) Program.FileSystem.AppendToLogFile("VR: " + VrPreload.OnTheCard() + ".");
@@ -1279,6 +1280,7 @@ namespace OpenBve
 			}
 
 			simulationSetup = true;
+			VrPreload.SqueezeDone(); // OpenBVE VR
 			if (VrRenderer.Requested)
 			{
 				VrPreload.CleanUp();

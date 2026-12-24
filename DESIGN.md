@@ -86,6 +86,8 @@ source/OpenBVE/Graphics/   the game side
   VrTexArray.cs            "Faster drawing": the scenery from texture arrays (log §17.38, §17.40, §17.44)
   ../../OpenBveApi/Textures/VrSoftMap.cs
                            where a picture is really see-through: what shows only solid places of it is drawn once
+  ../../LibRender2/Textures/VrPictures.cs
+                           each picture on the graphics card once, squeezed 4 to 1 by the card itself while the game loads
   VrCarCut.cs              the route's rain and beams of light stay out of the car you're in (default.frag, uKeepOut)
   VrIntercom.cs            the PA and crew intercom: your microphone out of the train's speakers while a button is held
   VrReverser.cs            the newer trains' reverser arrow, made from the console's photo; turned by VrCabHandle
@@ -121,7 +123,7 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 
 ## 4. Status
 
-Latest release: **1.5.0** (2026-12-24, log §17.45): everything below.
+Latest release: **1.5.1** (2026-12-24, log §17.47): everything below.
 
 | Area | State |
 |---|---|
@@ -144,6 +146,7 @@ Latest release: **1.5.0** (2026-12-24, log §17.45): everything below.
 | Route VR files and punch boxes (log §17.33): `<route>.vr.xml` read with the route (points by name, conductor's boards, stations without monitors, punch boxes); route buttons pushed by a fingertip set the points (refused with a train over them). The yellow reach board is gone (log §17.42) | built and self-tested on a test route (`vr-dev/routes/punchbox-test`), **not tried in the headset** |
 | Driver + AI conductor (log §17.34): you drive, the AI conductor opens the doors at the stop, closes them at the departure time with the train's announcement, buzzes the ready signal; you answer on the cab's BUZZER; the driver's door buttons, X/A and the key are off; leaving early is logged only | built and self-tested (R142, R32 Phase I); **not tried in the headset** |
 | Review, stress test and bug fixes (log §17.44): over 200 faults found by reviewers and by the tests, fixed in the start menu and loading, the headset going away and coming back, hands and handles, walking, doors and both conductor modes, the PA, route VR files, other trains, Faster drawing, memory and Setup | built, self-tested on every kit train and role, stress-tested on a pretend headset; **not tried in the headset** |
+| Pictures squeezed 4 to 1 on the graphics card, each of them once (log §17.46): in play the R142 takes 4 GB of memory instead of 6.5, the R211A 5.3 instead of 8.7 | built and self-tested, measured on the pretend headset; **not tried in the headset** |
 | Older batch (log §17.22): door groups (which column works which cars: now log §17.42), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
@@ -171,8 +174,10 @@ with zebra boards at the conductor's window, named `… VR.csv`. Routes aren't i
   that's in the middle of the driver's desk, with the communication panel 12 cm from your left eye (R211A 27 cm). Half a
   step back towards the window would be better; it needs a try in the headset first (`VrConductor.GoToPost`). The R142's
   driver sits as close to it: the train's own eye point is 5 cm from the panel's stalk.
-- **Memory** is what runs out first (log §17.44): in play the R32s take 2 to 3 GB, the R62a 4, the R142 7 (7.5 to load), the
-  R211A 9. With too little the load stops and the start menu says so. Compressed pictures would save the most.
+- **Memory** is what runs out first (log §17.44, §17.46): in play the R32s and the R62a take 2.5 GB, the
+  R142 4 (5.2 to load), the R211A 5.3 (7.2 to load); it was 4, 6.5 and 8.7 before the pictures were squeezed. With too little
+  the load stops and the start menu says so. Most of what is left is the route and the trains themselves (with the R142 and the
+  R211A 3.7 GB before the first picture is loaded).
 - Zebra boards sit for one train's post: on the A copy the 8-car R32 stops with the board 2.7 m back, and the 4-car
   Phase II sets find none (they belong on the shuttle).
 
@@ -238,6 +243,8 @@ releases and installs, updates (with files in use, five at once, after a power c
   Since log §17.40 it also takes see-through faces (a second, blended pass; `/vrseethrough=0` leaves them out), the
   player's train (`/vrarraytrain=0` leaves it out), the cab pass, and emissive and unlit materials.
 - `/vrcarcut=0`: lets a route's rain fall inside the car, as it did, to compare.
+- `/vrsqueeze=0`: puts the pictures on the graphics card as they are, not squeezed (log §17.46), to compare. The self-test
+  compares squeezed pictures with their files for 3 s; `VR_SQUEEZE_SECONDS=60` in the environment is enough for all of them.
 - `/vronce=0`: draws every part that has a see-through picture twice, as OpenBVE does, to compare (see *Frame rate* below).
 - `/vrbake=FILE.obvrpack`: writes the route pack for the standalone headset (texture layers, meshes, placed objects,
   Rail 0, stations, light and fog, the cab from the driver's seat; `source/VrPack/Pack.cs`, log §17.40). Uses the
@@ -304,6 +311,9 @@ same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like Git
 - OpenBVE takes a part for see-through when its picture has one half-clear dot *anywhere*, and draws it twice: nearly all of
   a train, whose pictures are cut-out photos. `VrSoftMap` (made as a picture goes to the card) says what a part really
   shows of it, and only glass, shadows and glows stay among the see-through ones (log §17.44).
+- A picture's name on the card can be a view of another picture's (`VrPictures`, log §17.46), squeezed and with a fixed size.
+  **Never write into one that came from a file**: make a new one. Let go of pictures through `TextureManager.UnloadTexture`
+  only, or the squeezed one behind it stays.
 
 **Cabs and kits**
 - **Lifted parts are found by name.** A button cap lifted out of a cab model becomes the part
@@ -345,18 +355,19 @@ same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like Git
 
 ## 7. What's next
 
-**First: a headset try of 1.5.0** (log §17.41 to §17.44; it was released without one). What only a headset can tell: a handle held while you turn the view, walk or the train takes a curve stays put and still feels right (its
+**First: a headset try of 1.5.1** (log §17.41 to §17.46; it was released without one, as 1.5.0 was). What only a headset can tell: a handle held while you turn the view, walk or the train takes a curve stays put and still feels right (its
 notches and spring back are unchanged); the hand on a key looks like a hand; sounds come from where they are when you turn
 round; the headset off for 3 s pauses, on again shows the pause panel; the R211A's horn buttons; the PA after the first stop
 and on the move; the small notices that say why something was refused; the Franklin shuttle's rain stays outside. `VR stats`
-in the log for the frame rate, with "Faster drawing" on and off.
+in the log for the frame rate, with "Faster drawing" on and off. New in 1.5.1: the squeezed pictures (log §17.46). Signs,
+the operator display's small text and glass should look as before.
 
 In rough order (log §17.1 has the full step table):
 1. **Headset retest of the §17.22 batch**: door groups by column, the buzzer, full screen in the menu, frame rate
    looking down the El.
 2. **Other headsets**: any headset a tester has besides the Quest 2 (log §17.23).
-3. **Memory, then frame rate** (log §17.44): compress the pictures on the graphics card (BC1/BC3): memory is what gives way
-   first. If the frame rate is still short: draw both eyes in one call (instanced stereo).
+3. **Frame rate**, if it falls short in the headset: draw both eyes in one call (instanced stereo). (Memory, which gave way
+   first, has room again since the pictures are squeezed, log §17.46.)
 4. **Headset try of §17.34** (driver + AI conductor): the conductor's buzzes heard in the cab, answering on the BUZZER,
    the doors at each stop; the owner's word on what's guessed (no key for the driver, leaving early only logged).
 5. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.

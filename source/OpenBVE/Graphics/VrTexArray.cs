@@ -97,6 +97,10 @@ namespace OpenBve.Graphics
 		/// <summary>Every static object state at the build (for the counts).</summary>
 		private static readonly HashSet<ObjectState> eligibleAny = new HashSet<ObjectState>();
 		private static readonly List<int> arrayNames = new List<int>();
+		/// <summary>Squeezed 4 to 1, as the other pictures (VrPictures, DESIGN §17.46).</summary>
+		internal static bool LayersSqueezed;
+		/// <summary>The first picture there was with the same dots (the cars have copies of each other's): they share a layer.</summary>
+		private static readonly Dictionary<int, Texture> firsts = new Dictionary<int, Texture>();
 		private static int program, ubo;
 		private static int uProjection, uTex, uIsLight, uLightPos, uLightAmbient, uLightDiffuse, uLightSpecular, uLightModel,
 			uBrightness, uIsFog, uFogStart, uFogEnd, uFogColor, uFogDensity, uFogIsLinear, uHalfTexel, uBlend;
@@ -176,6 +180,7 @@ namespace OpenBve.Graphics
 				HashSet<MeshFace> blended = new HashSet<MeshFace>(), glass = new HashSet<MeshFace>();
 				Dictionary<Texture, byte[]> scaledOf = new Dictionary<Texture, byte[]>(); // read back early, for their see-through parts
 				Dictionary<Texture, float[]> softOf = new Dictionary<Texture, float[]>();
+				firsts.Clear();
 				while (GL.GetError() != ErrorCode.NoError) { }
 				foreach (KeyValuePair<Mesh, ObjectState> e in candidates)
 				{
@@ -213,10 +218,10 @@ namespace OpenBve.Graphics
 							blended.Add(f);
 							SeeThroughTaken++;
 						}
-						if (m.DaytimeTexture != null && !layerOf.ContainsKey(m.DaytimeTexture))
+						if (m.DaytimeTexture != null && !layerOf.ContainsKey(First(m.DaytimeTexture)))
 						{
-							layerOf.Add(m.DaytimeTexture, -1);
-							textures.Add(m.DaytimeTexture);
+							layerOf.Add(First(m.DaytimeTexture), -1);
+							textures.Add(First(m.DaytimeTexture));
 						}
 						take.Add(i);
 					}
@@ -278,7 +283,7 @@ namespace OpenBve.Graphics
 					{
 						MeshFace f = mesh.Faces[i];
 						MeshMaterial m = mesh.Materials[f.Material];
-						int layer = m.DaytimeTexture == null ? 0 : layerOf[m.DaytimeTexture];
+						int layer = m.DaytimeTexture == null ? 0 : layerOf[First(m.DaytimeTexture)];
 						bool glassy = glass.Contains(f);
 						int arr = layer / maxLayers * 2 + (blended.Contains(f) ? 1 : 0);
 						List<float> d = perArray[arr] ?? (perArray[arr] = new List<float>());
@@ -472,6 +477,14 @@ namespace OpenBve.Graphics
 			while (GL.GetError() != ErrorCode.NoError) { }
 		}
 
+		private static Texture First(Texture t)
+		{
+			int dots = LibRender2.Textures.VrPictures.Dots(GlName(t));
+			if (dots == 0) return t;
+			if (!firsts.TryGetValue(dots, out Texture first)) firsts.Add(dots, first = t);
+			return first;
+		}
+
 		/// <summary>A picture's soft parts are counted in this many squares each way.</summary>
 		private const int SoftSquares = 64;
 
@@ -480,6 +493,7 @@ namespace OpenBve.Graphics
 		private static float[] Soft(Texture t, Dictionary<Texture, byte[]> scaledOf, Dictionary<Texture, float[]> softOf)
 		{
 			if (t == null || t.Transparency != TextureTransparencyType.Alpha) return null;
+			t = First(t);
 			if (softOf.TryGetValue(t, out float[] soft)) return soft;
 			byte[] scaled = new byte[LayerSize * LayerSize * 4];
 			soft = new float[SoftSquares * SoftSquares];
@@ -602,8 +616,30 @@ namespace OpenBve.Graphics
 			}
 		}
 
-		/// <summary>The texture arrays, from a pack's layers.</summary>
+		/// <summary>The texture arrays, from a pack's layers: squeezed when the card can, else as they are.</summary>
 		private static void Upload(RoutePack pack)
+		{
+			LayersSqueezed = LibRender2.Textures.VrPictures.On && pack.LayerSize % 4 == 0;
+			if (LayersSqueezed)
+			{
+				try
+				{
+					UploadLayers(pack);
+					return;
+				}
+				catch (InvalidOperationException e)
+				{
+					Program.FileSystem.AppendToLogFile("VR texture arrays: not squeezed: " + e.Message);
+				}
+				foreach (int name in arrayNames) GL.DeleteTexture(name);
+				arrayNames.Clear();
+				ArrayBytes = 0;
+				LayersSqueezed = false;
+			}
+			UploadLayers(pack);
+		}
+
+		private static void UploadLayers(RoutePack pack)
 		{
 			int per = Math.Max(1, pack.LayersPerArray);
 			GL.GetInteger(GetPName.MaxArrayTextureLayers, out int maxLayers);
@@ -613,20 +649,48 @@ namespace OpenBve.Graphics
 			Layers = total;
 			int size = pack.LayerSize;
 			int levels = 1 + (int)Math.Floor(Math.Log(size, 2));
+			int one = 0; // (each layer comes by here to be squeezed)
+			if (LayersSqueezed)
+			{
+				one = GL.GenTexture();
+				GL.BindTexture(TextureTarget.Texture2D, one);
+				GL.TexStorage2D(TextureTarget2d.Texture2D, levels, SizedInternalFormat.Rgba8, size, size);
+			}
+			GL.PixelStore(PixelStoreParameter.UnpackAlignment, 4);
 			for (int a = 0; a < Arrays; a++)
 			{
 				int count = Math.Min(per, total - a * per);
 				int name = GL.GenTexture();
 				arrayNames.Add(name);
 				GL.BindTexture(TextureTarget.Texture2DArray, name);
-				GL.TexStorage3D(TextureTarget3d.Texture2DArray, levels, SizedInternalFormat.Rgba8, size, size, count);
+				GL.TexStorage3D(TextureTarget3d.Texture2DArray, levels, LayersSqueezed ? (SizedInternalFormat)LibRender2.Textures.VrPictures.Bc7 : SizedInternalFormat.Rgba8, size, size, count);
 				ErrorCode err = GL.GetError();
-				if (err != ErrorCode.NoError || PretendNoRoom) throw new OutOfMemoryException("no room for " + count + " layers of " + size + " px (" + err + ")");
+				if (err != ErrorCode.NoError || PretendNoRoom)
+				{
+					if (one != 0) GL.DeleteTexture(one);
+					throw new OutOfMemoryException("no room for " + count + " layers of " + size + " px (" + err + ")");
+				}
 				for (int l = 0; l < count; l++)
 				{
+					if (LayersSqueezed)
+					{
+						GL.BindTexture(TextureTarget.Texture2D, one);
+						GL.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, size, size, PixelFormat.Rgba, PixelType.UnsignedByte, pack.Layers[a * per + l]);
+						GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+						bool fine = LibRender2.Textures.VrPictures.Layer(one, size, levels, name, l);
+						if (fine && l % 32 != 0 && l + 1 < count) continue;
+						if (!fine || GL.GetError() != ErrorCode.NoError)
+						{
+							GL.DeleteTexture(one);
+							throw new InvalidOperationException("the graphics card reported an error at layer " + (a * per + l));
+						}
+						VrMenu.StillLoading();
+						continue;
+					}
 					GL.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, l, size, size, 1, PixelFormat.Rgba, PixelType.UnsignedByte, pack.Layers[a * per + l]);
 				}
-				GL.GenerateMipmap(GenerateMipmapTarget.Texture2DArray);
+				GL.BindTexture(TextureTarget.Texture2DArray, name);
+				if (!LayersSqueezed) GL.GenerateMipmap(GenerateMipmapTarget.Texture2DArray);
 				GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
 				GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
 				GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
@@ -637,8 +701,10 @@ namespace OpenBve.Graphics
 					GL.TexParameter(TextureTarget.Texture2DArray, (TextureParameterName)ExtTextureFilterAnisotropic.TextureMaxAnisotropyExt, LibRender2.Textures.TextureManager.VrAnisotropy);
 					GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureLodBias, LibRender2.Textures.TextureManager.VrLodBias);
 				}
-				ArrayBytes += (long)size * size * 4 * count * 4 / 3;
+				ArrayBytes += (long)size * size * (LayersSqueezed ? 1 : 4) * count * 4 / 3;
 			}
+			if (one != 0) GL.DeleteTexture(one);
+			GL.BindTexture(TextureTarget.Texture2D, 0);
 			GL.BindTexture(TextureTarget.Texture2DArray, 0);
 		}
 

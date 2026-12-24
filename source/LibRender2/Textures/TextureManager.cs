@@ -490,6 +490,13 @@ namespace LibRender2.Textures
 				return false;
 			}
 
+			// OpenBVE VR: on the card already, for another way of repeating it (VrPictures, DESIGN §17.46)
+			if (texture == null && VrPictures.Another(handle, wrap))
+			{
+				if (!holdPixels) ReleasePixels(handle);
+				return true;
+			}
+
 			if (texture == null)
 			{
 				/*
@@ -601,6 +608,11 @@ namespace LibRender2.Textures
 					if (VrSoftMap.On && handle.VrSoft == null && handle.Transparency == TextureTransparencyType.Alpha && texture.PixelFormat == PixelFormat.RGBAlpha && !texture.MultipleFrames && textureBytes.Length >= texture.Width * texture.Height * 4)
 					{
 						handle.VrSoft = new VrSoftMap(textureBytes, texture.Width, texture.Height);
+					}
+					// OpenBVE VR: on the card already, for another file (VrPictures)
+					if (VrPictures.Same(handle, texture, textureBytes, wrap))
+					{
+						goto OnTheCard;
 					}
 					switch (Interpolation)
 					{
@@ -839,6 +851,8 @@ namespace LibRender2.Textures
 						
 					}
 					GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+					VrPictures.Squeeze(handle, wrap); // OpenBVE VR
+				OnTheCard:
                     handle.OpenGlTextures[(int)wrap].Valid = true;
 					if (texture.MultipleFrames)
 					{
@@ -925,6 +939,7 @@ namespace LibRender2.Textures
 					{
 						if (t.Valid)
 						{
+							VrPictures.Forget(t.Name); // OpenBVE VR
 							GL.DeleteTextures(1, new[] { t.Name });
 							t.Valid = false;
 						}
@@ -948,6 +963,7 @@ namespace LibRender2.Textures
 				{
 					if (t.Valid)
 					{
+						VrPictures.Forget(t.Name); // OpenBVE VR
 						GL.DeleteTextures(1, new[] { t.Name });
 						t.Valid = false;
 					}
@@ -999,6 +1015,25 @@ namespace LibRender2.Textures
 					}
 
 				}
+			}
+		}
+
+		/// <summary>OpenBVE VR: lets go of a picture's pixels in memory, as LoadTexture does when it has put it on the card.</summary>
+		private static void ReleasePixels(Texture handle)
+		{
+			Texture cached = null;
+			lock (TextureLookupLock)
+			{
+				if (handle.Origin != null && textureCache.TryGetValue(handle.Origin, out cached) && cached != null)
+				{
+					cached.GetTransparencyType();
+					cached.ReleaseBytes();
+				}
+			}
+			if (handle.DecodedTexture != null && handle.DecodedTexture != cached)
+			{
+				handle.DecodedTexture.GetTransparencyType();
+				handle.DecodedTexture.ReleaseBytes();
 			}
 		}
 

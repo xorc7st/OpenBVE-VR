@@ -7,13 +7,16 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml;
+using LibRender2.Textures;
 using LibRender2.Trains;
+using OpenBveApi.Colors;
 using OpenBveApi.Interface;
 using OpenBveApi.Math;
 using OpenBveApi.Objects;
 using OpenBveApi.Runtime;
 using OpenBveApi.Textures;
 using OpenBveVr.Pack;
+using OpenTK.Graphics.OpenGL;
 using TrainManager.Car;
 using TrainManager.Trains;
 using Path = System.IO.Path;
@@ -132,6 +135,7 @@ namespace OpenBve.Graphics
 			}
 			if (near < double.MaxValue) Check(near > 3.0, "no other train stands in this one (the nearest is " + near.ToString("0", Inv) + " m away).");
 			PictureChecks();
+			SqueezeChecks();
 			const string unread = "No plugin found that is capable of loading texture ";
 			List<string> white = Interface.GetLogSnapshot().Where(m => m.Text != null && m.Text.StartsWith(unread)).Select(m => m.Text.Substring(unread.Length)).Distinct().ToList();
 			Check(white.Count == 0, "every picture of the train and the route can be read" + (white.Count > 0 ? ": " + white.Count + " can't and stay white, the first " + white[0] : "") + ".");
@@ -302,6 +306,157 @@ namespace OpenBve.Graphics
 			Check(there > 0 && not == 0, "every picture is on the graphics card before you see it (" + there + " there, " + not + " not" + (not > 0 ? ":" + which : "") + ").");
 			Check(kept < 64L << 20, "their pixels aren't kept a second time in the computer's memory (" + (kept >> 20) + " MB).");
 			uploadsBefore = LibRender2.Textures.TextureManager.UploadCount;
+		}
+
+		/// <summary>How long SqueezeChecks may take (seconds).</summary>
+		private static readonly double SqueezeSeconds = double.TryParse(Environment.GetEnvironmentVariable("VR_SQUEEZE_SECONDS"), NumberStyles.Float, Inv, out double s) ? s : 3.0;
+
+		/// <summary>The squeezed pictures (VrPictures) are the ones in their files: read back from the card and compared, as many
+		/// as fit in three seconds, from all over; and each is repeated over a face the way it was asked for.</summary>
+		private static void SqueezeChecks()
+		{
+			if (VrPictures.Why != null) { Skip("the squeezed pictures (" + VrPictures.Why + ")"); return; }
+			List<KeyValuePair<Texture, int>> all = new List<KeyValuePair<Texture, int>>();
+			int otherWay = 0;
+			foreach (Texture t in LibRender2.Textures.TextureManager.RegisteredTextures)
+			{
+				if (t?.OpenGlTextures == null) continue;
+				for (int k = 0; k < 4; k++)
+				{
+					OpenGlTexture g = t.OpenGlTextures[k];
+					if (g == null || !g.Valid || VrPictures.Dots(g.Name) == g.Name) continue;
+					all.Add(new KeyValuePair<Texture, int>(t, k));
+					GL.BindTexture(TextureTarget.Texture2D, g.Name);
+					GL.GetTexParameter(TextureTarget.Texture2D, GetTextureParameter.TextureWrapS, out int ws);
+					GL.GetTexParameter(TextureTarget.Texture2D, GetTextureParameter.TextureWrapT, out int wt);
+					OpenGlTextureWrapMode wrap = (OpenGlTextureWrapMode)k;
+					if ((ws == (int)TextureWrapMode.Repeat) != (wrap == OpenGlTextureWrapMode.RepeatClamp || wrap == OpenGlTextureWrapMode.RepeatRepeat) ||
+					    (wt == (int)TextureWrapMode.Repeat) != (wrap == OpenGlTextureWrapMode.ClampRepeat || wrap == OpenGlTextureWrapMode.RepeatRepeat)) otherWay++;
+				}
+			}
+			int step = Math.Max(1, (int)(all.Count * 0.382)), looked = 0, wrong = 0;
+			while (step > 1 && !Coprime(step, all.Count)) step++;
+			double worst = 0;
+			string which = "";
+			System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+			for (int i = 0, at = 0; i < all.Count && clock.Elapsed.TotalSeconds < SqueezeSeconds; i++, at = (at + step) % all.Count)
+			{
+				Texture t = all[at].Key;
+				if (!t.Origin.GetTexture(out Texture file) || file?.Bytes == null) continue;
+				looked++;
+				string off = SameDots(file, t.OpenGlTextures[all[at].Value].Name, ref worst);
+				if (off == null) continue;
+				wrong++;
+				if (which.Length < 400) which += " " + Path.GetFileName(t.Origin.ToString()) + " (" + off + ")";
+			}
+			GL.BindTexture(TextureTarget.Texture2D, 0);
+			Program.Renderer.LastBoundTexture = null;
+			Check(looked > 0 && wrong == 0 && otherWay == 0, string.Format(Inv, "the squeezed pictures are the ones in their files ({0} of {1} compared, {2:0.0} off at most on average, {3} wrong{4}; {5} repeated another way).", looked, all.Count, worst, wrong, which, otherWay));
+			if (all.Count > 0) LetGoChecks(all);
+		}
+
+		/// <summary>Pictures are let go of (another route or train, in place of this one): a squeezed one that others show too
+		/// stays for them, the last one takes it along, and what was let go comes back from its file. While it loads again it's
+		/// squeezed again; with no room left on the card it stays as it was.</summary>
+		private static void LetGoChecks(List<KeyValuePair<Texture, int>> all)
+		{
+			string wrong = "";
+			double worst = 0;
+			int tried = 0;
+			foreach (bool shared in new[] { false, true })
+			{
+				IGrouping<int, KeyValuePair<Texture, int>> group = all.GroupBy(p => VrPictures.Dots(p.Key.OpenGlTextures[p.Value].Name))
+					.FirstOrDefault(g => g.Key != 0 && g.Select(p => p.Key).Distinct().Count() > 1 == shared && g.All(p => p.Key.OpenGlTextures[p.Value].Valid));
+				if (group == null) continue;
+				tried++;
+				Texture one = group.First().Key, other = group.Select(p => p.Key).FirstOrDefault(t => t != one);
+				int store = group.Key, way = group.First().Value;
+				LibRender2.Textures.TextureManager.UnloadTexture(ref one);
+				if (VrPictures.IsStore(store) != shared || GL.IsTexture(store) != shared) wrong += shared ? "; one that another shows too went" : "; the last one stayed on the card";
+				if (!one.Origin.GetTexture(out Texture file) || file?.Bytes == null) continue;
+				if (shared)
+				{
+					string off = SameDots(file, other.OpenGlTextures[group.First(p => p.Key == other).Value].Name, ref worst);
+					if (off != null) wrong += "; the other one changed (" + off + ")";
+				}
+				if (!Program.CurrentHost.LoadTexture(ref one, (OpenGlTextureWrapMode)way) || !one.OpenGlTextures[way].Valid) wrong += "; it doesn't come back";
+				else
+				{
+					string off = SameDots(file, one.OpenGlTextures[way].Name, ref worst);
+					if (off != null) wrong += "; it comes back as something else (" + off + ")";
+				}
+				if (shared) continue;
+				foreach (bool full in new[] { true, false })
+				{
+					string what = full ? "; with the card full " : "; loaded again ", why = VrPictures.Start();
+					VrPictures.NoRoom = full;
+					LibRender2.Textures.TextureManager.UnloadTexture(ref one);
+					bool there = Program.CurrentHost.LoadTexture(ref one, (OpenGlTextureWrapMode)way) && one.OpenGlTextures[way].Valid;
+					VrPictures.Summary(); // (done with it)
+					VrPictures.NoRoom = false;
+					int squeezed = VrPictures.Squeezed, left = VrPictures.LeftAlone, name = one.OpenGlTextures[way].Name;
+					VrPictures.Rest();
+					string off = there ? SameDots(file, name, ref worst) : null;
+					if (why != null) wrong += what + "it didn't start: " + why;
+					else if (!there || off != null) wrong += what + "it's " + (off ?? "gone");
+					else if (squeezed != (full ? 0 : 1) || left != (full ? 1 : 0) || VrPictures.Dots(name) == name != full) wrong += what + "it's " + (full ? "squeezed all the same" : "not squeezed");
+				}
+			}
+			GL.BindTexture(TextureTarget.Texture2D, 0);
+			Program.Renderer.LastBoundTexture = null;
+			Check(tried > 0 && wrong.Length == 0, "a picture that's let go takes its squeezed one along, unless another shows it too, and comes back, also with the card full (" + tried + " tried)" + wrong + ".");
+		}
+
+		private static bool Coprime(int a, int b)
+		{
+			while (b != 0) (a, b) = (b, a % b);
+			return a == 1;
+		}
+
+		/// <summary>Compares a picture's file with what the graphics card has of it.</summary>
+		/// <param name="worst">Raised to how far a visible dot's colour is off, on average, if it's more.</param>
+		/// <returns>What is wrong, or null.</returns>
+		private static string SameDots(Texture file, int name, ref double worst)
+		{
+			GL.BindTexture(TextureTarget.Texture2D, name);
+			GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureWidth, out int w);
+			GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureHeight, out int h);
+			if (w != file.Width || h != file.Height) return w + " x " + h + " instead of " + file.Width + " x " + file.Height;
+			byte[] a = file.Bytes, b = new byte[w * h * 4];
+			GL.PixelStore(PixelStoreParameter.PackAlignment, 1);
+			GL.GetTexImage(TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL.PixelFormat.Rgba, PixelType.UnsignedByte, b);
+			bool solid = file.GetTransparencyType() == TextureTransparencyType.Opaque;
+			int each = a.Length / (w * h), row = a.Length / h;
+			if (file.PixelFormat != OpenBveApi.Textures.PixelFormat.RGB && file.PixelFormat != OpenBveApi.Textures.PixelFormat.RGBAlpha && file.PixelFormat != OpenBveApi.Textures.PixelFormat.Paletted) return null;
+			long off = 0, visible = 0, lost = 0, nearly = 0, half = 0, showing = 0;
+			for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+			{
+				int i = y * row + x * each, j = (y * w + x) * 4;
+				int red, green, blue, alpha = 255;
+				if (file.PixelFormat == OpenBveApi.Textures.PixelFormat.Paletted)
+				{
+					Color32 c = file.Palette32 != null && a[i] < file.Palette32.Length ? file.Palette32[a[i]] : new Color32(0, 0, 0, 255);
+					red = c.R; green = c.G; blue = c.B;
+					if (!solid) alpha = c.A;
+				}
+				else
+				{
+					red = a[i]; green = a[i + 1]; blue = a[i + 2];
+					if (each == 4 && !solid) alpha = a[i + 3];
+				}
+				if (alpha == 255 && b[j + 3] < 247) lost++; // (3% see-through)
+				else if (alpha == 255 && b[j + 3] != 255) nearly++;
+				if (alpha > 0 && alpha < 255) half++;
+				if (alpha == 0 && b[j + 3] > 8) showing++;
+				if (alpha == 0) continue;
+				visible++;
+				off += Math.Abs(red - b[j]) + Math.Abs(green - b[j + 1]) + Math.Abs(blue - b[j + 2]);
+			}
+			double mean = off / (3.0 * Math.Max(1, visible));
+			if (mean > worst) worst = mean;
+			if (half < visible / 100) lost += nearly; // (a cut-out: OpenBVE draws what isn't quite solid in another pass)
+			return mean > 8 ? mean.ToString("0.0", Inv) + " off" : lost > visible / 500 ? lost + " solid dots see-through" : showing > w * (long)h / 500 ? showing + " clear dots showing" : null;
 		}
 
 		// ---- the buttons, near their edges ----

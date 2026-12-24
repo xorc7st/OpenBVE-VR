@@ -416,6 +416,7 @@ namespace OpenBve.Graphics
 				string a = VrMenu.RestartedWith ?? "";
 				Check(waited && a.Contains("/vr=1") && a.Contains("/vrmenu=1") && a.Contains("/vrwaitpid=") && !a.Contains("/route") && !a.Contains("/train") && !a.Contains("/vrselftest"),
 					"Back to the start menu asks twice, then starts the game again at the menu: " + a);
+				Check(a.Contains("/vrsqueeze=0") == !LibRender2.Textures.VrPictures.Wanted, "Pictures that were asked for as they are (/vrsqueeze=0) stay so when the game starts again at the menu.");
 				VrMenu.Centre(VrMenu.Hit.Resume, -1, out x, out y);
 				VrMenu.Click(x, y);
 				Check(!VrMenu.InGameOpen && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal, "Resume closes the panel and the game goes on.");

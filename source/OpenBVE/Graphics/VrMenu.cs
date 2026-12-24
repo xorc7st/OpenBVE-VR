@@ -415,7 +415,7 @@ namespace OpenBve.Graphics
 		internal static string RestartArguments()
 		{
 			List<string> args = new List<string> { "/vr=1", "/vrmenu=1", "/vrwaitpid=" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) };
-			List<string> keep = new List<string> { "/filesystem", "/vrgraphics", "/fullscreen", "/width", "/height" };
+			List<string> keep = new List<string> { "/filesystem", "/vrgraphics", "/vrsqueeze", "/fullscreen", "/width", "/height" };
 			// (not one that was changed on the settings page since: the new value is in vr.cfg)
 			if (VrSettings.MsaaFromCommandLine) keep.Add("/vrmsaa");
 			if (VrSettings.MirrorFromCommandLine) keep.Add("/vrmirror");

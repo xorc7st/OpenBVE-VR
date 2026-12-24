@@ -33,8 +33,9 @@ download doesn't.
   RTX 3060 Ti with 8 GB, a Ryzen 5 3600, 16 GB of RAM) the R142, the R211A, the R62a and the R32s hold a Quest 2's 72 fps
   at its full resolution with a lot to spare, also with your head out of the window; only the R142's driver looking back
   along all ten cars gets 64. That was measured without the headset's own share of the card (DESIGN-LOG §17.44).
-  **Memory runs out first:** the R32s take 2 to 3 GB, the R62a 4, the R142 7 (it needs 7.5 to load) and the R211A 9. When there
-  isn't enough, the game goes back to its start menu and says so: close other programs, or pick another train.
+  **Memory runs out first:** the R32s and the R62a take 2.5 GB, the R142 4 (5 while it loads) and the R211A 5.5 (7 while it
+  loads), on top of Windows, the headset's software and whatever else is open. When there isn't enough, the game goes back to
+  its start menu and says so: close other programs, or pick another train.
 - **If it stutters** (≡, then Settings): turn the headset's resolution down first (in its own app), then *Anti-aliasing*
   to 2x, then *Far scenery*; leave *Platform monitors* off on a PC with few processor cores.
 - **A PC-VR headset with OpenXR**, and its controllers (hand tracking isn't supported yet). It is made and tested on a
@@ -267,7 +268,7 @@ waits for the old one to close the headset session first (`/vrwaitpid`).
 
 Command-line extras (each wins over `vr.cfg` for that run): `/vrgraphics=auto|opengl|d3d11`, `/vrmsaa=N`
 (anti-aliasing samples), `/vrstats=0` (hide the frame-time numbers), `/vrmirror=N` (copy the view to the desktop
-window every Nth frame; 0 = never).
+window every Nth frame; 0 = never), `/vrsqueeze=0` (pictures at their full size on the graphics card; see Troubleshooting).
 
 OpenBVE's own shadows (Options → Shadows) are drawn in the desktop game only, not in the headset.
 
@@ -284,6 +285,10 @@ OpenBVE's own shadows (Options → Shadows) are drawn in the desktop game only, 
 - **Choppy or juddering.** Look in the log for `VR stats (10 s)` lines: fps and missed frames. Lower `/vrmsaa`, turn off
   Air Link's high bitrate, or close other GPU-heavy programs. Conductor mode draws the whole train, so it is the
   heaviest.
+- **Signs, small texts or glass look wrong.** The graphics card squeezes the pictures to a quarter of their size while the
+  game loads. To play without that, press Win+R and enter
+  `"%LOCALAPPDATA%\Programs\OpenBVE VR\OpenBve.exe" /vr=1 /vrsqueeze=0` (or the folder you installed it in). It takes a lot
+  more memory. If that puts it right, please open an issue and say which graphics card you have.
 - **A train's buttons don't work.** Its folder name must match a kit folder in `bin_release\Data\VrKit\` exactly,
   spaces included.
 - **"This train's cab is only a flat picture."** It has no 3D cab to work by hand: drive it with the keyboard.

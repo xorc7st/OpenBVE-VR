@@ -2664,3 +2664,72 @@ game, but on a fresh copy its log went to `%APPDATA%/UserData` (OpenBVE only tak
 there is a `1.5.0` folder in it): fixed. After an 11-minute pause the R211A went on at 72 a second with its 32-bit
 plugin alive.
 **Not tried in a real headset**; the release notes say so.
+
+### 17.46 Pictures at a quarter of the size, and each once (2026-12-24)
+
+The owner: "Compress the pictures". §17.44 had found that memory gives way first, and that the pictures take most of it.
+
+**What was there.** Every picture on the card, listed after loading with its size and a sum over its dots: the R142 on the
+Lexington line had 1,202 of them taking 2,721 MB, the R211A on the A 1,659 and 2,787 MB. A fifth to a quarter was the same
+dots over again: the cars have copies of each other's files, and a picture that is repeated over one face and not over
+another was there twice. The driver keeps much of it in the PC's own memory as well, which is where it ran out.
+
+**What is done** (`LibRender2/Textures/VrPictures.cs`; a few marked places in `TextureManager.cs`)
+- *Each picture once.* One with the same dots as one that is there already (128 bits from all its bytes, its size and its
+  kind) is shown from that: a view of it (`glTextureView`), with its own way of repeating. A second way of repeating the
+  same picture no longer reads its file again either.
+- *A quarter of the size.* The others become BC7: 16 bytes for each 4 x 4 dots, which the card draws from directly. **The
+  card makes it itself**, in a compute shader: each block as one line of colours, then, where that isn't close enough, as
+  two lines (the best four of the 64 ways to split a block) or with the see-through part on its own; the ends of the lines
+  are improved by least squares. BC1/BC3 (the earlier plan) show steps in smooth colours. The driver can make BC7 too, but on
+  twelve pictures it took 10.5 s instead of 0.15, came out 2.7 dB less clean (its BC3 12 dB), and made nearly every solid
+  dot very slightly see-through, which OpenBVE draws in another pass.
+- *Only what comes out clean.* The card adds up how far off each picture is, over the dots that show; under 34 dB it stays
+  as it was: 8 of the R142's 763, small and noisy ones. Clear dots stay clear, solid dots in a cut-out stay solid (OpenBVE
+  draws the solid and the half-clear dots in separate passes), and blocks of one colour come out exactly (black glows stay
+  black). In pictures that are half see-through all over, like the R211A's signs, some solid dots are 1 or 2 of 255 off.
+- *Nobody waits for it.* The next picture is read from the disk while the card works on the last one. What comes up during
+  the ride goes to the card as before: squeezing a large picture takes as long as a few frames.
+- *"Faster drawing"* keeps its layers squeezed as well, and pictures with the same dots share a layer (the R142: 562 layers
+  taking 47 MB instead of 732 taking 244).
+- When the card has no room left halfway, the picture stays as it was.
+- It tries itself out on a small test picture first. A card without OpenGL 4.3, or one that makes something else of the test
+  picture, gets the pictures as they were, and the log says why. `/vrsqueeze=0` does the same, to compare, or for a card whose
+  pictures look wrong after all; it stays when the game starts itself again at the menu.
+
+**What went wrong on the way**
+- The first shader took 7 s for the R142's pictures. Tables looked up inside loops end up in the card's slow memory; written
+  out by hand, four dots at a time, it takes 1.5 s, and 2.8 with everything around it.
+- Text on the R142's operator display came out at 28 dB in the game and at 52 on the test bench: the object files make the
+  white around the letters see-through, and the bench read the plain files. A clear dot keeps the colour of its neighbour, and
+  the shader worked as hard on that as on the letters. Now what doesn't show hardly counts, and blocks can also be stored
+  with more steps for the colour than for the see-through part: 35 to 38 dB, no clear dot shows.
+
+**Measured** on the pretend headset with the owner's settings ("Faster drawing" on), before and after:
+
+| | R211A, the A | R142, the 4 | R62a, the 4 | R32 Phase II, the A |
+|---|---|---|---|---|
+| the game's own memory, in play | 8.7 → **5.3 GB** | 6.5 → **4.0 GB** | 4.0 → **2.3 GB** | 4.1 → **2.4 GB** |
+| the most while loading | 10.2 → 7.2 GB | 7.1 → 5.2 GB | 4.4 → 2.6 GB | 4.8 → 3.2 GB |
+| pictures on the card | 2,795 → 553 MB | 2,739 → 601 MB | 1,227 → 235 MB | 990 → 207 MB |
+| the game's share of the card | 5.6 → 2.0 GB | 4.1 → 1.6 GB | 2.4 → 1.1 GB | 2.3 → 1.1 GB |
+| loading | 76 → 79 to 83 s | 50 → 53 s | 25 → 29 s | 30 → 34 s |
+| frame rate, processor, card | 72 a second both ways, the same times | the same | the same | the same |
+
+The first second of play has the same hitch (0.4 s) with and without. The R211A had filled an 8 GB card to 7.2 GB, before the
+headset's own software; that is 3.7 now. "Faster drawing" at its sharper setting (512 px) takes 231 MB for the R142's
+layers, less than the plain one did before, and holds 72 a second as well; it loads 12 s longer.
+
+**Checked**
+- On a test bench, all 2,259 pictures of the four trains and both lines: half of them come out at 49 dB or better, which the
+  eye can't tell from the file's; the smaller copies the card draws from a distance are as clean, and none shifts in
+  colour that you could see.
+- New in the self-test: squeezed pictures are read back from the card and compared with their files (all of them with
+  `VR_SQUEEZE_SECONDS=60`: 6,005 on five runs, none wrong), and repeat the right way; one that is let go takes its squeezed one
+  along unless another shows it too, comes back, and stays as it was when the card is full.
+- The same build with and without squeezing, 74 shots of the R142 and 68 of the R211A dot by dot: 0.7 and 0.5 of 255 off on
+  average. What differs more is the ads in the R211A, which change by themselves, and where the test's walker stood.
+- Self-tests on the last build, seven runs, one train at a time: 2,309 checks, all passed (R32 Phase II 1994-96, R62a, R211A
+  and R142 as driver, the R142's conductor; the R211A and the R142 once more with `/vrsqueeze=0`).
+
+**Not tried in the headset.** There everything should look as it did; a sign or a screen that doesn't is worth a picture.

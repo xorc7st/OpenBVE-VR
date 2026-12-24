@@ -112,6 +112,10 @@ namespace OpenBve
 							// OpenBVE VR: merge the route's static objects block by block (docs/standalone-study.md §4)
 							Graphics.VrStaticMerge.Requested = value.ToLowerInvariant() == "true" || value == "1";
 							break;
+						case "/vrsqueeze":
+							// OpenBVE VR: 0 = the pictures go to the graphics card as they are, not squeezed 4 to 1 (DESIGN §17.46)
+							LibRender2.Textures.VrPictures.Wanted = value != "0";
+							break;
 						case "/vrheap":
 							// OpenBVE VR: a heap snapshot by type at the end of the Quest budget run (DESIGN §17.38)
 							Graphics.VrQuestBudget.Heap = value.ToLowerInvariant() == "true" || value == "1";

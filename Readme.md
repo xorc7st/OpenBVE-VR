@@ -68,6 +68,7 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 | `VrFlatCab.cs` | Trains whose cab is only a flat picture: it hangs still, in the cab, at the right place |
 | `VrPreload.cs`, `VrGuard.cs` | Every picture on the graphics card before the start; memory that runs out, or a crash in a driver, ends at the start menu with the reason |
 | `VrTexArray.cs`, `OpenBveApi/Textures/VrSoftMap.cs` | "Faster drawing"; where a picture is really see-through, so that most of a train is drawn once and not twice |
+| `LibRender2/Textures/VrPictures.cs` | Each picture on the graphics card once, squeezed 4 to 1 by the card itself while the game loads |
 | `VrCarCut.cs` | The route's rain and beams of light stay out of the car you're in |
 | `VrSelfTest.cs`, `VrSelfTestMore.cs`, `VrSelfTestFixes.cs` | An automatic test that plays the train on the desktop with fake hands (`/vrselftest=1`) |
 | `VrStress.cs`, `VrStressBasics.cs`, `vr-dev/pretend-headset/` | A stress test, played on a stand-in for the headset's software (`vr-dev/tools/stress.sh`) |
@@ -86,7 +87,7 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 | Rendering | `OpenBVE/Graphics/NewRenderer.cs` | The cab shares the scenery's depth instead of being an overlay; per-eye view; hands drawn |
 | | `LibRender2/BaseRenderer.cs` | Reversed float depth, so distant scenery doesn't flicker; each shape sent to the graphics card once, not once for every place it stands |
 | | `LibRender2/Shaders/Shader.cs`, `assets/Shaders/default.frag` | Skips sending uniforms that haven't changed; the box the route's rain is kept out of |
-| | `LibRender2/Textures/TextureManager.cs` | Mipmaps and anisotropic filtering in VR (sharper TOD text); every picture loaded in advance |
+| | `LibRender2/Textures/TextureManager.cs` | Mipmaps and anisotropic filtering in VR (sharper TOD text); every picture loaded in advance, and handed to `VrPictures` to share and squeeze |
 | | `OpenBveApi/Textures/Textures*.cs` | A picture's decoded copy is let go once it's on the graphics card, and read from its file again if needed |
 | | `LibRender2/Objects/ObjectLibrary.cs` | Hides many objects in one pass; parts that show nothing half see-through are drawn once |
 | | `Plugins/Texture.BmpGifJpegPngTiff/Plugin.cs` | JPEGs that start with a colour profile load too |

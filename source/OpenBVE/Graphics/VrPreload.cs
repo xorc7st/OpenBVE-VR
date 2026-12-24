@@ -136,14 +136,30 @@ namespace OpenBve.Graphics
 			marked++;
 		}
 
-		/// <summary>The pictures on the graphics card: how many, how big together (with their smaller copies, as they are asked
-		/// for: the driver may pack them), and the sizes that weigh most.</summary>
+		/// <summary>From here to the end of the loading, the pictures go to the card squeezed, and each once (VrPictures).</summary>
+		internal static void Squeeze()
+		{
+			if (!VrRenderer.Requested && !VrSelfTest.Requested || VrTexArray.BakeFile != null) return; // (a pack gets them as they are)
+			string why = LibRender2.Textures.VrPictures.Start();
+			if (why != null) Program.FileSystem.AppendToLogFile("VR: the pictures go to the graphics card as they are: " + why + ".");
+		}
+
+		/// <summary>The loading is done: what comes up from now on goes to the card as it is.</summary>
+		internal static void SqueezeDone()
+		{
+			if (LibRender2.Textures.VrPictures.On) Program.FileSystem.AppendToLogFile("VR: " + LibRender2.Textures.VrPictures.Summary() + ".");
+			LibRender2.Textures.VrPictures.Rest();
+		}
+
+		/// <summary>The pictures on the graphics card: how many, how big together (with their smaller copies), and the sizes that
+		/// weigh most.</summary>
 		internal static string OnTheCard()
 		{
 			int bound = GL.GetInteger(GetPName.TextureBinding2D);
 			SortedDictionary<long, int> sizes = new SortedDictionary<long, int>();
 			double total = 0;
 			int n = 0;
+			HashSet<int> counted = new HashSet<int>();
 			for (int i = 1, since = 0; since < 100000; i++, since++)
 			{
 				if (!GL.IsTexture(i)) continue;
@@ -153,9 +169,11 @@ namespace OpenBve.Graphics
 				if (GL.GetError() != ErrorCode.NoError) continue; // an array or another kind
 				GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureWidth, out int w);
 				GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureHeight, out int h);
-				if (w <= 0 || h <= 0) continue;
+				if (w <= 0 || h <= 0 || LibRender2.Textures.VrPictures.IsStore(i)) continue;
 				n++;
-				total += w * (double)h * 4.0 * 4.0 / 3.0;
+				if (!counted.Add(LibRender2.Textures.VrPictures.Dots(i))) continue; // (shown from another's: no room of its own)
+				GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureInternalFormat, out int f);
+				total += w * (double)h * (f == 0x8E8C || f == (int)PixelInternalFormat.R8 ? 1.0 : 4.0) * 4.0 / 3.0;
 				long key = (long)w << 32 | (uint)h;
 				sizes[key] = sizes.TryGetValue(key, out int c) ? c + 1 : 1;
 			}
