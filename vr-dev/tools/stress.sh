@@ -20,7 +20,7 @@ MSYS_NO_PATHCONV=1 robocopy "$(cygpath -w "$REPO/bin_release")" "$(cygpath -w "$
 [ $? -lt 8 ] || { echo "== $NAME: FAIL: the game couldn't be copied to $COPY/game (is one still running there?)"; exit 2; }
 cd "$COPY/game" || exit 2
 cp -f "$COPY/pretend/openxr_loader.dll" "$COPY/pretend/PretendXr.dll" . || exit 2
-S=UserData/Settings; mkdir -p $S
+S=UserData/Settings; mkdir -p $S/1.5.0 # (without that folder, OpenBVE's own, the game takes %APPDATA%/UserData for its settings and log)
 cp -f "$REPO/bin_release/$S/filesystem.cfg" $S/ 2>/dev/null || printf 'Version=2\r\nData=$[AssemblyFolder]\\Data\r\nSettings=$[AssemblyFolder]\\UserData\\Settings\r\n' > $S/filesystem.cfg
 cp -f "$REPO/bin_release/$S/vr.cfg" $S/ 2>/dev/null # (what a run changes stays in the copy)
 : > $S/log.txt; rm -f $S/OpenBVE\ Crash*.log
