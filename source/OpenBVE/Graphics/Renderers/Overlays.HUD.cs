@@ -419,9 +419,8 @@ namespace OpenBve.Graphics.Renderers
 					t = string.Empty;
 					if (!Program.CurrentRoute.Stations[stationIndex].PlayerStops())
 					{
-						int n = Program.CurrentRoute.Stations[stationIndex].GetStopIndex(PlayerTrain);
 						double p0 = PlayerTrain.FrontCarTrackPosition;
-						double p1 = Program.CurrentRoute.Stations[stationIndex].Stops.Length > 0 ? Program.CurrentRoute.Stations[stationIndex].Stops[n].TrackPosition : Program.CurrentRoute.Stations[stationIndex].DefaultTrackPosition;
+						double p1 = Program.CurrentRoute.Stations[stationIndex].GetStopPosition(PlayerTrain); // OpenBVE VR: on a track with no stop of its own this ended the game
 						double m = p1 - p0;
 						if (m < 0)
 						{
@@ -458,10 +457,9 @@ namespace OpenBve.Graphics.Renderers
 						double p1 = 0.0;
 						for (int i = stationIndex; i < Program.CurrentRoute.Stations.Length; i++)
 						{
-							sn = Program.CurrentRoute.Stations[i].GetStopIndex(PlayerTrain);
-							if (Program.CurrentRoute.Stations[i].PlayerStops() && sn != -1)
+							if (Program.CurrentRoute.Stations[i].PlayerStops())
 							{
-								p1 = Program.CurrentRoute.Stations[i].Stops.Length > 0 ? Program.CurrentRoute.Stations[i].Stops[sn].TrackPosition : Program.CurrentRoute.Stations[i].DefaultTrackPosition;
+								p1 = Program.CurrentRoute.Stations[i].GetStopPosition(PlayerTrain); // OpenBVE VR: a stop on another track counts too (from a branch it found none, and the distance was the train's own place, negative)
 								break;
 							}
 						}

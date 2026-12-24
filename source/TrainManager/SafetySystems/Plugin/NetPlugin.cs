@@ -251,8 +251,7 @@ namespace TrainManager.SafetySystems
 			Api.KeyDown(key);
 #if !DEBUG
 			} catch (Exception ex) {
-				LastException = ex;
-				throw;
+				Refused("the key " + key, ex); // OpenBVE VR: not the end of the game
 			}
 #endif
 		}
@@ -265,8 +264,7 @@ namespace TrainManager.SafetySystems
 			Api.KeyUp(key);
 #if !DEBUG
 			} catch (Exception ex) {
-				LastException = ex;
-				throw;
+				Refused("letting go of the key " + key, ex); // OpenBVE VR: not the end of the game
 			}
 #endif
 		}
@@ -279,8 +277,7 @@ namespace TrainManager.SafetySystems
 			Api.HornBlow(type);
 #if !DEBUG
 			} catch (Exception ex) {
-				LastException = ex;
-				throw;
+				Refused("the horn", ex); // OpenBVE VR: not the end of the game
 			}
 #endif
 		}
@@ -353,8 +350,7 @@ namespace TrainManager.SafetySystems
 			}
 #if !DEBUG
 			} catch (Exception ex) {
-				LastException = ex;
-				throw;
+				Refused("a touch", ex); // OpenBVE VR: not the end of the game
 			}
 #endif
 		}
@@ -372,8 +368,7 @@ namespace TrainManager.SafetySystems
 
 #if !DEBUG
 			} catch (Exception ex) {
-				LastException = ex;
-				throw;
+				Refused("a touch", ex); // OpenBVE VR: not the end of the game
 			}
 #endif
 		}
@@ -390,8 +385,7 @@ namespace TrainManager.SafetySystems
 			
 #if !DEBUG
 			} catch (Exception ex) {
-				LastException = ex;
-				throw;
+				Refused("the keyboard's " + key, ex); // OpenBVE VR: not the end of the game
 			}
 #endif
 		}
@@ -408,8 +402,7 @@ namespace TrainManager.SafetySystems
 
 #if !DEBUG
 			} catch (Exception ex) {
-				LastException = ex;
-				throw;
+				Refused("letting go of the keyboard's " + key, ex); // OpenBVE VR: not the end of the game
 			}
 #endif
 		}

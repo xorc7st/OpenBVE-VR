@@ -31,6 +31,44 @@ namespace OpenBve
 			}
 		}
 
+		private bool held;
+
+		/// <summary>OpenBVE VR: while the game is paused its sounds stand still too, and go on after it. Nothing updates them then,
+		/// so whatever sounded as you paused went on all through it: a horn held in, the motors, a door chime
+		/// (DESIGN §17.44).</summary>
+		internal void Hold(bool still)
+		{
+			if (!still && !held) return;
+			if (still && !held) Update(0.0); // what was told to stop as you paused does so first
+			held = still;
+			for (int i = 0; i < SourceCount; i++)
+			{
+				if (Sources[i].State != SoundSourceState.Playing || Sources[i].OpenAlSourceName == 0) continue;
+				AL.GetSource(Sources[i].OpenAlSourceName, ALGetSourcei.SourceState, out int state);
+				if (still && state == (int)ALSourceState.Playing) AL.SourcePause(Sources[i].OpenAlSourceName);
+				else if (!still && state == (int)ALSourceState.Paused) AL.SourcePlay(Sources[i].OpenAlSourceName);
+			}
+		}
+
+		/// <summary>OpenBVE VR: is this sound coming out of the speakers now? (IsPlaying says what is meant to.)</summary>
+		internal static bool Heard(SoundSource source)
+		{
+			if (source == null || source.State != SoundSourceState.Playing || source.OpenAlSourceName == 0) return false;
+			AL.GetSource(source.OpenAlSourceName, ALGetSourcei.SourceState, out int state);
+			return state == (int)ALSourceState.Playing;
+		}
+
+		/// <summary>OpenBVE VR: how many sounds are.</summary>
+		internal static int HeardNow()
+		{
+			int n = 0;
+			for (int i = 0; i < SourceCount; i++)
+			{
+				if (Heard(Sources[i])) n++;
+			}
+			return n;
+		}
+
 		public Sounds(HostInterface currentHost) : base(currentHost)
 		{
 		}

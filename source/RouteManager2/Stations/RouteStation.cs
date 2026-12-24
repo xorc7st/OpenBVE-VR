@@ -47,6 +47,14 @@ namespace RouteManager2.Stations
 		/// <param name="train">The train</param>
 		public int GetStopIndex(AbstractTrain train)
 		{
+			return GetStopIndex(train, train.FrontCarTrackIndex);
+		}
+
+		/// <summary>OpenBVE VR: gets the index of the stop for the train if it were on the given track (a jump puts it there)</summary>
+		/// <param name="train">The train</param>
+		/// <param name="trackIndex">The track</param>
+		public int GetStopIndex(AbstractTrain train, int trackIndex)
+		{
 			int j = -1;
 			int allCars = -1;
 			if (Stops.Length == 0)
@@ -55,16 +63,16 @@ namespace RouteManager2.Stations
 			}
 			for (int i = Stops.Length - 1; i >= 0; i--)
 			{
-				if (train.NumberOfCars == Stops[i].Cars && Stops[i].RailIndex == train.FrontCarTrackIndex)
+				if (train.NumberOfCars == Stops[i].Cars && Stops[i].RailIndex == trackIndex)
 				{
 					 // If we have found the specified number of cars and rail index, stop searching
 					 return i;
 				}
-				if (Stops[i].Cars == 0 && Stops[i].RailIndex == train.FrontCarTrackIndex)
+				if (Stops[i].Cars == 0 && Stops[i].RailIndex == trackIndex)
 				{
 					allCars = j;
 				}
-				if (Stops[i].Cars != 0 && train.NumberOfCars < Stops[i].Cars && Stops[i].RailIndex == train.FrontCarTrackIndex)
+				if (Stops[i].Cars != 0 && train.NumberOfCars < Stops[i].Cars && Stops[i].RailIndex == trackIndex)
 				{
 					/*
 					 * The stop has greater than the specified number of cars (hence all cars will be platformed)
@@ -79,20 +87,24 @@ namespace RouteManager2.Stations
 				}
 			}
 
-			if (allCars != -1 && Stops[allCars].RailIndex == train.FrontCarTrackIndex)
+			if (allCars != -1 && Stops[allCars].RailIndex == trackIndex)
 			{
 				// No specific stop point, but an all car stop- Return this
 				return allCars;
 			}
-			if (j != -1 && Stops[j].RailIndex == train.FrontCarTrackIndex)
+			if (j != -1 && Stops[j].RailIndex == trackIndex)
 			{
 				// No specific stop point or all-car stop, so return the stop point with the smallest number of cars above
 				return j;
 			}
 			// Return the final stop point, as nothing better :/
-			if (Stops[Stops.Length - 1].RailIndex == train.FrontCarTrackIndex)
+			// OpenBVE VR: the last one on this track (only the very last of the station was looked at, so with stops on two tracks one of them had none)
+			for (int i = Stops.Length - 1; i >= 0; i--)
 			{
-				return Stops.Length - 1;
+				if (Stops[i].RailIndex == trackIndex)
+				{
+					return i;
+				}
 			}
 			// No valid stops for train after all (not on correct track)
 			return -1;
@@ -103,7 +115,11 @@ namespace RouteManager2.Stations
 		public double GetStopPosition(AbstractTrain train)
 		{
 			int n = GetStopIndex(train);
-			return Stops.Length > 0 ? Stops[n].TrackPosition : DefaultTrackPosition;
+			if (n < 0 && Stops.Length > 0)
+			{
+				n = GetStopIndex(train, Stops[Stops.Length - 1].RailIndex); // OpenBVE VR: none on the train's track (a branch): this train's on the track of the station's last one
+			}
+			return n >= 0 ? Stops[n].TrackPosition : DefaultTrackPosition;
 		}
 
 		/// <summary>Indicates whether the specified train stops at this station.</summary>

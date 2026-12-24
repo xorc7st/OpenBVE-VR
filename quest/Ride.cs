@@ -33,6 +33,15 @@ namespace OpenBveVr.Quest
 				wait -= dt;
 				return;
 			}
+			if (next >= pack.Stations.Count && pack.Stations.Count > 1)
+			{
+				// the last station's stop is over: back to the first
+				Speed = 0;
+				Position = pack.Stations[0].StopPosition;
+				next = 1;
+				wait = Dwell;
+				return;
+			}
 			double target = next < pack.Stations.Count ? pack.Stations[next].StopPosition : end;
 			double left = target - Position;
 			if (left <= 0.05)

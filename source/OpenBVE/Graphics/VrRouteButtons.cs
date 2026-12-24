@@ -3,9 +3,8 @@
 // A route's VR file (VrRouteFile) lists "interactables": things beside the line with buttons, such as the punch box by a
 // home signal where the T/O asks for a route. The route draws the box itself (an ordinary free object, with holes or
 // rings where the buttons go); here, at load, each button gets a cap of its own, an object of the world, and in play:
-//   - a pointing fingertip, or the far end of the yellow reach board (VrReachBoard), pushes a cap in along its push
-//     direction by the cab buttons' rules (VrCabButtons, DESIGN §11b): it must come in through the front face, the cap
-//     follows it in, it fires once at 60% of the travel (a click in the hand), re-arms below 30%, springs back (or, a
+//   - a pointing fingertip pushes a cap in along its push direction by the cab buttons' rules (VrCabButtons, DESIGN
+//     §11b): it must come in through the front face, the cap follows it in, it fires once at 60% of the travel (a click in the hand), re-arms below 30%, springs back (or, a
 //     latching one, stays in until pushed again). Only buttons within a few metres of a fingertip are looked at;
 //   - firing does what the button lists: <SetPoints> moves points (the route's Track.Switch, turned with Toggle() until
 //     it's set the way asked), <Message> shows a sign over the box (and in the log). If any of its points can't be set
@@ -51,6 +50,8 @@ namespace OpenBve.Graphics
 			internal readonly List<Button> Buttons = new List<Button>();
 			/// <summary>Where its sign shows: over its highest button.</summary>
 			internal Vector3 SignAt;
+			/// <summary>How far its furthest button is from its origin (a panel on a long model).</summary>
+			internal double Reach;
 		}
 
 		internal sealed class Button
@@ -64,9 +65,9 @@ namespace OpenBve.Graphics
 			internal int Holder = -1;
 			internal double FingerDepth, Depth;
 			internal bool Armed = true, Latched, LampOn;
-			internal readonly double[] PrevA = { -1, -1, -1 };
-			/// <summary>Fired; fired by the reach board; refused.</summary>
-			internal int Presses, BoardPresses, Refusals;
+			internal readonly double[] PrevA = { -1, -1 };
+			/// <summary>Fired; refused.</summary>
+			internal int Presses, Refusals;
 			internal int SetCount;
 		}
 
@@ -109,7 +110,7 @@ namespace OpenBve.Graphics
 			}
 			foreach (Sign s in signs.Values)
 			{
-				if (s.Shown) r.VisibleObjects.HideObject(s.State);
+				if (s != null && s.Shown) r.VisibleObjects.HideObject(s.State);
 			}
 			Items.Clear();
 			signs.Clear();
@@ -130,7 +131,14 @@ namespace OpenBve.Graphics
 			builtFor = train;
 			if (VrRouteFile.Interactables.Count == 0) return;
 			folder = Path.Combine(Path.GetTempPath(), "OpenBveVr");
-			Directory.CreateDirectory(folder);
+			try
+			{
+				Directory.CreateDirectory(folder);
+			}
+			catch (Exception ex)
+			{
+				Log("route buttons: there's nowhere to put their files, so they have no caps: " + ex.Message);
+			}
 			int caps = 0, fromObjects = 0;
 			foreach (VrRouteFile.InteractableDef d in VrRouteFile.Interactables)
 			{
@@ -143,6 +151,7 @@ namespace OpenBve.Graphics
 				if (fromObject) fromObjects++;
 				else if (d.At.Object.Length > 0) Log("interactable " + d.Name + ": its model " + d.At.Object + " wasn't found on the route near its place; placed from the file's numbers.");
 				double top = double.MinValue;
+				Button highest = null;
 				foreach (VrRouteFile.ButtonDef bd in d.Buttons)
 				{
 					Button b = new Button { Def = bd, Owner = it };
@@ -156,10 +165,28 @@ namespace OpenBve.Graphics
 					b.Right = Vector3.Normalize(Vector3.Cross(b.Up, b.Push));
 					if (MakeCaps(b)) caps++;
 					it.Buttons.Add(b);
-					top = Math.Max(top, bd.At.Y);
+					it.Reach = Math.Max(it.Reach, (b.Face - o).Norm());
+					if (bd.At.Y > top)
+					{
+						top = bd.At.Y;
+						highest = b;
+					}
 				}
 				it.SignAt = o + y * ((top > double.MinValue ? top : 1.5) + 0.32);
+				if (it.Reach > CheckReach) it.SignAt = highest.Face + y * 0.32; // (its origin is far from its buttons)
 				Items.Add(it);
+			}
+			// the signs its buttons can show, made now: the first press of each stopped the picture for a moment
+			foreach (Interactable it in Items)
+			{
+				foreach (Button b in it.Buttons)
+				{
+					foreach (VrRouteFile.ActionDef a in b.Def.Actions)
+					{
+						string text = a.Kind == VrRouteFile.ActionKind.Message ? a.Text : TrainOver(a.Name);
+						if (!string.IsNullOrEmpty(text) && !signs.ContainsKey(text)) signs[text] = MakeSign(text);
+					}
+				}
 			}
 			Log(string.Format(CultureInfo.InvariantCulture, "route buttons: {0} interactable(s), {1} cap(s) made, {2} placed on their own model.", Items.Count, caps, fromObjects));
 		}
@@ -167,11 +194,21 @@ namespace OpenBve.Graphics
 		/// <summary>The cap, dark and lit: a round cap (its front at z 0 in its own frame, z out of it) with its label.</summary>
 		private static bool MakeCaps(Button b)
 		{
-			string label = LabelPicture(b.Def.Label);
-			b.Dark = LoadCap(b, label, false);
-			b.Lit = b.Def.Lamp ? LoadCap(b, label, true) : null;
+			try
+			{
+				string label = LabelPicture(b.Def.Label);
+				b.Dark = LoadCap(b, label, false);
+				b.Lit = b.Def.Lamp ? LoadCap(b, label, true) : null;
+			}
+			catch (Exception ex)
+			{
+				Log("route buttons: button " + b.Def.Label + " of " + b.Owner.Def.Name + " has no cap (it still works): " + ex.Message); // (a full disk, a file in use: DESIGN §17.44)
+			}
 			return b.Dark != null;
 		}
+
+		/// <summary>The sign for points that can't be moved with a train on them.</summary>
+		private static string TrainOver(string points) => "Not set: a train is over points " + points;
 
 		private static ObjectState LoadCap(Button b, string labelPicture, bool lit)
 		{
@@ -265,15 +302,15 @@ namespace OpenBve.Graphics
 			return name;
 		}
 
-		/// <summary>Once a frame, after the hands (and the reach board) are placed. head: the headset's position.</summary>
+		/// <summary>Once a frame, after the hands are placed. head: the headset's position.</summary>
 		internal static void Update(VrInput input, Vector3 head, double dt)
 		{
 			HandStop[0] = HandStop[1] = Vector3.Zero;
 			if (Items.Count == 0) return;
 			NewRenderer r = Program.Renderer;
-			// what can press: the two index fingertips (pointing), and the reach board's far end (held)
-			Vector3[] tips = new Vector3[3];
-			bool[] live = new bool[3];
+			// what can press: the two index fingertips (pointing)
+			Vector3[] tips = new Vector3[2];
+			bool[] live = new bool[2];
 			for (int h = 0; h < 2; h++)
 			{
 				bool shown = VrHands.IndexTip(h, out tips[h], out bool pointing);
@@ -285,14 +322,13 @@ namespace OpenBve.Graphics
 				live[1] = true;
 				tips[1] = FakeTip.Value;
 			}
-			live[2] = VrReachBoard.TipNow(out tips[2]);
 			foreach (Interactable it in Items)
 			{
 				bool show = (it.O - head).Norm() < ShowReach;
 				bool near = false;
-				for (int h = 0; h < 3; h++)
+				for (int h = 0; h < 2; h++)
 				{
-					if (live[h] && (tips[h] - it.O).Norm() < CheckReach) near = true;
+					if (live[h] && (tips[h] - it.O).Norm() < CheckReach + it.Reach) near = true;
 				}
 				foreach (Button b in it.Buttons)
 				{
@@ -338,7 +374,7 @@ namespace OpenBve.Graphics
 		{
 			b.Holder = -1;
 			b.FingerDepth = 0.0;
-			for (int h = 0; h < 3; h++) b.PrevA[h] = -1;
+			for (int h = 0; h < 2; h++) b.PrevA[h] = -1;
 			if (!b.Armed) b.Armed = true;
 			double rest = b.Latched ? LatchedDepth : 0.0;
 			b.Depth += (rest - b.Depth) * (1.0 - Math.Exp(-Math.Min(dt, 0.1) / SpringTime));
@@ -347,7 +383,7 @@ namespace OpenBve.Graphics
 		private static void Step(Button b, Vector3[] tips, bool[] live, VrInput input, double dt)
 		{
 			double radius = 0.5 * b.Def.Size;
-			for (int h = 0; h < 3; h++)
+			for (int h = 0; h < 2; h++)
 			{
 				if (!live[h])
 				{
@@ -372,7 +408,7 @@ namespace OpenBve.Graphics
 				if (b.Holder == h)
 				{
 					b.FingerDepth = a / Travel;
-					if (h < 2 && a > Travel) HandStop[h] = -b.Push * (a - Travel);
+					if (a > Travel) HandStop[h] = -b.Push * (a - Travel);
 				}
 			}
 			if (b.Holder < 0) b.FingerDepth = 0.0;
@@ -396,17 +432,15 @@ namespace OpenBve.Graphics
 
 		private static void Buzz(VrInput input, int h, float strength, double seconds)
 		{
-			int hand = h < 2 ? h : VrReachBoard.Holder;
-			if (hand >= 0 && hand < 2) input?.Vibrate(hand, strength, seconds);
+			if (h >= 0 && h < 2) input?.Vibrate(h, strength, seconds);
 		}
 
 		/// <summary>A button fired: set its points (all or none), then show its messages.</summary>
 		private static void Fired(Button b, int by)
 		{
-			string who = by == 2 ? "the reach board" : (by == 0 ? "left finger" : "right finger");
+			string who = by == 0 ? "left finger" : "right finger";
 			b.Presses++;
 			Presses++;
-			if (by == 2) b.BoardPresses++;
 			Log(who + " pushes " + (b.Def.Label.Length > 0 ? "button " + b.Def.Label : "a button") + " of " + b.Owner.Def.Name + (b.Def.Latching ? (b.Latched ? " (latched in)" : " (released)") : "") + ".");
 			// first see that every SetPoints can be done
 			var moves = new List<KeyValuePair<Switch, int>>();
@@ -437,7 +471,7 @@ namespace OpenBve.Graphics
 				}
 				if (s.CurrentlySetTrack != want && Occupied(s, out string train))
 				{
-					refusal = "Not set: a train is over points " + a.Name;
+					refusal = TrainOver(a.Name);
 					detail = train + " stands over points " + a.Name + " (" + s.TrackPosition.ToString("0", CultureInfo.InvariantCulture) + " m)";
 					break;
 				}

@@ -69,6 +69,8 @@ namespace OpenBve.Graphics
 		internal double VrTanLeft, VrTanRight, VrTanUp, VrTanDown;
 		/// <summary>Frame-time lines shown in the headset and on the desktop mirror; null to hide.</summary>
 		internal string[] VrStatsLines;
+		/// <summary>A message to the player, for a few seconds (VrNotice), or null.</summary>
+		internal string VrNoticeText;
 		/// <summary>True for the second VR eye: reuse the face lists built for the first eye instead of copying and sorting again.</summary>
 		internal bool VrReuseFaceLists;
 		private List<FaceState> vrOpaqueFaces, vrAlphaFaces, vrOverlayOpaqueFaces, vrOverlayAlphaFaces;
@@ -147,9 +149,9 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>The faces whose objects can be in the view, in the same order.</summary>
-		private List<FaceState> VrCull(List<FaceState> faces)
+		private List<FaceState> VrCull(IList<FaceState> faces, List<FaceState> kept)
 		{
-			List<FaceState> kept = new List<FaceState>(faces.Count);
+			kept.Clear();
 			foreach (FaceState f in faces)
 			{
 				if (VrInView(f.Object)) kept.Add(f);
@@ -158,6 +160,25 @@ namespace OpenBve.Graphics
 			VrKeptFaces += kept.Count;
 			return kept;
 		}
+
+		/// <summary>Self-test: the parts that are drawn once though their picture is a see-through one (VrSoftMap) go back among the
+		/// see-through ones, as OpenBVE has them.</summary>
+		internal bool VrTwice;
+
+		/// <summary>For measuring (the stress test): what the last VR frame's steps took on the processor, ms, both eyes.</summary>
+		internal readonly double[] VrSteps = new double[VrStepNames.Length];
+		internal static readonly string[] VrStepNames = { "sky and light", "what's in view", "sorting", "faster path's lists", "solid faces", "faster path", "see-through faces", "cab and hands", "other" };
+		private long vrStepFrom;
+		private void VrStep(int step)
+		{
+			if (!VrEyeActive) return;
+			long t = System.Diagnostics.Stopwatch.GetTimestamp();
+			VrSteps[step] += (t - vrStepFrom) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+			vrStepFrom = t;
+		}
+
+		// (kept from frame to frame: the four lists were 17 to 60 kB of garbage a frame)
+		private readonly List<FaceState>[] vrCullLists = { new List<FaceState>(), new List<FaceState>(), new List<FaceState>(), new List<FaceState>() };
 
 		protected override void UpdateViewport(int width, int height)
 		{
@@ -210,10 +231,18 @@ namespace OpenBve.Graphics
 			Touch.UpdateViewport();
 		}
 
+		/// <summary>OpenBVE VR: straight ahead of the head in the current eye's own frame (the tangent to the right of its axis).</summary>
+		internal double VrStatsAhead;
+
+		/// <summary>Where straight ahead is across an eye's picture (pixels): not its middle, an eye sees further to its
+		/// own side; and text at a different place for each eye is seen double.</summary>
+		internal static double VrStatsX(double width, double tanLeft, double tanRight, double ahead) => width * (ahead - tanLeft) / (tanRight - tanLeft);
+
 		/// <summary>Draws the frame-time lines near the middle of the current screen or eye.</summary>
 		private void DrawVrStats()
 		{
-			if (VrStatsLines == null || VrStatsLines.Length == 0)
+			bool stats = VrStatsLines != null && VrStatsLines.Length > 0;
+			if (!stats && VrNoticeText == null)
 			{
 				return;
 			}
@@ -227,9 +256,21 @@ namespace OpenBve.Graphics
 			CurrentViewMatrix = Matrix4D.Identity;
 			double lineHeight = Fonts.NormalFont.FontSize * 1.4;
 			double y = Screen.Height * (VrEyeActive ? 0.64 : 0.04);
-			for (int i = 0; i < VrStatsLines.Length; i++)
+			double x = VrEyeActive ? VrStatsX(Screen.Width, VrTanLeft, VrTanRight, VrStatsAhead) : Screen.Width * 0.5;
+			if (VrNoticeText != null)
 			{
-				OpenGlString.Draw(Fonts.NormalFont, VrStatsLines[i], new Vector2(Screen.Width * 0.5, y + i * lineHeight), TextAlignment.TopMiddle, Color128.White, true);
+				// a message, bigger, above the middle's lower edge: where a subtitle would be
+				string[] lines = VrNoticeText.Split('\n');
+				LibRender2.Text.OpenGlFont font = VrEyeActive ? Fonts.EvenLargerFont : Fonts.LargeFont;
+				double high = font.FontSize * 1.35, top = VrEyeActive ? Screen.Height * 0.62 - lines.Length * high : Screen.Height * 0.12;
+				for (int i = 0; i < lines.Length; i++)
+				{
+					OpenGlString.Draw(font, lines[i], new Vector2(x, top + i * high), TextAlignment.TopMiddle, Color128.White, true);
+				}
+			}
+			for (int i = 0; stats && i < VrStatsLines.Length; i++)
+			{
+				OpenGlString.Draw(Fonts.NormalFont, VrStatsLines[i], new Vector2(x, y + i * lineHeight), TextAlignment.TopMiddle, Color128.White, true);
 			}
 			PopMatrix(MatrixMode.Modelview);
 			PopMatrix(MatrixMode.Projection);
@@ -249,6 +290,11 @@ namespace OpenBve.Graphics
 		
 		internal void RenderScene(double TimeElapsed, double RealTimeElapsed)
 		{
+			if (VrEyeActive)
+			{
+				if (!VrReuseFaceLists) Array.Clear(VrSteps, 0, VrSteps.Length);
+				vrStepFrom = System.Diagnostics.Stopwatch.GetTimestamp();
+			}
 			ReleaseResources();
 			// initialize
 			ResetOpenGlState();
@@ -285,7 +331,8 @@ namespace OpenBve.Graphics
 
 			UpdateViewport(ViewportChangeMode.ChangeToScenery);
 
-			PerformCSMShadowPass();
+			// OpenBVE VR: the shadow pass doesn't know the eyes' reversed depth: it cost their time and drew nothing
+			if (!ReversedDepth) PerformCSMShadowPass();
 
             if (Lighting.ShouldInitialize)
 			{
@@ -329,7 +376,7 @@ namespace OpenBve.Graphics
             GL.Disable(EnableCap.DepthTest);
 			DefaultShader.SetShadowEnabled(false);
 			Program.CurrentRoute.UpdateBackground(TimeElapsed, Program.Renderer.CurrentInterface != InterfaceType.Normal);
-			DefaultShader.SetShadowEnabled(ShadowsEnabled);
+			DefaultShader.SetShadowEnabled(ShadowsEnabled && !ReversedDepth);
 
 
 			// fog
@@ -368,6 +415,7 @@ namespace OpenBve.Graphics
             DefaultShader.SetCurrentProjectionMatrix(CurrentProjectionMatrix);
 
             ResetOpenGlState();
+			VrStep(0);
 			List<FaceState> opaqueFaces, alphaFaces, overlayOpaqueFaces, overlayAlphaFaces;
 			if (VrEyeActive && VrReuseFaceLists && vrOpaqueFaces != null)
 			{
@@ -379,14 +427,6 @@ namespace OpenBve.Graphics
 			}
 			else
 			{
-				lock (VisibleObjects.LockObject)
-				{
-					VisibleObjects.Purge();
-					opaqueFaces = VisibleObjects.OpaqueFaces.ToList();
-					alphaFaces = VisibleObjects.GetSortedPolygons();
-					overlayOpaqueFaces = VisibleObjects.OverlayOpaqueFaces.ToList();
-					overlayAlphaFaces = VisibleObjects.GetSortedPolygons(true);
-				}
 				if (VrEyeActive)
 				{
 					// Only what both eyes can see (VR draws everything twice, and the lists hold what is behind you too).
@@ -397,36 +437,71 @@ namespace OpenBve.Graphics
 					vrInView.Clear();
 					VrCulledFaces = 0;
 					VrKeptFaces = 0;
-					if (!VrNoCull)
+				}
+				lock (VisibleObjects.LockObject)
+				{
+					VisibleObjects.Purge();
+					if (VrEyeActive && !VrNoCull)
 					{
-						opaqueFaces = VrCull(opaqueFaces);
-						alphaFaces = VrCull(alphaFaces);
-						overlayOpaqueFaces = VrCull(overlayOpaqueFaces);
-						overlayAlphaFaces = VrCull(overlayAlphaFaces);
+						// (and only that is put in order)
+						opaqueFaces = VrCull(VisibleObjects.OpaqueFaces, vrCullLists[0]);
+						alphaFaces = VrCull(VisibleObjects.AlphaFaces, vrCullLists[1]);
+						overlayOpaqueFaces = VrCull(VisibleObjects.OverlayOpaqueFaces, vrCullLists[2]);
+						overlayAlphaFaces = VrCull(VisibleObjects.OverlayAlphaFaces, vrCullLists[3]);
+						VrStep(1);
+						if (VrTwice)
+						{
+							alphaFaces.AddRange(opaqueFaces.Where(f => VisibleObjects.IsCutoutFace(f.Object, f.Face)));
+							opaqueFaces.RemoveAll(f => VisibleObjects.IsCutoutFace(f.Object, f.Face));
+						}
+						alphaFaces = VisibleObjects.GetSortedPolygons(alphaFaces);
+						overlayAlphaFaces = VisibleObjects.GetSortedPolygons(overlayAlphaFaces);
+						VrStep(2);
 					}
+					else
+					{
+						opaqueFaces = VisibleObjects.OpaqueFaces.ToList();
+						alphaFaces = VisibleObjects.GetSortedPolygons();
+						overlayOpaqueFaces = VisibleObjects.OverlayOpaqueFaces.ToList();
+						overlayAlphaFaces = VisibleObjects.GetSortedPolygons(true);
+						VrStep(2);
+					}
+				}
+				if (VrEyeActive)
+				{
 					// OpenBVE VR: the static scenery the texture-array path draws in one call per mesh (DESIGN §17.38)
 					if (VrTexArray.Active)
 					{
 						VrTexArray.Take(ref opaqueFaces, ref alphaFaces);
-						VrTexArray.Take(ref overlayOpaqueFaces, ref overlayAlphaFaces, true); // the cab's (DESIGN §17.40)
+						// the cab's (DESIGN §17.40), except a flat 2D panel's: that isn't drawn in the pass where this path draws the cab
+						if (Camera.CurrentRestriction == CameraRestrictionMode.NotAvailable || Camera.CurrentRestriction == CameraRestrictionMode.Restricted3D)
+						{
+							VrTexArray.Take(ref overlayOpaqueFaces, ref overlayAlphaFaces, true);
+						}
 					}
+					VrCarCut.Sort(alphaFaces, TrainManager.PlayerTrain); // rain doesn't fall inside the car (DESIGN §17.44)
 					vrOpaqueFaces = opaqueFaces;
 					vrAlphaFaces = alphaFaces;
 					vrOverlayOpaqueFaces = overlayOpaqueFaces;
 					vrOverlayAlphaFaces = overlayAlphaFaces;
+					VrStep(3);
 				}
 			}
 
 			bool alphaToCoverage = BeginAlphaToCoverage();
+			// OpenBVE VR: without it (no MSAA; a platform monitor's picture) a cut-out ends where it's half see-through, as with it
+			if (!alphaToCoverage && OpenBveApi.Textures.VrSoftMap.On) SetAlphaFunc(AlphaFunction.Greater, 0.5f);
 			OpaqueDrawCalls = 0;
 			AlphaDrawCalls = 0;
 			RenderOpaqueFaces(opaqueFaces);
 			EndAlphaToCoverage(alphaToCoverage);
+			VrStep(4);
 			if (VrEyeActive && VrTexArray.Active)
 			{
 				OpaqueDrawCalls += VrTexArray.Draw(this);
 				lastObjectState = null;
 			}
+			VrStep(5);
 
 			// alpha face
 			ResetOpenGlState();
@@ -437,7 +512,7 @@ namespace OpenBve.Graphics
 				SetAlphaFunc(AlphaFunction.Greater, 0.0f);
 				GL.DepthMask(false);
 
-				RenderAlphaFaces(alphaFaces);
+				VrCarCut.Draw(this, alphaFaces); // OpenBVE VR: RenderAlphaFaces, but for what the route draws inside your car
 			}
 			else
 			{
@@ -445,14 +520,15 @@ namespace OpenBve.Graphics
 				SetAlphaFunc(AlphaFunction.Equal, 1.0f);
 				GL.DepthMask(true);
 
-				RenderAlphaFaces(alphaFaces, true);
+				VrCarCut.Draw(this, alphaFaces, true);
 
 				SetBlendFunc();
 				SetAlphaFunc(AlphaFunction.Less, 1.0f);
 				GL.DepthMask(false);
 
-				RenderAlphaFaces(alphaFaces, qualityBlendPass: true);
+				VrCarCut.Draw(this, alphaFaces, blend: true);
 			}
+			VrStep(6);
 
 			// motion blur
 			ResetOpenGlState();
@@ -531,7 +607,9 @@ namespace OpenBve.Graphics
 				ResetOpenGlState(); // TODO: inserted
 				if (!VrOneSpace)
 				{
+					GL.ClearDepth(ReversedDepth ? 0.0 : 1.0); // OpenBVE VR: the eyes' far end is 0
 					GL.Clear(ClearBufferMask.DepthBufferBit);
+					GL.ClearDepth(1.0);
 				}
 				OptionLighting = true;
 				Color24 prevOptionAmbientColor = Lighting.OptionAmbientColor;
@@ -609,9 +687,16 @@ namespace OpenBve.Graphics
 				UnsetAlphaFunc();
 				GL.Disable(EnableCap.DepthTest);
 				GL.DepthMask(false);
-				RenderAlphaFaces(overlayAlphaFaces);
+				if (!VrEyeActive || VrWalk.Seated) RenderAlphaFaces(overlayAlphaFaces); // OpenBVE VR: only from the seat it's drawn for
+				if (VrEyeActive)
+				{
+					VrHands.Draw(this);
+					lastVAO = -1;
+					lastObjectState = null;
+				}
 			}
 			OptionLighting = false;
+			VrStep(7);
 			if (VrEyeActive)
 			{
 				// In VR the HUD goes on the desktop mirror; the eyes only get the frame-time lines.

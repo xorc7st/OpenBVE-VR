@@ -68,8 +68,11 @@ namespace OpenBve.Graphics
 		/// <summary>Results of the build, for the log and the budget run.</summary>
 		internal static int Layers, Arrays, MeshesBuilt, FacesTaken, FacesLeft, ObjectsEligible;
 		internal static long ArrayBytes, VertexBytes;
-		/// <summary>Faces left on the normal path, by reason: glow, blend mode, emissive/unlit/cross-fade/no alpha, night texture, partly see-through, texture not loaded.</summary>
-		internal static readonly int[] LeftWhy = new int[6];
+		/// <summary>Faces left on the normal path, by reason: glow, blend mode, emissive/unlit/cross-fade/no alpha, night texture, partly see-through,
+		/// texture not loaded, writing too small for a layer, changes while you play.</summary>
+		internal static readonly int[] LeftWhy = new int[8];
+		/// <summary>Scenery faces with glass in their picture: drawn twice, their solid part and then the rest blended.</summary>
+		internal static int GlassTaken;
 		/// <summary>Draw calls by this path in the last eye.</summary>
 		internal static int LastDrawCalls;
 
@@ -129,6 +132,7 @@ namespace OpenBve.Graphics
 
 				// 1b. the train's parts: every state of every animated object of every car and bogie
 				Dictionary<Mesh, ObjectState> trainParts = new Dictionary<Mesh, ObjectState>();
+				bool bake = BakeFile != null;
 				if (Train && TrainManager.PlayerTrain != null)
 				{
 					foreach (var car in TrainManager.PlayerTrain.Cars)
@@ -146,8 +150,11 @@ namespace OpenBve.Graphics
 								{
 									// a part with many states (sign rolls, number displays) stays on the normal path: it would add
 									// thousands of meshes for a call or two (the R142 on Lexington: 32,740 meshes, 290 MiB)
-									if (ao?.States == null || ao.States.Length > MaxTrainStates) continue;
-									foreach (ObjectState st in ao.States)
+									// (a bake takes each of them as it is now: the headset has no other path)
+									if (ao?.States == null || ao.States.Length > MaxTrainStates && !bake) continue;
+									// these change their shape, their colour or their picture while you play: this path has a copy of its own
+									if ((ao.LEDFunction != null || ao.ColorFunction != null || ao.isTimeTableObject) && !bake) continue;
+									foreach (ObjectState st in ao.States.Length > MaxTrainStates ? new[] { ao.internalObject } : ao.States)
 									{
 										Mesh mesh = st?.Prototype?.Mesh;
 										if (mesh == null || mesh.Faces == null || mesh.Faces.Length == 0 || byMesh.ContainsKey(mesh) || trainParts.ContainsKey(mesh)) continue;
@@ -166,11 +173,19 @@ namespace OpenBve.Graphics
 				Dictionary<Texture, int> layerOf = new Dictionary<Texture, int>();
 				List<Texture> textures = new List<Texture>();
 				Dictionary<Mesh, List<int>> facesOf = new Dictionary<Mesh, List<int>>();
-				HashSet<MeshFace> blended = new HashSet<MeshFace>();
+				HashSet<MeshFace> blended = new HashSet<MeshFace>(), glass = new HashSet<MeshFace>();
+				Dictionary<Texture, byte[]> scaledOf = new Dictionary<Texture, byte[]>(); // read back early, for their see-through parts
+				Dictionary<Texture, float[]> softOf = new Dictionary<Texture, float[]>();
+				while (GL.GetError() != ErrorCode.NoError) { }
 				foreach (KeyValuePair<Mesh, ObjectState> e in candidates)
 				{
+					VrMenu.StillLoading();
 					Mesh mesh = e.Key;
 					if (Array.Exists(mesh.Vertices, v => v is AnimatedVertex)) continue;
+					bool train = trainParts.ContainsKey(mesh);
+					// (the faces get their place in the buffer when it's made: a train's parts have none yet, and all of a part's
+					// faces were noted as the first one's, so the others were drawn on both paths)
+					if (mesh.VAO == null) LibRender2.VAOExtensions.CreateOrUpdateVAO(mesh, true, r.DefaultShader.VertexLayout, r);
 					List<int> take = new List<int>();
 					for (int i = 0; i < mesh.Faces.Length; i++)
 					{
@@ -180,10 +195,18 @@ namespace OpenBve.Graphics
 						int why = m.GlowAttenuationData != 0 ? 0
 							: m.BlendMode != MeshMaterialBlendMode.Normal ? 1
 							: (m.Flags & (MaterialFlags.CrossFadeTexture | MaterialFlags.DisableTextureAlpha)) != 0 ? 2
-							: m.NighttimeTexture != null && m.NighttimeTexture != m.DaytimeTexture ? 3
+							: m.NighttimeTexture != null && m.NighttimeTexture != m.DaytimeTexture && !(bake && m.DaytimeTexture != null) ? 3
 							: !SeeThrough && !(r.VisibleObjects.IsSolidStaticFace(e.Value, f) || r.VisibleObjects.IsCutoutFace(e.Value, f)) ? 4
+							: m.DaytimeTexture != null && m.DaytimeTexture.MultipleFrames && !bake ? 7
 							: m.DaytimeTexture != null && GlName(m.DaytimeTexture) == 0 && !Load(ref mesh.Materials[f.Material]) ? 5
+							: m.DaytimeTexture != null && !bake && Blurry(mesh, f, m.DaytimeTexture, train) ? 6
 							: -1;
+						if (why < 0 && r.VisibleObjects.IsCutoutFace(e.Value, f) && Glass(mesh, f, Soft(m.DaytimeTexture, scaledOf, softOf)))
+						{
+							// not a cut-out but glass (or a shadow, a light's cone): as a cut-out it's solid or gone
+							if (train && !bake || !SeeThrough) why = 4;
+							else { glass.Add(f); GlassTaken++; }
+						}
 						if (why >= 0) { FacesLeft++; LeftWhy[why]++; continue; }
 						if (SeeThrough && !(r.VisibleObjects.IsSolidStaticFace(e.Value, f) || r.VisibleObjects.IsCutoutFace(e.Value, f)))
 						{
@@ -216,6 +239,12 @@ namespace OpenBve.Graphics
 				GL.ActiveTexture(TextureUnit.Texture0);
 				for (int l = 0; l < total; l++)
 				{
+					if (l > 0 && scaledOf.TryGetValue(textures[l - 1], out byte[] already))
+					{
+						layerOf[textures[l - 1]] = l;
+						pack.Layers.Add(already);
+						continue;
+					}
 					byte[] scaled = new byte[LayerSize * LayerSize * 4];
 					if (l == 0)
 					{
@@ -225,7 +254,8 @@ namespace OpenBve.Graphics
 					{
 						Texture t = textures[l - 1];
 						layerOf[t] = l;
-						ReadScaled(GlName(t), scaled);
+						ReadScaled(GlName(t), scaled, null);
+						VrMenu.StillLoading(0.83 + 0.05 * l / total); // (a picture for the headset now and then: it was still for 6 s)
 					}
 					pack.Layers.Add(scaled);
 				}
@@ -240,6 +270,7 @@ namespace OpenBve.Graphics
 				Dictionary<Mesh, HashSet<int>> takenOf = new Dictionary<Mesh, HashSet<int>>();
 				foreach (KeyValuePair<Mesh, List<int>> e in facesOf)
 				{
+					VrMenu.StillLoading();
 					Mesh mesh = e.Key;
 					List<float>[] perArray = new List<float>[Arrays * 2]; // per array and kind (solid, blended)
 					HashSet<int> taken = new HashSet<int>();
@@ -248,8 +279,11 @@ namespace OpenBve.Graphics
 						MeshFace f = mesh.Faces[i];
 						MeshMaterial m = mesh.Materials[f.Material];
 						int layer = m.DaytimeTexture == null ? 0 : layerOf[m.DaytimeTexture];
+						bool glassy = glass.Contains(f);
 						int arr = layer / maxLayers * 2 + (blended.Contains(f) ? 1 : 0);
 						List<float> d = perArray[arr] ?? (perArray[arr] = new List<float>());
+						// glass is in both runs: its solid part (the frame round it), and all of it blended
+						List<float> d2 = glassy ? perArray[arr + 1] ?? (perArray[arr + 1] = new List<float>()) : null;
 						tri.Clear();
 						VrStaticMerge.Triangulate(f, tri, v => v);
 						OpenGlTextureWrapMode wrap = m.WrapMode ?? WrapFromUvs(mesh, f);
@@ -258,8 +292,12 @@ namespace OpenBve.Graphics
 						bool two = (f.Flags & FaceFlags.Face2Mask) != 0;
 						for (int k = 0; k + 2 < tri.Count; k += 3)
 						{
-							for (int j = 0; j < 3; j++) Put(d, mesh, tri[k + j], m, layer % maxLayers, repS, repT, false);
-							if (two) for (int j = 2; j >= 0; j--) Put(d, mesh, tri[k + j], m, layer % maxLayers, repS, repT, true);
+							for (int j = 0; j < 3; j++) Put(d, mesh, tri[k + j], m, layer % maxLayers, repS, repT, glassy);
+							// (the back with the face's own normal: OpenBVE lights both sides with it, and turned round a canopy's underside went dark)
+							if (two) for (int j = 2; j >= 0; j--) Put(d, mesh, tri[k + j], m, layer % maxLayers, repS, repT, glassy);
+							if (!glassy) continue;
+							for (int j = 0; j < 3; j++) Put(d2, mesh, tri[k + j], m, layer % maxLayers, repS, repT, false);
+							if (two) for (int j = 2; j >= 0; j--) Put(d2, mesh, tri[k + j], m, layer % maxLayers, repS, repT, false);
 						}
 						taken.Add(f.IboStartIndex);
 						FacesTaken++;
@@ -290,7 +328,9 @@ namespace OpenBve.Graphics
 					foreach (ObjectState s in e.Value)
 					{
 						Matrix4D mm = s.ModelMatrix;
-						pack.Objects.Add(new PackObject { Mesh = mi, Matrix = Rows(mm), Start = s.StartingDistance, End = s.EndingDistance });
+						// (a route with quad-tree visibility gives its objects no range: always there, and left out by the view alone)
+						bool ranged = s.StartingDistance <= s.EndingDistance;
+						pack.Objects.Add(new PackObject { Mesh = mi, Matrix = Rows(mm), Start = ranged ? s.StartingDistance : double.MinValue, End = ranged ? s.EndingDistance : double.MaxValue });
 					}
 				}
 				AddTrackAndStations(r, pack);
@@ -308,6 +348,7 @@ namespace OpenBve.Graphics
 				packMeshes = new ArrayMesh[drawn.Meshes.Count];
 				for (int i = 0; i < drawn.Meshes.Count; i++)
 				{
+					VrMenu.StillLoading(0.89 + 0.02 * i / drawn.Meshes.Count);
 					packMeshes[i] = UploadMesh(drawn.Meshes[i]);
 				}
 				foreach (KeyValuePair<Mesh, int> e in indexOf)
@@ -382,18 +423,123 @@ namespace OpenBve.Graphics
 				GL.BindBuffer(BufferTarget.UniformBuffer, 0);
 				GL.ActiveTexture((TextureUnit)lastActiveUnit);
 				ErrorCode err = GL.GetError();
+				if (err != ErrorCode.NoError) throw new OutOfMemoryException("the graphics card said " + err);
 				Active = MeshesBuilt > 0;
 				log(string.Format(CultureInfo.InvariantCulture,
-					"VR texture arrays: {0} layers of {1} px in {2} array(s) ({3:0} MiB), {4} meshes ({5:0} MiB vertices), {6} objects, {7} faces taken (" + SeeThroughTaken + " of them see-through, blended; " + TrainMeshes + " meshes of the train), {8} left ({12}), shadows {9}, {10:0.0} s, GL {11}",
+					"VR texture arrays: {0} layers of {1} px in {2} array(s) ({3:0} MiB), {4} meshes ({5:0} MiB vertices), {6} objects, {7} faces taken (" + SeeThroughTaken + " of them see-through, blended; " + GlassTaken + " with glass; " + TrainMeshes + " meshes of the train), {8} left ({12}), shadows {9}, {10:0.0} s, GL {11}",
 					Layers, LayerSize, Arrays, ArrayBytes / 1048576.0, MeshesBuilt, VertexBytes / 1048576.0, ObjectsEligible, FacesTaken, FacesLeft,
 					r.ShadowsEnabled ? "on (not drawn on this path)" : "off", sw.Elapsed.TotalSeconds, err,
-					string.Format(CultureInfo.InvariantCulture, "glow {0}, blend {1}, cross-fade or texture alpha off {2}, night texture {3}, see-through {4}, texture not loaded {5}", LeftWhy[0], LeftWhy[1], LeftWhy[2], LeftWhy[3], LeftWhy[4], LeftWhy[5])));
+					string.Format(CultureInfo.InvariantCulture, "glow {0}, blend {1}, cross-fade or texture alpha off {2}, night texture {3}, see-through {4}, texture not loaded {5}, small writing {6}, changes {7}", LeftWhy[0], LeftWhy[1], LeftWhy[2], LeftWhy[3], LeftWhy[4], LeftWhy[5], LeftWhy[6], LeftWhy[7])));
 			}
 			catch (Exception ex)
 			{
-				Active = false;
-				log("VR texture arrays: failed: " + ex.Message);
+				Forget(r);
+				log("VR texture arrays: failed, everything is drawn the normal way: " + ex.Message);
+				Trouble = ex is OutOfMemoryException ? "Faster drawing stays off this time:\nthe graphics card hasn't enough memory for it." : "Faster drawing stays off this time:\nit couldn't be made (see the log).";
 			}
+		}
+
+		/// <summary>Why it's off though it was asked for, to tell the player once the game runs; or null.</summary>
+		internal static string Trouble;
+
+		/// <summary>Lets go of all that was made: the scenery and the train are drawn the normal way.</summary>
+		private static void Forget(NewRenderer r)
+		{
+			Active = false;
+			HashSet<ArrayMesh> made = new HashSet<ArrayMesh>(meshes.Values);
+			if (packMeshes != null) made.UnionWith(packMeshes);
+			foreach (ArrayMesh am in made)
+			{
+				if (am == null) continue;
+				if (am.Vao != 0) GL.DeleteVertexArray(am.Vao);
+				if (am.Vbo != 0) GL.DeleteBuffer(am.Vbo);
+			}
+			foreach (int name in arrayNames) GL.DeleteTexture(name);
+			arrayNames.Clear();
+			meshes.Clear();
+			trainMeshes.Clear();
+			eligible.Clear();
+			packMeshes = null;
+			drawnPack = null;
+			bakePending = null;
+			Built = null;
+			GL.BindVertexArray(0);
+			GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+			GL.ActiveTexture(TextureUnit.Texture0);
+			GL.BindTexture(TextureTarget.Texture2D, 0);
+			r.lastVAO = -1;
+			r.LastBoundTexture = null;
+			while (GL.GetError() != ErrorCode.NoError) { }
+		}
+
+		/// <summary>A picture's soft parts are counted in this many squares each way.</summary>
+		private const int SoftSquares = 64;
+
+		/// <summary>Where a picture is half see-through, as glass is: the share of each of its 64 x 64 squares, or null when it's
+		/// nowhere. The thin soft edge of a cut-out doesn't count: its neighbours are clear or solid.</summary>
+		private static float[] Soft(Texture t, Dictionary<Texture, byte[]> scaledOf, Dictionary<Texture, float[]> softOf)
+		{
+			if (t == null || t.Transparency != TextureTransparencyType.Alpha) return null;
+			if (softOf.TryGetValue(t, out float[] soft)) return soft;
+			byte[] scaled = new byte[LayerSize * LayerSize * 4];
+			soft = new float[SoftSquares * SoftSquares];
+			ReadScaled(GlName(t), scaled, soft);
+			Program.Renderer.LastBoundTexture = null;
+			scaledOf[t] = scaled;
+			bool any = false;
+			foreach (float share in soft) any |= share > 0f;
+			softOf[t] = any ? soft : null;
+			VrMenu.StillLoading();
+			return softOf[t];
+		}
+
+		/// <summary>Is the part of the picture this face shows glass (more than 3 % of it)?</summary>
+		private static bool Glass(Mesh mesh, MeshFace f, float[] soft)
+		{
+			if (soft == null) return false;
+			Part(mesh, f, out Vector2 min, out Vector2 max, out _);
+			int x0 = 0, y0 = 0, x1 = SoftSquares - 1, y1 = SoftSquares - 1;
+			if (min.X > -0.001 && max.X < 1.001)
+			{
+				x0 = Math.Max(0, Math.Min(x1, (int)(min.X * SoftSquares)));
+				x1 = Math.Max(x0, Math.Min(x1, (int)Math.Ceiling(max.X * SoftSquares) - 1));
+			}
+			if (min.Y > -0.001 && max.Y < 1.001)
+			{
+				y0 = Math.Max(0, Math.Min(y1, (int)(min.Y * SoftSquares)));
+				y1 = Math.Max(y0, Math.Min(y1, (int)Math.Ceiling(max.Y * SoftSquares) - 1));
+			}
+			double sum = 0;
+			for (int y = y0; y <= y1; y++)
+			for (int x = x0; x <= x1; x++) sum += soft[y * SoftSquares + x];
+			return sum > 0.03 * (x1 - x0 + 1) * (y1 - y0 + 1);
+		}
+
+		/// <summary>The part of its picture a face shows, and how big the face is (its longest side, metres).</summary>
+		private static void Part(Mesh mesh, MeshFace f, out Vector2 min, out Vector2 max, out double size)
+		{
+			min = new Vector2(double.MaxValue, double.MaxValue);
+			max = new Vector2(double.MinValue, double.MinValue);
+			Vector3 lo = new Vector3(double.MaxValue, double.MaxValue, double.MaxValue), hi = new Vector3(double.MinValue, double.MinValue, double.MinValue);
+			foreach (MeshFaceVertex fv in f.Vertices)
+			{
+				VertexTemplate v = mesh.Vertices[fv.Index];
+				min = new Vector2(Math.Min(min.X, v.TextureCoordinates.X), Math.Min(min.Y, v.TextureCoordinates.Y));
+				max = new Vector2(Math.Max(max.X, v.TextureCoordinates.X), Math.Max(max.Y, v.TextureCoordinates.Y));
+				lo = new Vector3(Math.Min(lo.X, v.Coordinates.X), Math.Min(lo.Y, v.Coordinates.Y), Math.Min(lo.Z, v.Coordinates.Z));
+				hi = new Vector3(Math.Max(hi.X, v.Coordinates.X), Math.Max(hi.Y, v.Coordinates.Y), Math.Max(hi.Z, v.Coordinates.Z));
+			}
+			size = Math.Max(hi.X - lo.X, Math.Max(hi.Y - lo.Y, hi.Z - lo.Z));
+		}
+
+		/// <summary>Would this face lose its writing in a layer? The cab's and the train's faces with a large picture (gauges, labels,
+		/// numbers, seen from near), and small things of the scenery that show less than 400 dots a metre of it (signs, plates).</summary>
+		private static bool Blurry(Mesh mesh, MeshFace f, Texture t, bool train)
+		{
+			if (Math.Max(t.Width, t.Height) <= 2 * LayerSize) return false;
+			if (train) return true;
+			Part(mesh, f, out Vector2 min, out Vector2 max, out double size);
+			return size > 0.01 && size < 2.0 && Math.Max(max.X - min.X, max.Y - min.Y) * LayerSize < 400.0 * size;
 		}
 
 		private static double[] Rows(Matrix4D m)
@@ -431,7 +577,8 @@ namespace OpenBve.Graphics
 			try
 			{
 				var track = Program.CurrentRoute.Tracks[0];
-				double length = track.Elements.Length * Program.CurrentRoute.BlockLength;
+				// (not the number of elements times the block: a route with curves has five a block, and the ride went on for hours)
+				double length = track.Elements[track.Elements.Length - 1].StartingTrackPosition + Program.CurrentRoute.BlockLength;
 				OpenBveApi.Routes.TrackFollower f = new OpenBveApi.Routes.TrackFollower(Program.CurrentHost) { TrackIndex = 0 };
 				for (double d = 0; d <= length; d += 5.0)
 				{
@@ -473,6 +620,8 @@ namespace OpenBve.Graphics
 				arrayNames.Add(name);
 				GL.BindTexture(TextureTarget.Texture2DArray, name);
 				GL.TexStorage3D(TextureTarget3d.Texture2DArray, levels, SizedInternalFormat.Rgba8, size, size, count);
+				ErrorCode err = GL.GetError();
+				if (err != ErrorCode.NoError || PretendNoRoom) throw new OutOfMemoryException("no room for " + count + " layers of " + size + " px (" + err + ")");
 				for (int l = 0; l < count; l++)
 				{
 					GL.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, l, size, size, 1, PixelFormat.Rgba, PixelType.UnsignedByte, pack.Layers[a * per + l]);
@@ -482,10 +631,19 @@ namespace OpenBve.Graphics
 				GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
 				GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
 				GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+				if (LibRender2.Textures.TextureManager.VrAnisotropy > 0)
+				{
+					// as every other picture in VR (TextureManager): without it platforms and track ahead of you were a smear
+					GL.TexParameter(TextureTarget.Texture2DArray, (TextureParameterName)ExtTextureFilterAnisotropic.TextureMaxAnisotropyExt, LibRender2.Textures.TextureManager.VrAnisotropy);
+					GL.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureLodBias, LibRender2.Textures.TextureManager.VrLodBias);
+				}
 				ArrayBytes += (long)size * size * 4 * count * 4 / 3;
 			}
 			GL.BindTexture(TextureTarget.Texture2DArray, 0);
 		}
+
+		/// <summary>Self-test: as if the graphics card had no room left.</summary>
+		internal static bool PretendNoRoom;
 
 		private static ArrayMesh UploadMesh(PackMesh pm)
 		{
@@ -511,19 +669,18 @@ namespace OpenBve.Graphics
 			return am;
 		}
 
-		private static void Put(List<float> d, Mesh mesh, MeshFaceVertex fv, MeshMaterial m, int layer, float repS, float repT, bool flip)
+		private static void Put(List<float> d, Mesh mesh, MeshFaceVertex fv, MeshMaterial m, int layer, float repS, float repT, bool solidPart)
 		{
 			VertexTemplate v = mesh.Vertices[fv.Index];
 			Color128 c = (v as ColoredVertex)?.Color ?? Color128.White;
-			double n = flip ? -1 : 1;
 			d.Add((float)v.Coordinates.X); d.Add((float)v.Coordinates.Y); d.Add((float)v.Coordinates.Z);
-			d.Add((float)(fv.Normal.X * n)); d.Add((float)(fv.Normal.Y * n)); d.Add((float)(fv.Normal.Z * n));
+			d.Add((float)fv.Normal.X); d.Add((float)fv.Normal.Y); d.Add((float)fv.Normal.Z);
 			d.Add((float)v.TextureCoordinates.X); d.Add((float)v.TextureCoordinates.Y);
 			d.Add(c.R); d.Add(c.G); d.Add(c.B); d.Add(c.A);
 			Color32 mc = m.Color;
 			d.Add(mc.R / 255f); d.Add(mc.G / 255f); d.Add(mc.B / 255f); d.Add(mc.A / 255f);
-			// flags as OpenBVE's material flags: 1 emissive, 4 unlit
-			d.Add(layer); d.Add(repS); d.Add(repT); d.Add((float)((int)m.Flags & ((int)MaterialFlags.Emissive | (int)MaterialFlags.DisableLighting)));
+			// flags as OpenBVE's material flags: 1 emissive, 4 unlit; and 256: only its solid part here (glass)
+			d.Add(layer); d.Add(repS); d.Add(repT); d.Add((float)((int)m.Flags & ((int)MaterialFlags.Emissive | (int)MaterialFlags.DisableLighting)) + (solidPart ? 256 : 0));
 			Color24 e = (m.Flags & MaterialFlags.Emissive) != 0 ? (Color24)m.EmissiveColor : Color24.Black;
 			d.Add(e.R / 255f); d.Add(e.G / 255f); d.Add(e.B / 255f); d.Add(0);
 		}
@@ -542,14 +699,14 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>Loads a material's texture into OpenGL, as the normal draw would the first time it's seen.</summary>
-		private static bool Load(ref MeshMaterial m)
+		internal static bool Load(ref MeshMaterial m)
 		{
 			OpenGlTextureWrapMode wrap = m.WrapMode ?? OpenGlTextureWrapMode.RepeatRepeat;
 			Program.CurrentHost.LoadTexture(ref m.DaytimeTexture, wrap);
 			return GlName(m.DaytimeTexture) != 0;
 		}
 
-		private static int GlName(Texture t)
+		internal static int GlName(Texture t)
 		{
 			for (int w = 3; w >= 0; w--)
 			{
@@ -560,7 +717,8 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>Reads a texture back from OpenGL and scales it (bilinear, from the nearest mip level at least as big) to the layer size.</summary>
-		private static void ReadScaled(int name, byte[] into)
+		/// <param name="soft">Filled in with where it's half see-through (see Soft), or null.</param>
+		private static void ReadScaled(int name, byte[] into, float[] soft)
 		{
 			GL.BindTexture(TextureTarget.Texture2D, name);
 			GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureWidth, out int w);
@@ -569,6 +727,28 @@ namespace OpenBve.Graphics
 			byte[] src = new byte[w * h * 4];
 			GL.PixelStore(PixelStoreParameter.PackAlignment, 1);
 			GL.GetTexImage(TextureTarget.Texture2D, 0, PixelFormat.Rgba, PixelType.UnsignedByte, src);
+			GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureInternalFormat, out int format);
+			if (format == (int)PixelInternalFormat.R8)
+			{
+				// a grey picture is kept as red alone, and only its drawing makes that grey: read back, it's red
+				for (int k = 0; k < src.Length; k += 4) src[k + 1] = src[k + 2] = src[k];
+			}
+			if (soft != null)
+			{
+				for (int y = 0; y < h; y++)
+				{
+					int row = y * SoftSquares / h * SoftSquares;
+					for (int x = 0; x < w; x++)
+					{
+						int p = (y * w + x) * 4 + 3, a = src[p];
+						if (a < 8 || a > 247) continue;
+						if (x + 1 < w && Math.Abs(src[p + 4] - a) > 16 || y + 1 < h && Math.Abs(src[p + w * 4] - a) > 16) continue;
+						soft[row + x * SoftSquares / w]++;
+					}
+				}
+				float each = (float)SoftSquares * SoftSquares / ((float)w * h);
+				for (int k = 0; k < soft.Length; k++) soft[k] = Math.Min(1f, soft[k] * each);
+			}
 			int n = LayerSize;
 			// box filter when shrinking a lot, bilinear otherwise
 			for (int y = 0; y < n; y++)
@@ -697,7 +877,7 @@ void main()
 	}
 	else
 	{
-		if (c.a < 0.5) discard;
+		if (c.a < (flags >= 256 ? 0.99 : 0.5)) discard; // (256: glass, whose rest is blended afterwards)
 		c.a = 1.0;
 	}
 	if (plain) c.rgb *= uBrightness * oLight.rgb;
@@ -705,7 +885,7 @@ void main()
 	if (uIsFog)
 	{
 		f = uFogIsLinear ? clamp((uFogEnd - length(oViewPos)) / (uFogEnd - uFogStart), 0.0, 1.0)
-			: exp(-pow(uFogDensity * (gl_FragCoord.z / gl_FragCoord.w), 2.0));
+			: exp(-pow(uFogDensity / gl_FragCoord.w, 2.0));
 	}
 	fragColor = vec4(mix(uFogColor, c.rgb, f), c.a);
 }";
@@ -763,80 +943,133 @@ void main()
 		/// <summary>Takes this frame's faces of one pass: the world's (first), then the cab's (cab = true).</summary>
 		internal static void Take(ref List<FaceState> opaque, ref List<FaceState> alpha, bool cab = false)
 		{
-			if (!cab) takes++;
 			batches = cab ? cabBatches : worldBatches;
 			if (!cab)
 			{
 				Array.Clear(KeptWhy, 0, KeptWhy.Length);
 				TakenFaces.Clear();
 			}
-			batches.Clear();
+			// (the lists stay and are only emptied: made anew they were 60 to 250 kB of garbage a frame, DESIGN §17.44)
+			foreach (var b in batches.Values)
+			{
+				foreach (var l in b.Values) l.Clear();
+			}
 			seen.Clear();
-			opaque = Filter(opaque);
-			alpha = Filter(alpha);
+			int k = cab ? 2 : 0;
+			opaque = Filter(opaque, keptLists[k]);
+			alpha = Filter(alpha, keptLists[k + 1]);
 			// pack mode with a baked cab: the pack's cab is drawn for the parts on the path (see Draw); what's left
 			// (night textures and the like) stays on the normal path here, though the headset has no copy of it
 			if (!cab && drawnPack != null) TakeFromPack(Program.Renderer);
-			if (bakePending != null)
-			{
-				// the cab: once the train has settled, from the driver's seat (the cab pass has faces)
-				if (cab && takes >= 120 && (batches.Count > 0 || opaque.Count > 0)) CaptureCab(opaque.Count + alpha.Count);
-				else if (!cab && takes >= 900) SaveBake("no cab seen");
-			}
 		}
 
 		private static RoutePack bakePending;
 		private static Action<string> bakeLog;
 		private static Dictionary<ArrayMesh, int> meshIndex;
-		private static int takes;
 
-		/// <summary>The bake: the cab's parts on this path, placed relative to the driver's eye in the driver's car (x right,
-		/// y up, -z forward: the headset's own space), and where that eye is above Rail 0.</summary>
-		private static void CaptureCab(int facesLeft)
+		/// <summary>The cab as it stands, from the car's own list of parts (not from what was drawn: that's only what was in view, and not
+		/// what the kit has cut), in the space of the driver's eye.</summary>
+		private static string CaptureCab()
 		{
 			RoutePack pack = bakePending;
+			var train = TrainManager.PlayerTrain;
+			var car = train.Cars[train.DriverCar];
+			VrWalk.Frame(car, out Vector3 centre, out Vector3 dir, out Vector3 up, out Vector3 side);
+			Vector3 eye = VrWalk.FromCar(car, car.Driver);
+			// the frame in the model matrices' world (z flipped)
+			double ox = eye.X, oy = eye.Y, oz = -eye.Z;
+			double rx = side.X, ry = side.Y, rz = -side.Z, ux = up.X, uy = up.Y, uz = -up.Z, fx = dir.X, fy = dir.Y, fz = -dir.Z;
+			Matrix4D w2l = new Matrix4D(
+				new Vector4(rx, ux, -fx, 0), new Vector4(ry, uy, -fy, 0), new Vector4(rz, uz, -fz, 0),
+				new Vector4(-(ox * rx + oy * ry + oz * rz), -(ox * ux + oy * uy + oz * uz), ox * fx + oy * fy + oz * fz, 1));
+			int parts = 0, triangles = 0, left = 0;
+			if (car.CarSections.TryGetValue(LibRender2.Trains.CarSectionType.Interior, out LibRender2.Trains.CarSection section))
+			{
+				for (int g = 0; g < section.Groups.Length; g++)
+				{
+					if (g != 0 && g != section.CurrentAdditionalGroup + 1 || section.Groups[g]?.Elements == null) continue;
+					foreach (AnimatedObject ao in section.Groups[g].Elements)
+					{
+						ObjectState s = ao?.internalObject;
+						Mesh mesh = s?.Prototype?.Mesh;
+						if (mesh?.Faces == null || mesh.Faces.Length == 0 || ao.CurrentState < 0) continue;
+						int all = 0;
+						List<MeshFaceVertex> tri = new List<MeshFaceVertex>();
+						foreach (MeshFace f in mesh.Faces)
+						{
+							tri.Clear();
+							VrStaticMerge.Triangulate(f, tri, v => v);
+							all += tri.Count / 3 * ((f.Flags & FaceFlags.Face2Mask) != 0 ? 2 : 1);
+						}
+						if (!meshes.TryGetValue(mesh, out ArrayMesh am) || !meshIndex.TryGetValue(am, out int mi)) { left += all; continue; }
+						pack.Cab.Add(new PackObject { Mesh = mi, Matrix = Rows(s.ModelMatrix * w2l), Start = double.MinValue, End = double.MaxValue });
+						int taken = 0;
+						foreach (int c in pack.Meshes[mi].RunCount) taken += c / 3;
+						parts++;
+						triangles += taken;
+						left += Math.Max(0, all - taken);
+					}
+				}
+			}
+			// the eye above Rail 0, and how far it is behind (below 0) the train's front, which is what stops at a station
+			double at = car.FrontAxle.Follower.TrackPosition - car.FrontAxle.Position + car.Driver.Z;
+			PackTrackPoint t = pack.TrackAt(at);
+			Vector3 d = eye - new Vector3(t.X, t.Y, t.Z);
+			Vector3 tu = new Vector3(t.UpX, t.UpY, t.UpZ), tf = new Vector3(t.DirX, t.DirY, t.DirZ);
+			Vector3 ts = Vector3.Cross(tu, tf);
+			pack.CabEyeHeight = Vector3.Dot(d, tu);
+			pack.CabEyeSide = Vector3.Dot(d, ts);
+			pack.CabEyeAhead = at - train.FrontCarTrackPosition;
+			return string.Format(CultureInfo.InvariantCulture, "cab: {0} parts, {1} triangles, {2} left out ({3:0} % captured){7}; eye {4:0.00} m above Rail 0, {5:0.00} m to its right, {6:0.00} m from the train's front",
+				parts, triangles, left, 100.0 * triangles / Math.Max(1, triangles + left), pack.CabEyeHeight, pack.CabEyeSide, pack.CabEyeAhead,
+				triangles < 9 * left ? ": MOST OF THE CAB IS MISSING" : "");
+		}
+
+		/// <summary>The light, the fog and the sky as they are now: none of them is set yet while the route loads, and baked then
+		/// the headset had a black sky and no fog.</summary>
+		private static void Weather(RoutePack pack)
+		{
+			NewRenderer r = Program.Renderer;
+			pack.LightingAmount = r.Lighting.OptionLightingResultingAmount;
+			var fog = Program.CurrentRoute.CurrentFog;
+			var background = Program.CurrentRoute.CurrentBackground;
+			pack.FogEnabled = fog.Start < fog.End && background != null && fog.Start < background.BackgroundImageDistance;
+			pack.FogStart = fog.Start; pack.FogEnd = fog.End; pack.FogDensity = fog.Density; pack.FogLinear = fog.IsLinear;
+			pack.FogColor = new[] { fog.Color.R / 255f, fog.Color.G / 255f, fog.Color.B / 255f };
+			if (pack.FogEnabled) return;
+			// no fog: what's behind it all is the sky, the upper half of the background's picture
+			pack.FogColor = new[] { 0.67f, 0.67f, 0.67f };
+			Texture sky = (background as OpenBveApi.Routes.StaticBackground)?.Texture;
+			if (sky == null || GlName(sky) == 0) return;
+			byte[] scaled = new byte[LayerSize * LayerSize * 4];
+			ReadScaled(GlName(sky), scaled, null);
+			r.LastBoundTexture = null;
+			double[] sum = new double[3];
+			int half = scaled.Length / 2;
+			for (int i = 0; i < half; i += 4) for (int c = 0; c < 3; c++) sum[c] += scaled[i + c];
+			for (int c = 0; c < 3; c++) pack.FogColor[c] = (float)(sum[c] / (half / 4) / 255.0);
+		}
+
+		private static double bakeAge;
+
+		/// <summary>A bake: once the game has run for a few seconds (the cab's needles have settled) the pack is written; also when the
+		/// game closes before that. It needs no headset.</summary>
+		internal static void BakeTick(double dt, bool closing = false)
+		{
+			if (bakePending == null) return;
+			bakeAge += Math.Min(dt, 0.1);
+			if (!closing && bakeAge < 3.0) return;
+			string note;
 			try
 			{
-				NewRenderer r = Program.Renderer;
-				var train = TrainManager.PlayerTrain;
-				var car = train.Cars[train.DriverCar];
-				VrWalk.Frame(car, out Vector3 centre, out Vector3 dir, out Vector3 up, out Vector3 side);
-				Vector3 eye = r.Camera.AbsolutePosition;
-				// the frame in the model matrices' world (z flipped)
-				double ox = eye.X, oy = eye.Y, oz = -eye.Z;
-				double rx = side.X, ry = side.Y, rz = -side.Z, ux = up.X, uy = up.Y, uz = -up.Z, fx = dir.X, fy = dir.Y, fz = -dir.Z;
-				Matrix4D w2l = new Matrix4D(
-					new Vector4(rx, ux, -fx, 0), new Vector4(ry, uy, -fy, 0), new Vector4(rz, uz, -fz, 0),
-					new Vector4(-(ox * rx + oy * ry + oz * rz), -(ox * ux + oy * uy + oz * uz), ox * fx + oy * fy + oz * fz, 1));
-				int parts = 0, faces = 0;
-				foreach (var b in cabBatches)
-				{
-					if (!meshIndex.TryGetValue(b.Key, out int mi)) continue;
-					foreach (var bl in b.Value)
-					{
-						foreach (ObjectState s in bl.Value)
-						{
-							pack.Cab.Add(new PackObject { Mesh = mi, Matrix = Rows(s.ModelMatrix * w2l), Start = double.MinValue, End = double.MaxValue });
-							parts++;
-						}
-					}
-					faces += b.Key.Faces.Count;
-				}
-				// the eye above Rail 0 at the camera's place
-				PackTrackPoint t = pack.TrackAt(r.CameraTrackFollower.TrackPosition);
-				Vector3 d = eye - new Vector3(t.X, t.Y, t.Z);
-				Vector3 tu = new Vector3(t.UpX, t.UpY, t.UpZ), tf = new Vector3(t.DirX, t.DirY, t.DirZ);
-				Vector3 ts = Vector3.Cross(tu, tf);
-				pack.CabEyeHeight = Vector3.Dot(d, tu);
-				pack.CabEyeSide = Vector3.Dot(d, ts);
-				pack.CabEyeAhead = Vector3.Dot(d, tf);
-				SaveBake(string.Format(CultureInfo.InvariantCulture, "cab: {0} parts on the path, {1} of its faces left out (night textures, cross-fades and the like); eye {2:0.00} m above Rail 0, {3:0.00} m to its right, {4:0.00} m ahead of the camera's track position",
-					parts, facesLeft, pack.CabEyeHeight, pack.CabEyeSide, pack.CabEyeAhead));
+				note = CaptureCab();
+				Weather(bakePending);
 			}
 			catch (Exception ex)
 			{
-				SaveBake("cab not captured: " + ex.Message);
+				note = "cab not captured: " + ex.Message;
 			}
+			SaveBake(note);
 		}
 
 		private static void SaveBake(string note)
@@ -900,9 +1133,11 @@ void main()
 			return along - cz * tan <= r * Math.Sqrt(1 + tan * tan);
 		}
 
-		private static List<FaceState> Filter(List<FaceState> faces)
+		private static readonly List<FaceState>[] keptLists = { new List<FaceState>(), new List<FaceState>(), new List<FaceState>(), new List<FaceState>() };
+
+		private static List<FaceState> Filter(List<FaceState> faces, List<FaceState> kept)
 		{
-			List<FaceState> kept = new List<FaceState>(faces.Count);
+			kept.Clear();
 			foreach (FaceState f in faces)
 			{
 				ObjectState s = f.Object;
@@ -1006,6 +1241,7 @@ void main()
 				{
 					foreach (var bl in b.Value)
 					{
+						if (bl.Value.Count == 0) continue;
 						float blendFactor = 1f / 255f * bl.Key + 1.0f - r.Lighting.OptionLightingResultingAmount;
 						if (blendFactor > 1f) blendFactor = 1f;
 						if (n == matrixLists.Count) matrixLists.Add(new List<Matrix4D>());

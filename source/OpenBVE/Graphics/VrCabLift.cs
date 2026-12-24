@@ -37,6 +37,8 @@ namespace OpenBve.Graphics
 		private const double LampOff = 0.55;
 		/// <summary>How far in front of a lit lamp its glow layer floats (metres), so the two don't fight in the depth test.</summary>
 		private const double GlowLift = 0.0003;
+		/// <summary>Two copies of a painted panel closer than this are one panel (metres).</summary>
+		private const double PaintedLayers = 0.008;
 
 		internal sealed class Lifted
 		{
@@ -58,14 +60,14 @@ namespace OpenBve.Graphics
 		/// <summary>Cab parts' own copies, made before the first cut (see Cut).</summary>
 		private static readonly HashSet<StaticObject> privateCopies = new HashSet<StaticObject>();
 
-		/// <summary>Cuts a button (cap + sleeve) or, with a lit colour, a lamp (one part, unlit and lit states that follow
-		/// vrstate[control]) out of the cab part named by file. Null if there was nothing there.</summary>
-		/// <param name="car">-1: the driver's cab; else that car's body (a part made by Copy, say).</param>
 		/// <summary>A lifted cap's part name: the button's name and its control number, as two panels can have buttons
 		/// of the same name (the R142's two door panels), and buttons find their cap by it.</summary>
 		private static string LiftName(string name, int control) => "vr-lift:" + name + "#" + control.ToString(CultureInfo.InvariantCulture);
 
-		internal static Lifted Cut(TrainBase train, int car, string file, Vector3 at, Vector3 push, double radius, string name, Color24? lit, int control)
+		/// <summary>Cuts a button (cap + sleeve) or, with a lit colour, a lamp (one part, unlit and lit states that follow
+		/// vrstate[control]) out of the cab part named by file (car -1: the driver's cab; else that car's body, a part made by
+		/// Copy, say). Null if there was nothing there.</summary>
+		internal static Lifted Cut(TrainBase train, int car, string file, Vector3 at, Vector3 push, double radius, string name, Color24? lit, int control, bool square = false, Color24? glow = null)
 		{
 			AnimatedObject source = VrCabButtons.FindPart(train, car, file, -1);
 			if (source?.States == null || source.States.Length == 0)
@@ -85,7 +87,7 @@ namespace OpenBve.Graphics
 			if (found.Count == 0)
 			{
 				// Nothing modelled there: a panel painted on a flat wall (the R142A's). Make the cap from the picture.
-				Lifted painted = Paint(source, sourceState, mesh, at, push, radius, lit, control, name);
+				Lifted painted = Paint(source, sourceState, mesh, at, push, radius, lit, control, name, square, glow);
 				if (painted != null)
 				{
 					return painted;
@@ -125,7 +127,7 @@ namespace OpenBve.Graphics
 			}
 			else
 			{
-				result.Cap = Derive(source, new[] { new ObjectState(unlit) { Translation = sourceState.Translation } }, null, LiftName(name, control));
+				result.Cap = ButtonCap(source, sourceState, mesh, cap, glow, push, control, name);
 				if (sleeve.Count > 0)
 				{
 					result.Sleeve = Derive(source, new[] { new ObjectState(Build(mesh, sleeve, null, false, push)) { Translation = sourceState.Translation } }, null, LiftName(name, control) + "/sleeve");
@@ -246,6 +248,174 @@ namespace OpenBve.Graphics
 
 		private const double SashGap = 0.003, SashThick = 0.014;
 
+		/// <summary>A flat bit of a part that shows a photo: from the photo's pixels to places in the part, and to its texture.</summary>
+		private sealed class OnPhoto
+		{
+			internal Triangle Wall;
+			internal Vector3 Normal;
+			private Vector2 ua, ub, uc;
+			private Vector3 pa, e1, e2;
+			private double u0, v0;
+			private double[] size;
+
+			/// <summary>The triangle showing that pixel that scores best (by its normal, length 1, and its area; 0 or less:
+			/// not that one). Null if none.</summary>
+			internal static OnPhoto Find(Mesh mesh, string photo, double[] size, double x, double y, Func<Vector3, double, double> score)
+			{
+				double mu = x / size[0], mv = y / size[1], best = 0.0;
+				OnPhoto found = null;
+				foreach (Triangle t in Collect(mesh, v => true, false))
+				{
+					string path = (mesh.Materials[t.Material].DaytimeTexture?.Origin as OpenBveApi.Textures.PathOrigin)?.Path;
+					if (path == null || !string.Equals(System.IO.Path.GetFileName(path), photo, StringComparison.OrdinalIgnoreCase)) continue;
+					Vector2 a = mesh.Vertices[t.A.Index].TextureCoordinates, b = mesh.Vertices[t.B.Index].TextureCoordinates, c = mesh.Vertices[t.C.Index].TextureCoordinates;
+					Vector3 p = mesh.Vertices[t.A.Index].Coordinates, q = mesh.Vertices[t.B.Index].Coordinates - p, w = mesh.Vertices[t.C.Index].Coordinates - p, n = Vector3.Cross(q, w);
+					double area = n.Norm();
+					if (area < 1e-12) continue;
+					double good = score(n / area, area);
+					if (good <= best) continue;
+					// the picture repeats: which copy of it this triangle shows
+					for (int i = (int)Math.Floor(Math.Min(a.X, Math.Min(b.X, c.X)) - mu); i <= Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) - mu); i++)
+					{
+						for (int j = (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - mv); j <= Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) - mv); j++)
+						{
+							if (!InPicture(a, b, c, mu + i, mv + j, out double s, out double r) || s < -1e-6 || r < -1e-6 || s + r > 1.000001) continue;
+							best = good;
+							found = new OnPhoto { Wall = t, Normal = n / area, ua = a, ub = b, uc = c, pa = p, e1 = q, e2 = w, u0 = i, v0 = j, size = size };
+						}
+					}
+				}
+				return found;
+			}
+
+			internal Vector2 Uv(double x, double y) => new Vector2(x / size[0] + u0, y / size[1] + v0);
+
+			internal Vector3 At(double x, double y)
+			{
+				Vector2 uv = Uv(x, y);
+				InPicture(ua, ub, uc, uv.X, uv.Y, out double s, out double r);
+				return pa + e1 * s + e2 * r;
+			}
+		}
+
+		/// <summary>A reverser's arrow made from the console's photo of it (VrReverser). Its own coordinates: the pivot at 0,
+		/// as it stands in neutral.</summary>
+		internal sealed class Arrow
+		{
+			internal AnimatedObject Part, Cover;
+			/// <summary>Out of the console; where its tip and tail are and where it's pinched; across it.</summary>
+			internal Vector3 Normal, Tip, Tail, Middle, Across;
+			/// <summary>Where the console's label for forward is from the pivot (a direction).</summary>
+			internal Vector3 Forward;
+			/// <summary>One position's turn (radians).</summary>
+			internal double Turn;
+		}
+
+		private const double ArrowBevel = 0.0018, CoverLift = 0.0008;
+
+		/// <summary>Makes a reverser's arrow that turns out of one only painted on a level console: `shape` raised `rise`
+		/// (metres from the pivot, towards the tip and to the right of that, tip first), its top the photo's own arrow
+		/// (`outline`, the same corners), turning about `pivot` with the train's reverser; and a cover over the painted one,
+		/// showing the console `clean` pixels away, with the marks that were under it put back (`mark`, seven numbers each: a copy of
+		/// another, from x, y, half its width and height, to x, y; 1, or -1 to turn it left for right). The rest are pixels of the photo, which is taken
+		/// at an angle and stretched, so the painted outline isn't the arrow's shape. Null if that photo isn't there.</summary>
+		internal static Arrow MakeArrow(TrainBase train, string file, string photo, double[] size, double[] pivot, double[] shape, double[] outline, double[] neutral, double[] forward, double[] cover, double[] clean, double[] mark, double rise)
+		{
+			AnimatedObject source = VrCabButtons.FindPart(train, -1, file, -1);
+			ObjectState sourceState = source?.States != null && source.States.Length > 0 ? source.States[Math.Max(0, Math.Min(source.States.Length - 1, source.CurrentState))] : null;
+			Mesh mesh = sourceState?.Prototype?.Mesh;
+			// (a console top: of the faces with that pixel, the most level)
+			OnPhoto there = mesh?.Faces == null || mesh.Vertices == null ? null : OnPhoto.Find(mesh, photo, size, pivot[0], pivot[1], (normal, area) => Math.Abs(normal.Y) - 0.5);
+			if (there == null || source.RotateXFunction != null || source.RotateYFunction != null || source.RotateZFunction != null)
+			{
+				Program.FileSystem.AppendToLogFile("VR: reverser: " + (mesh == null ? "no cab part " + file : there == null ? photo + " isn't level on " + file + " there" : file + " turns by itself") + "; not made.");
+				return null;
+			}
+			Vector3 n = there.Normal.Y < 0.0 ? -there.Normal : there.Normal, centre = there.At(pivot[0], pivot[1]);
+			Vector3 From(double x, double y) => there.At(x, y) - centre;
+			double Between(Vector3 a, Vector3 b) => Math.Atan2(Vector3.Dot(n, Vector3.Cross(a, b)), Vector3.Dot(a, b));
+			Vector3 rest = Vector3.Normalize(From(neutral[0], neutral[1])), ahead = Vector3.Normalize(From(forward[0], forward[1])), right = Vector3.Cross(n, rest);
+			double turn = Between(rest, ahead);
+			int count = outline.Length / 2;
+			double mx = 0.0, my = 0.0;
+			Vector3 middle = Vector3.Zero;
+			Vector3 Place(int k) => rest * shape[2 * (k % count)] + right * shape[2 * (k % count) + 1];
+			for (int k = 0; k < count; k++) { mx += outline[2 * k] / count; my += outline[2 * k + 1] / count; middle += Place(k) / count; }
+
+			// a corner of the outline, drawn in towards the middle by `inset` of the way, `up` off the console, with the picture
+			// from `shown` of the way in
+			List<VertexTemplate> vertices = new List<VertexTemplate>();
+			List<Triangle> triangles = new List<Triangle>();
+			int Corner(int k, double inset, double up, double shown)
+			{
+				double x = outline[2 * (k % count)], y = outline[2 * (k % count) + 1];
+				Vector3 at = Place(k);
+				vertices.Add(new Vertex(at + (middle - at) * inset + n * up, there.Uv(x + (mx - x) * shown, y + (my - y) * shown)));
+				return vertices.Count - 1;
+			}
+			void Face(Vector3 normal, params int[] v)
+			{
+				for (int k = 1; k + 1 < v.Length; k++)
+				{
+					triangles.Add(new Triangle { A = new MeshFaceVertex(v[0], normal), B = new MeshFaceVertex(v[k], normal), C = new MeshFaceVertex(v[k + 1], normal), Material = 0, Face2 = FaceFlags.Face2Mask });
+				}
+			}
+			const double inTop = 0.14, inEdge = 0.10, inFoot = 0.22;
+			int[] top = new int[count];
+			for (int k = 0; k < count; k++) top[k] = Corner(k, inTop, rise, inTop);
+			Face(n, top);
+			for (int k = 0; k < count; k++)
+			{
+				Vector3 a = Place(k), b = Place(k + 1);
+				Vector3 side = Vector3.Normalize(Vector3.Cross(b - a, n));
+				if (Vector3.Dot(side, a - middle) < 0.0) side = -side;
+				Face(Vector3.Normalize(side + n), Corner(k, inTop, rise, inTop), Corner(k + 1, inTop, rise, inTop), Corner(k + 1, 0.0, rise - ArrowBevel, inEdge), Corner(k, 0.0, rise - ArrowBevel, inEdge));
+				Face(side, Corner(k, 0.0, rise - ArrowBevel, inEdge), Corner(k + 1, 0.0, rise - ArrowBevel, inEdge), Corner(k + 1, 0.0, 0.0, inFoot), Corner(k, 0.0, 0.0, inFoot));
+			}
+			MeshMaterial[] material = { mesh.Materials[there.Wall.Material] };
+			Mesh arrowMesh = new Mesh { Vertices = vertices.ToArray(), Faces = new MeshFace[0], Materials = material };
+			// the console over the painted one
+			List<VertexTemplate> flat = new List<VertexTemplate>();
+			List<Triangle> patch = new List<Triangle>();
+			double cx = 0.0, cy = 0.0;
+			int edge = cover.Length / 2;
+			for (int k = 0; k < edge; k++) { cx += cover[2 * k] / edge; cy += cover[2 * k + 1] / edge; }
+			void Lay(double x, double y) => flat.Add(new Vertex(there.At(x, y) + n * CoverLift, there.Uv(x + clean[0], y + clean[1])));
+			Lay(cx, cy);
+			for (int k = 0; k < edge; k++) Lay(cover[2 * k], cover[2 * k + 1]);
+			for (int k = 0; k < edge; k++) patch.Add(new Triangle { A = new MeshFaceVertex(0, n), B = new MeshFaceVertex(1 + k, n), C = new MeshFaceVertex(1 + (k + 1) % edge, n), Material = 0, Face2 = FaceFlags.Face2Mask });
+			for (int m = 0; m + 7 <= mark.Length; m += 7)
+			{
+				double hw = mark[m + 2], hh = mark[m + 3], turned = mark[m + 6] < 0.0 ? -1.0 : 1.0;
+				int first = flat.Count;
+				foreach (var c in new[] { (-1, -1), (1, -1), (1, 1), (-1, 1) })
+				{
+					flat.Add(new Vertex(there.At(mark[m + 4] + c.Item1 * hw, mark[m + 5] + c.Item2 * hh) + n * (1.4 * CoverLift), there.Uv(mark[m] + turned * c.Item1 * hw, mark[m + 1] + c.Item2 * hh)));
+				}
+				patch.Add(new Triangle { A = new MeshFaceVertex(first, n), B = new MeshFaceVertex(first + 1, n), C = new MeshFaceVertex(first + 2, n), Material = 0, Face2 = FaceFlags.Face2Mask });
+				patch.Add(new Triangle { A = new MeshFaceVertex(first, n), B = new MeshFaceVertex(first + 2, n), C = new MeshFaceVertex(first + 3, n), Material = 0, Face2 = FaceFlags.Face2Mask });
+			}
+			Mesh coverMesh = new Mesh { Vertices = flat.ToArray(), Faces = new MeshFace[0], Materials = material };
+
+			double far = 0.0;
+			for (int k = 1; k < count; k++) far = Math.Max(far, -shape[2 * k]);
+			Vector3 tip = Place(0), tail = rest * -far;
+			AnimatedObject part = Derive(source, new[] { new ObjectState(Build(arrowMesh, triangles, null, false, Vector3.Zero)) { Translation = Matrix4D.CreateTranslation(centre.X, centre.Y, -centre.Z) * sourceState.Translation } }, null, "vr-reverser");
+			// the train's reverser turns it: -1, 0, 1 times one position's turn, the way forward is
+			part.RotateYDirection = turn < 0.0 ? -n : n;
+			part.RotateYFunction = new FunctionScript(Program.CurrentHost, "reverserNotch * " + Math.Abs(turn).ToString("0.0000", CultureInfo.InvariantCulture), true);
+			part.RotateYDamping = new Damping(25.0, 0.8);
+			Arrow made = new Arrow
+			{
+				Part = part,
+				Cover = Derive(source, new[] { new ObjectState(Build(coverMesh, patch, null, false, Vector3.Zero)) { Translation = sourceState.Translation } }, null, "vr-reverser/cover"),
+				Normal = n, Tip = tip + n * (0.6 * rise), Tail = tail + n * (0.6 * rise), Middle = middle + n * (0.7 * rise), Across = right, Forward = ahead, Turn = Math.Abs(turn)
+			};
+			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: made the reverser's arrow from {0}: {1:0} mm long, {2:0} mm high, {3:0} degrees a position, at {4}.",
+				photo, 1000.0 * (tip - tail).Norm(), 1000.0 * rise, Math.Abs(turn) * 180.0 / Math.PI, centre));
+			return made;
+		}
+
 		/// <summary>Makes a sash that can move out of one that's only painted on the cab's wall: a frame 14 mm thick just
 		/// inside the wall, both faces carrying the wall's own picture of it (with the picture's see-through pane, so its
 		/// corners and latches stay), its edges the frame's colours. The places are pixels of the photo (left, top, right,
@@ -262,42 +432,17 @@ namespace OpenBve.Graphics
 				return null;
 			}
 			// the wall triangle the pane's middle is painted on (the biggest, if the photo is used more than once)
-			double mu = 0.5 * (pane[0] + pane[2]) / size[0], mv = 0.5 * (pane[1] + pane[3]) / size[1];
-			double best = 0.0, u0 = 0, v0 = 0;
-			Triangle wall = default(Triangle);
-			foreach (Triangle t in Collect(mesh, v => true, false))
-			{
-				string path = (mesh.Materials[t.Material].DaytimeTexture?.Origin as OpenBveApi.Textures.PathOrigin)?.Path;
-				if (path == null || !string.Equals(System.IO.Path.GetFileName(path), photo, StringComparison.OrdinalIgnoreCase)) continue;
-				Vector2 a = mesh.Vertices[t.A.Index].TextureCoordinates, b = mesh.Vertices[t.B.Index].TextureCoordinates, c = mesh.Vertices[t.C.Index].TextureCoordinates;
-				double area = Vector3.Cross(mesh.Vertices[t.B.Index].Coordinates - mesh.Vertices[t.A.Index].Coordinates, mesh.Vertices[t.C.Index].Coordinates - mesh.Vertices[t.A.Index].Coordinates).Norm();
-				if (area <= best) continue;
-				// the picture repeats: which copy of it this triangle shows
-				for (int i = (int)Math.Floor(Math.Min(a.X, Math.Min(b.X, c.X)) - mu); i <= Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X)) - mu); i++)
-				{
-					for (int j = (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - mv); j <= Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y)) - mv); j++)
-					{
-						if (!InPicture(a, b, c, mu + i, mv + j, out double s, out double r) || s < -1e-6 || r < -1e-6 || s + r > 1.000001) continue;
-						best = area; wall = t; u0 = i; v0 = j;
-					}
-				}
-			}
-			if (best <= 0.0)
+			OnPhoto there = OnPhoto.Find(mesh, photo, size, 0.5 * (pane[0] + pane[2]), 0.5 * (pane[1] + pane[3]), (normal, area) => area);
+			if (there == null)
 			{
 				Program.FileSystem.AppendToLogFile("VR: " + name + ": " + photo + " isn't on " + file + " there; not made.");
 				return null;
 			}
-			Vector2 ua = mesh.Vertices[wall.A.Index].TextureCoordinates, ub = mesh.Vertices[wall.B.Index].TextureCoordinates, uc = mesh.Vertices[wall.C.Index].TextureCoordinates;
-			Vector3 pa = mesh.Vertices[wall.A.Index].Coordinates, e1 = mesh.Vertices[wall.B.Index].Coordinates - pa, e2 = mesh.Vertices[wall.C.Index].Coordinates - pa;
-			Vector2 Uv(double x, double y) => new Vector2(x / size[0] + u0, y / size[1] + v0);
-			Vector3 At(double x, double y)
-			{
-				Vector2 uv = Uv(x, y);
-				InPicture(ua, ub, uc, uv.X, uv.Y, out double s, out double r);
-				return pa + e1 * s + e2 * r;
-			}
-			Vector3 inward = Vector3.Normalize(Vector3.Cross(e1, e2));
-			if (inward.X * pa.X > 0.0) inward = -inward; // towards the car's middle
+			Triangle wall = there.Wall;
+			Vector2 Uv(double x, double y) => there.Uv(x, y);
+			Vector3 At(double x, double y) => there.At(x, y);
+			Vector3 inward = there.Normal;
+			if (inward.X * At(0.5 * (pane[0] + pane[2]), 0.5 * (pane[1] + pane[3])).X > 0.0) inward = -inward; // towards the car's middle
 			double midX = 0.5 * (frame[0] + frame[2]);
 			Vector3 fall = At(midX, frame[3]) - At(midX, frame[1]);
 			if (fall.Y > 0.0)
@@ -534,13 +679,14 @@ namespace OpenBve.Graphics
 		/// A disc of `radius` with that picture (the same texture, the same mapping) is made standing a few millimetres
 		/// proud of the wall, with a short wall of its own round it (the sleeve, which stretches as it goes in); a lamp is the
 		/// disc alone, just proud, lit as Cut lights a lens. The wall's own picture stays where it is behind it.</summary>
-		private static Lifted Paint(AnimatedObject source, ObjectState sourceState, Mesh mesh, Vector3 at, Vector3 push, double radius, Color24? lit, int control, string name)
+		private static Lifted Paint(AnimatedObject source, ObjectState sourceState, Mesh mesh, Vector3 at, Vector3 push, double radius, Color24? lit, int control, string name, bool square, Color24? glow)
 		{
 			List<Triangle> all = Collect(mesh, v => true, false);
 			double best = double.MaxValue;
 			Triangle hit = default(Triangle);
 			Vector3 point = Vector3.Zero;
 			bool any = false;
+			List<(double S, Triangle T, Vector3 P)> met = new List<(double S, Triangle T, Vector3 P)>();
 			foreach (Triangle t in all)
 			{
 				Vector3 a = mesh.Vertices[t.A.Index].Coordinates, b = mesh.Vertices[t.B.Index].Coordinates, c = mesh.Vertices[t.C.Index].Coordinates;
@@ -548,13 +694,26 @@ namespace OpenBve.Graphics
 				double d = Vector3.Dot(n, push);
 				if (Math.Abs(d) < 1e-12) continue;
 				double s = Vector3.Dot(n, a - at) / d;
-				if (Math.Abs(s) > Reach || Math.Abs(s) >= Math.Abs(best)) continue;
+				if (Math.Abs(s) > Reach) continue;
 				Vector3 p = at + push * s;
 				if (!Barycentric(a, b, c, p, out double l1, out double l2, out double l3) || Math.Min(l1, Math.Min(l2, l3)) < -1e-6) continue;
+				met.Add((s, t, p));
+				if (Math.Abs(s) >= Math.Abs(best)) continue;
 				best = s;
 				hit = t;
 				point = p;
 				any = true;
+			}
+			// the same picture drawn twice, one a few millimetres in front of the other (the R142's communications panel):
+			// the front one, or the cap stands behind it (DESIGN §17.43)
+			double nearest = best;
+			int picture = hit.Material;
+			foreach (var m in met)
+			{
+				if (m.S >= best || m.S < nearest - PaintedLayers || mesh.Materials[m.T.Material].DaytimeTexture != mesh.Materials[picture].DaytimeTexture) continue;
+				best = m.S;
+				hit = m.T;
+				point = m.P;
 			}
 			if (!any)
 			{
@@ -574,18 +733,14 @@ namespace OpenBve.Graphics
 			List<VertexTemplate> vertices = new List<VertexTemplate>();
 			Vector3 front = point - push * proud;
 			vertices.Add(new Vertex(front, Uv(point)));
-			for (int k = 0; k < PaintedSides; k++)
+			Vector3 Rim(int k)
 			{
-				double angle = 2.0 * Math.PI * k / PaintedSides;
-				Vector3 onWall = point + radius * (Math.Cos(angle) * e1 + Math.Sin(angle) * e2);
-				vertices.Add(new Vertex(onWall - push * proud, Uv(onWall)));
+				double angle = 2.0 * Math.PI * k / PaintedSides, x = Math.Cos(angle), y = Math.Sin(angle);
+				double r = square ? radius / Math.Max(Math.Abs(x), Math.Abs(y)) : radius; // (every eighth way round is a corner)
+				return point + r * (x * e1 + y * e2);
 			}
-			for (int k = 0; k < PaintedSides; k++)
-			{
-				double angle = 2.0 * Math.PI * k / PaintedSides;
-				Vector3 onWall = point + radius * (Math.Cos(angle) * e1 + Math.Sin(angle) * e2);
-				vertices.Add(new Vertex(onWall, Uv(onWall)));
-			}
+			for (int k = 0; k < PaintedSides; k++) vertices.Add(new Vertex(Rim(k) - push * proud, Uv(Rim(k))));
+			for (int k = 0; k < PaintedSides; k++) vertices.Add(new Vertex(Rim(k), Uv(Rim(k))));
 			Mesh paintedMesh = new Mesh { Vertices = vertices.ToArray(), Faces = new MeshFace[0], Materials = new[] { mesh.Materials[hit.Material] } };
 			Vector3 outward = -push;
 			List<Triangle> cap = new List<Triangle>(), sleeve = new List<Triangle>();
@@ -606,7 +761,7 @@ namespace OpenBve.Graphics
 			}
 			else
 			{
-				result.Cap = Derive(source, new[] { new ObjectState(Build(paintedMesh, cap, null, false, push)) { Translation = sourceState.Translation } }, null, LiftName(name, control));
+				result.Cap = ButtonCap(source, sourceState, paintedMesh, cap, glow, push, control, name);
 				result.Sleeve = Derive(source, new[] { new ObjectState(Build(paintedMesh, sleeve, null, false, push)) { Translation = sourceState.Translation } }, null, LiftName(name, control) + "/sleeve");
 				result.SleeveTriangles = sleeve.Count;
 				result.SleeveDepth = proud;
@@ -614,6 +769,15 @@ namespace OpenBve.Graphics
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: {0}: painted on the wall ({1:0.0} mm from {2}), made a {3} {4:0.0} mm proud of it.",
 				name, Math.Abs(best) * 1000, at, lit != null ? "lens" : "cap", proud * 1000));
 			return result;
+		}
+
+		/// <summary>A button's cap; with a colour, one that lights up in it while vrstate[control] is on (its lamp=).</summary>
+		private static AnimatedObject ButtonCap(AnimatedObject source, ObjectState sourceState, Mesh mesh, List<Triangle> cap, Color24? glow, Vector3 push, int control, string name)
+		{
+			ObjectState dark = new ObjectState(Build(mesh, cap, null, false, push)) { Translation = sourceState.Translation };
+			if (glow == null) return Derive(source, new[] { dark }, null, LiftName(name, control));
+			return Derive(source, new[] { dark, new ObjectState(Build(mesh, cap, glow, true, push, true)) { Translation = sourceState.Translation } },
+				new FunctionScript(Program.CurrentHost, "vrstate[" + control.ToString(CultureInfo.InvariantCulture) + "]", true), LiftName(name, control));
 		}
 
 		private static bool Barycentric(Vector3 a, Vector3 b, Vector3 c, Vector3 p, out double l1, out double l2, out double l3)
@@ -657,7 +821,9 @@ namespace OpenBve.Graphics
 		/// "vr-copy:" + name. Leaves out the flat plate itself: triangles wholly at or behind `plate` along `face` (the
 		/// panel's push direction), which the target part already has. Null if something is missing.</summary>
 		/// <param name="known">Mirrored or not, if already known (another panel copied onto the same part).</param>
-		internal static Copied Copy(TrainBase train, string file, Vector3 min, Vector3 max, Vector3 face, double plate, int car, string onto, string name, bool? known = null)
+		/// <param name="shift">Moved by this (the source's coordinates): the body's cab has it a little elsewhere.</param>
+		/// <param name="only">Only what's drawn with these pictures ("a.png;b.png"); empty: everything in the box.</param>
+		internal static Copied Copy(TrainBase train, string file, Vector3 min, Vector3 max, Vector3 face, double plate, int car, string onto, string name, bool? known = null, Vector3 shift = default(Vector3), string only = null)
 		{
 			AnimatedObject source = VrCabButtons.FindPart(train, -1, file, -1);
 			AnimatedObject target = car >= 0 && car < train.Cars.Length ? VrCabButtons.FindPart(train, car, onto, -1) : null;
@@ -675,7 +841,7 @@ namespace OpenBve.Graphics
 				Vector3 c = mesh.Vertices[v.Index].Coordinates;
 				return c.X >= min.X && c.X <= max.X && c.Y >= min.Y && c.Y <= max.Y && c.Z >= min.Z && c.Z <= max.Z;
 			}
-			List<Triangle> found = Collect(mesh, InBox, false);
+			List<Triangle> found = Collect(mesh, InBox, false, DrawnWith(mesh, only));
 			double Depth(MeshFaceVertex v) => Vector3.Dot(mesh.Vertices[v.Index].Coordinates, face);
 			found.RemoveAll(t => Depth(t.A) >= plate && Depth(t.B) >= plate && Depth(t.C) >= plate);
 			if (found.Count == 0)
@@ -704,6 +870,10 @@ namespace OpenBve.Graphics
 				return null;
 			}
 			StaticObject copy = Build(mesh, found, null, false, Vector3.Zero);
+			if (shift.X != 0.0 || shift.Y != 0.0 || shift.Z != 0.0)
+			{
+				for (int i = 0; i < copy.Mesh.Vertices.Length; i++) copy.Mesh.Vertices[i].Coordinates += shift;
+			}
 			bool mirror = mirrored > straight;
 			if (mirror)
 			{
@@ -714,6 +884,68 @@ namespace OpenBve.Graphics
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: copied {0} ({1} triangle(s) of {2}) onto {3} in car {4}{5}.",
 				name, found.Count, file, onto, car, mirror ? ", mirrored (the car runs reversed)" : ""));
 			return new Copied { Part = part, Mirrored = mirror, Triangles = found.Count };
+		}
+
+		/// <summary>Which of a mesh's materials are drawn with one of these pictures ("a.png;b.png", any folder). Null (any)
+		/// when none are named.</summary>
+		private static Func<ushort, bool> DrawnWith(Mesh mesh, string textures)
+		{
+			if (string.IsNullOrEmpty(textures)) return null;
+			string[] names = textures.Split(';');
+			bool[] uses = new bool[mesh.Materials.Length];
+			for (int i = 0; i < uses.Length; i++)
+			{
+				string path = (mesh.Materials[i].DaytimeTexture?.Origin as OpenBveApi.Textures.PathOrigin)?.Path;
+				uses[i] = path != null && Array.Exists(names, n => string.Equals(System.IO.Path.GetFileName(path), n.Trim(), StringComparison.OrdinalIgnoreCase));
+			}
+			return m => m < uses.Length && uses[m];
+		}
+
+		/// <summary>What Remove took out, for the self-test: the part, where, what with, and how much.</summary>
+		internal sealed class Removal
+		{
+			internal AnimatedObject Part;
+			internal int Car, Triangles;
+			internal Vector3 Min, Max;
+			internal string Textures, Name;
+		}
+
+		internal static readonly List<Removal> Removals = new List<Removal>();
+
+		/// <summary>Takes out of a part (car -1: the driver's cab; else that car's body) everything drawn with `textures`
+		/// lying wholly inside the box min..max (the part's own coordinates; null: anywhere): folded to nothing in memory, so
+		/// it's neither drawn nor in your way (DESIGN §17.42). The number of triangles.</summary>
+		internal static int Remove(TrainBase train, int car, string file, Vector3? min, Vector3? max, string textures, string name)
+		{
+			AnimatedObject source = VrCabButtons.FindPart(train, car, file, -1);
+			ObjectState state = source?.States != null && source.States.Length > 0 ? source.States[Math.Max(0, Math.Min(source.States.Length - 1, source.CurrentState))] : null;
+			if (state?.Prototype?.Mesh?.Faces == null || state.Prototype.Mesh.Vertices == null)
+			{
+				Program.FileSystem.AppendToLogFile("VR: " + name + ": no part " + file + " to take it out of.");
+				return 0;
+			}
+			OwnCopy(source, state);
+			Mesh mesh = state.Prototype.Mesh;
+			Vector3 lo = min ?? new Vector3(double.MinValue, double.MinValue, double.MinValue), hi = max ?? new Vector3(double.MaxValue, double.MaxValue, double.MaxValue);
+			int n = Collect(mesh, v => In(mesh, v, lo, hi), true, DrawnWith(mesh, textures)).Count;
+			if (n > 0) changed[mesh] = state.Prototype.Dynamic;
+			Removals.Add(new Removal { Part = source, Car = car, Triangles = n, Min = lo, Max = hi, Textures = textures, Name = name });
+			Program.FileSystem.AppendToLogFile("VR: " + name + ": " + (n > 0 ? "taken out of " + file + " (" + n + " triangle(s))." : "nothing of " + file + " is drawn with " + textures + " there; nothing taken out."));
+			return n;
+		}
+
+		private static bool In(Mesh mesh, MeshFaceVertex v, Vector3 lo, Vector3 hi)
+		{
+			if (v.Index < 0 || v.Index >= mesh.Vertices.Length) return false;
+			Vector3 c = mesh.Vertices[v.Index].Coordinates;
+			return c.X >= lo.X && c.X <= hi.X && c.Y >= lo.Y && c.Y <= hi.Y && c.Z >= lo.Z && c.Z <= hi.Z;
+		}
+
+		/// <summary>Self-test: how many triangles a removal left behind.</summary>
+		internal static int Left(Removal r)
+		{
+			Mesh mesh = r.Part.States[Math.Max(0, Math.Min(r.Part.States.Length - 1, r.Part.CurrentState))].Prototype.Mesh;
+			return Collect(mesh, v => In(mesh, v, r.Min, r.Max), false, DrawnWith(mesh, r.Textures)).Count;
 		}
 
 		/// <summary>Every triangle of the mesh whose three corners pass `inside`. Triangle lists go one triangle at a time
@@ -858,7 +1090,7 @@ namespace OpenBve.Graphics
 		/// <summary>A new object holding copies of the triangles, one face per material and sidedness. For a lamp (a
 		/// colour given): off, it is drawn darker; on, at full brightness whatever the cab's light, with a glow of that
 		/// colour added on top (a second, additive copy floating just in front, against push).</summary>
-		private static StaticObject Build(Mesh source, List<Triangle> triangles, Color24? lamp, bool on, Vector3 push)
+		private static StaticObject Build(Mesh source, List<Triangle> triangles, Color24? lamp, bool on, Vector3 push, bool even = false)
 		{
 			StaticObject o = new StaticObject(Program.CurrentHost) { Dynamic = true };
 			List<VertexTemplate> vertices = new List<VertexTemplate>(triangles.Count * 3);
@@ -909,6 +1141,13 @@ namespace OpenBve.Graphics
 					MeshMaterial glow = material;
 					glow.Color = lamp.Value;
 					glow.BlendMode = MeshMaterialBlendMode.Additive;
+					if (even)
+					{
+						// a button's cap: light of its own over its picture, however dark that is (the R142's PA)
+						glow.DaytimeTexture = null;
+						glow.NighttimeTexture = null;
+						glow.Color = new Color32((byte)(lamp.Value.R / 2), (byte)(lamp.Value.G / 2), (byte)(lamp.Value.B / 2), 255);
+					}
 					o.Mesh.Materials[materials + m] = glow;
 				}
 				o.Mesh.Materials[m] = material;

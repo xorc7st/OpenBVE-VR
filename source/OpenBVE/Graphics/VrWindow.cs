@@ -45,7 +45,8 @@ namespace OpenBve.Graphics
 			internal Vector3 Handle, Outward;
 			/// <summary>The way it slides (straight down, or along a leaning wall), in the part's coordinates.</summary>
 			internal Vector3 Down = new Vector3(0.0, -1.0, 0.0);
-			/// <summary>The hand holding it, or -1; and where the hand and the sash were when it took hold.</summary>
+			/// <summary>The hand holding it, or -1; and where the hand (in the car's frame, so that a hill doesn't move the sash:
+			/// DESIGN §17.44) and the sash were when it took hold.</summary>
 			internal int Holder = -1;
 			internal Vector3 GrabAt;
 			internal double GrabOpen;
@@ -65,14 +66,14 @@ namespace OpenBve.Graphics
 		internal static VrKey.FakeHand? Fake;
 
 		private const double GrabReach = 0.09, LetGoReach = 0.25, Tick = 0.05;
-		private const double GripOn = 0.6, GripOff = 0.35;
-		private static readonly bool[] gripping = new bool[2];
+		private static readonly VrGrip[] grips = { new VrGrip(), new VrGrip() };
 
 		internal static void Reset()
 		{
 			Windows.Clear();
 			Grabs = 0;
-			gripping[0] = gripping[1] = false;
+			grips[0].Clear();
+			grips[1].Clear();
 		}
 
 		/// <summary>vr.xml &lt;Window&gt;. After &lt;Conductor&gt; (it needs to know the conductor's car).</summary>
@@ -81,6 +82,7 @@ namespace OpenBve.Graphics
 			string file = e.GetAttribute("part");
 			double travel = VrCabKit.Num(e, "travel", 0.6);
 			int control = (int)VrCabKit.Num(e, "control", 30);
+			if (!VrCabKit.InRange(e, control, 3)) return;
 			if (e.HasAttribute("photo"))
 			{
 				ConfigurePhoto(train, e, file, control);
@@ -223,6 +225,11 @@ namespace OpenBve.Graphics
 			VrVariables.State[control] = open;
 			// its top bar's middle, on the inside (the face nearer the car's middle)
 			StaticObject s = part.States[0].Prototype;
+			if (s?.Mesh?.Vertices == null || s.Mesh.Vertices.Length == 0)
+			{
+				Program.FileSystem.AppendToLogFile("VR: the " + name + " has no model; left out.");
+				return;
+			}
 			Vector3 lo = s.Mesh.Vertices[0].Coordinates, hi = lo;
 			foreach (VertexTemplate v in s.Mesh.Vertices)
 			{
@@ -268,7 +275,7 @@ namespace OpenBve.Graphics
 		/// <summary>Self-test: the fake hand is given in this car's frame (it rides with the train), or the world if -1.</summary>
 		internal static int FakeCar = -1;
 
-		internal static void Update(VrInput input, VrHands.GripToWorld gripToWorld)
+		internal static void Update(VrInput input, VrHands.GripToWorld gripToWorld, double dt = 0.0)
 		{
 			TrainBase train = TrainManager.PlayerTrain;
 			if (Windows.Count == 0 || train == null) return;
@@ -287,33 +294,40 @@ namespace OpenBve.Graphics
 				else
 				{
 					VrHandState s = input != null && input.Ready ? input.Hand(h) : default(VrHandState);
-					if (!s.PoseValid || gripToWorld == null) { gripping[h] = false; continue; }
+					if (!s.PoseValid || gripToWorld == null) { grips[h].Clear(); continue; }
 					gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out hold[h], out _, out _, out Vector3 gz);
 					hold[h] -= gz * VrKey.HandReach;
 					grip = s.Grip;
 				}
 				valid[h] = true;
-				bool was = gripping[h];
-				gripping[h] = was ? grip > GripOff : grip > GripOn;
-				rising[h] = gripping[h] && !was;
+				grips[h].Update(grip, Fake != null ? 1.0 : dt);
+				rising[h] = grips[h].Rising;
 			}
 			foreach (Window w in Windows)
 			{
+				int at = w.Car < 0 ? train.DriverCar : w.Car;
+				if (at >= train.Cars.Length)
+				{
+					w.Holder = -1; // that car isn't in your train any more (uncoupled): it stopped the game
+					continue;
+				}
+				global::TrainManager.Car.CarBase car = train.Cars[at];
 				if (!Where(train, w, out Vector3 handle, out Vector3 down, out _)) continue;
 				int h = w.Holder;
 				if (h >= 0)
 				{
 					// where the hand wants it, and how far the hand has strayed from the sash (sideways, or past an end)
-					double want = w.GrabOpen + Vector3.Dot(hold[h] - w.GrabAt, down);
+					double want = w.GrabOpen + Vector3.Dot(hold[h] - VrWalk.FromCar(car, w.GrabAt), down);
 					double open = Math.Max(0.0, Math.Min(w.Travel, want));
 					Vector3 off = hold[h] - handle;
 					Vector3 across = off - down * Vector3.Dot(off, down);
-					if (!valid[h] || !gripping[h] || across.Norm() > LetGoReach || Math.Abs(want - open) > LetGoReach)
+					if (!valid[h] || !grips[h].Closed || across.Norm() > LetGoReach || Math.Abs(want - open) > LetGoReach)
 					{
 						w.Holder = -1;
 						Log(w.Name + " let go, " + (w.Open * 100).ToString("0", CultureInfo.InvariantCulture) + " cm down.");
 						continue;
 					}
+					if (grips[h].Opening) continue; // (the fingers are letting go)
 					int tick = (int)Math.Floor(open / Tick);
 					bool end = (open <= 0.0 || open >= w.Travel) && open != w.Open;
 					if (end) input?.Vibrate(h, 0.7f, 0.025);
@@ -326,9 +340,9 @@ namespace OpenBve.Graphics
 				for (int g = 0; g < 2; g++)
 				{
 					if (!valid[g] || !rising[g] || (hold[g] - handle).Norm() > GrabReach) continue;
-					if (Windows.Exists(o => o.Holder == g)) continue;
+					if (VrGrip.Busy(g)) continue;
 					w.Holder = g;
-					w.GrabAt = hold[g];
+					w.GrabAt = VrWalk.ToCar(car, hold[g]);
 					w.GrabOpen = w.Open;
 					w.LastTick = (int)Math.Floor(w.Open / Tick);
 					Grabs++;

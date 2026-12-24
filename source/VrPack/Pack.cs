@@ -161,7 +161,24 @@ namespace OpenBveVr.Pack
 		public float FogStart, FogEnd = 1000f, FogDensity;
 		public float[] FogColor = { 0.5f, 0.5f, 0.5f };
 
+		/// <summary>Writes the pack: beside the old one first, which goes only when the new one is whole.</summary>
 		public void Save(string file)
+		{
+			string part = file + ".part";
+			try
+			{
+				Write(part);
+				if (File.Exists(file)) File.Delete(file);
+				File.Move(part, file);
+			}
+			catch
+			{
+				try { File.Delete(part); } catch { }
+				throw;
+			}
+		}
+
+		private void Write(string file)
 		{
 			using (FileStream fs = File.Create(file))
 			{

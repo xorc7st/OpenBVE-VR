@@ -2,6 +2,8 @@
 // Each command gets its own entry in OpenBVE's control list, pressed and released like a key, so the
 // train, its safety systems and its plugin see exactly what they would see from the keyboard.
 using OpenBveApi.Interface;
+using OpenBveVr;
+using TrainManager.Trains;
 
 namespace OpenBve.Graphics
 {
@@ -26,6 +28,37 @@ namespace OpenBve.Graphics
 			}
 			Interface.CurrentControls[i].AnalogState = down ? 1.0 : 0.0;
 			Interface.CurrentControls[i].DigitalState = down ? DigitalControlState.Pressed : DigitalControlState.Released;
+		}
+
+		/// <summary>What a hand did isn't allowed now: a long low buzz in it (a working button clicks), and why, in the headset
+		/// and the log (DESIGN §17.44).</summary>
+		internal static void Refused(VrInput input, int hand, string why)
+		{
+			if (hand >= 0) input?.Vibrate(hand, 1.0f, 0.18, 60f);
+			VrNotice.Show(why);
+		}
+
+		/// <summary>What the hands hold in or pull lets go at once: the pause panel is coming up, and with the game stopped
+		/// nothing else would stop a horn or shut the PA (DESIGN §17.44). The cab's handles stay in the hand: VrCabHandle
+		/// looks again when the game goes on.</summary>
+		internal static void HandsOff(TrainBase train)
+		{
+			VrCabButtons.ReleaseAll(); // (the PA and the buzzers too)
+			VrCord.ReleaseAll();
+			VrWindow.ReleaseAll();
+			VrKey.HandsOff();
+			ReleaseAll();
+			if (train == null) return;
+			// the paused game doesn't look at a key let go, so its horns are stopped here
+			Horn[] horns = train.Cars[train.DriverCar].Horns;
+			for (int i = 0; i < Interface.CurrentControls.Length; i++)
+			{
+				if (Interface.CurrentControls[i].Method != ControlMethod.Touch || Interface.CurrentControls[i].Option != VrOption || Interface.CurrentControls[i].DigitalState != DigitalControlState.Released) continue;
+				int horn = Interface.CurrentControls[i].Command == Translations.Command.HornPrimary ? 0 : Interface.CurrentControls[i].Command == Translations.Command.HornSecondary ? 1 : -1;
+				if (horn < 0 || horn >= horns.Length || horns[horn] == null) continue;
+				if (Program.Sounds.IsPlaying(horns[horn].Source)) horns[horn].Stop();
+				Interface.CurrentControls[i].DigitalState = DigitalControlState.ReleasedAcknowledged;
+			}
 		}
 
 		/// <summary>Lets go of every VR command (leaving the cab, pausing).</summary>

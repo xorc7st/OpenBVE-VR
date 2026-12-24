@@ -17,6 +17,8 @@ headset: Meta Quest and Rift, Valve Index, HTC Vive, Windows Mixed Reality and R
   point at the zebra boards.
 - **Driver + AI conductor.** You drive; an AI conductor opens and closes the doors at each stop and buzzes you twice
   when the train is ready. Buzz back twice on the cab's BUZZER, then go.
+- **Talk to your passengers.** Hold the cab's PA button in and speak: your own voice comes out of the ceiling speakers
+  of every car. The microphone is on only while you hold it.
 - **A start menu inside the headset** to pick the train, the route and driver, driver + AI conductor, or conductor.
 - **The headset's own frame rate** (72 fps on a Quest 2), on a mid-range PC (RTX 3060 Ti).
 
@@ -56,9 +58,20 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 | `VrAiConductor.cs` | Driver + AI conductor: the AI works the doors at stations and gives you the ready signal |
 | `VrWalk.cs`, `VrOneBody.cs` | Walking through the train with walls; the cab and car body made one space (no z-fighting) |
 | `VrCord.cs` | The R32's pull-cord horn |
-| `VrRouteFile.cs`, `VrRouteButtons.cs`, `VrReachBoard.cs` | A route's own VR file (`<route>.vr.xml`, see [docs/route-vr-xml.md](docs/route-vr-xml.md)): named points, conductor's boards, stations without monitors, and punch boxes whose buttons set the points; the yellow reach board in every cab for the boxes an arm can't reach |
-| `VrMenu.cs` | The start menu in the headset |
-| `VrSelfTest.cs` | An automatic test that plays the train on the desktop with fake hands (`/vrselftest=1`) |
+| `VrIntercom.cs` | The PA and the crew's intercom: your microphone out of the train's speakers while a button is held in |
+| `VrReverser.cs` | The newer trains' reverser arrow, made from their own console photo so it stands up and turns by hand |
+| `VrRouteFile.cs`, `VrRouteButtons.cs` | A route's own VR file (`<route>.vr.xml`, see [docs/route-vr-xml.md](docs/route-vr-xml.md)): named points, conductor's boards, stations without monitors, and punch boxes whose buttons set the points |
+| `VrMenu.cs`, `VrSettings.cs`, `VrComfort.cs` | The start menu in the headset, its Settings page and the pause panel; sticks swapped, seat height, dark edges while you move |
+| `VrKeySwitch.cs`, `VrCarDoors.cs` | A modelled key switch on every keyhole; cars whose doors the train's files leave standing still borrow the movement of its others |
+| `VrPlatformMonitor.cs` | Platform camera monitors at every station (OPTO), with live pictures |
+| `VrGrip.cs`, `VrNotice.cs` | One rule for what a closing hand takes; a line of text in the headset that says why something was refused |
+| `VrFlatCab.cs` | Trains whose cab is only a flat picture: it hangs still, in the cab, at the right place |
+| `VrPreload.cs`, `VrGuard.cs` | Every picture on the graphics card before the start; memory that runs out, or a crash in a driver, ends at the start menu with the reason |
+| `VrTexArray.cs`, `OpenBveApi/Textures/VrSoftMap.cs` | "Faster drawing"; where a picture is really see-through, so that most of a train is drawn once and not twice |
+| `VrCarCut.cs` | The route's rain and beams of light stay out of the car you're in |
+| `VrSelfTest.cs`, `VrSelfTestMore.cs`, `VrSelfTestFixes.cs` | An automatic test that plays the train on the desktop with fake hands (`/vrselftest=1`) |
+| `VrStress.cs`, `VrStressBasics.cs`, `vr-dev/pretend-headset/` | A stress test, played on a stand-in for the headset's software (`vr-dev/tools/stress.sh`) |
+| `source/VrPack/`, `quest/` | The start of a standalone Quest app and the route packs it draws; it builds, but hasn't run on a headset yet |
 | `OpenBveApi/FunctionScripts/VrVariables.cs` | Animation variables so VR buttons, levers and doors move a train's models |
 | `RouteManager2/ConductorBoard.cs` | The zebra boards a route places |
 | `RouteManager2/VrPlacedObject.cs` | Where the route put the models its VR file names (punch boxes, boards) |
@@ -71,10 +84,17 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 | Start-up | `OpenBVE/System/Program.cs`, `Program/CommandLine.cs` | `/vr`, `/vrrole`, `/vrselftest`, `/vrmenu`, `/vrmenupreview`, `/vrgraphics`, `/vrmsaa`, `/vrmirror`, `/vrstats`; the headset menu instead of the desktop one |
 | Main loop | `OpenBVE/System/GameWindow.cs` | Hands each frame to the VR renderer; start menu and loading bar in the headset; frame timing |
 | Rendering | `OpenBVE/Graphics/NewRenderer.cs` | The cab shares the scenery's depth instead of being an overlay; per-eye view; hands drawn |
-| | `LibRender2/BaseRenderer.cs` | Reversed float depth, so distant scenery doesn't flicker |
-| | `LibRender2/Shaders/Shader.cs` | Skips sending uniforms that haven't changed |
-| | `LibRender2/Textures/TextureManager.cs` | Mipmaps and anisotropic filtering in VR (sharper TOD text) |
-| | `LibRender2/Objects/ObjectLibrary.cs` | Hides many objects in one pass |
+| | `LibRender2/BaseRenderer.cs` | Reversed float depth, so distant scenery doesn't flicker; each shape sent to the graphics card once, not once for every place it stands |
+| | `LibRender2/Shaders/Shader.cs`, `assets/Shaders/default.frag` | Skips sending uniforms that haven't changed; the box the route's rain is kept out of |
+| | `LibRender2/Textures/TextureManager.cs` | Mipmaps and anisotropic filtering in VR (sharper TOD text); every picture loaded in advance |
+| | `OpenBveApi/Textures/Textures*.cs` | A picture's decoded copy is let go once it's on the graphics card, and read from its file again if needed |
+| | `LibRender2/Objects/ObjectLibrary.cs` | Hides many objects in one pass; parts that show nothing half see-through are drawn once |
+| | `Plugins/Texture.BmpGifJpegPngTiff/Plugin.cs` | JPEGs that start with a colour profile load too |
+| Sound | `OpenBVE/Audio/Sounds.cs`, `Sounds.Update.cs` | Sounds stand still while the game is paused; heard from your head as it's turned |
+| Stations and jumps | `TrainManager/Train/TrainBase.TrainMovement.cs`, `Station.cs`, `RouteManager2/Stations/RouteStation.cs`, `Route.CsvRw/CsvRwRouteParser.ApplyRouteData.cs` | Stations work from a branch track; a jump puts the train, the points and the sky on the right track |
+| Other trains | `TrainManager/Train/TrainBase.Physics.cs` | A train that follows yours no longer starts inside it |
+| Train plugins | `TrainManager/SafetySystems/Plugin/NetPlugin.cs`, `ProxyPlugin.cs` | An error over a key or the horn, or a helper program that has died, no longer ends the game |
+| Crashes | `OpenBVE/System/Functions/CrashHandler.cs` | The report is written first; in the headset, back to the start menu |
 | Trains | `TrainManager/Car/CarBase.cs` | Every car's body shows around the cab; far cars drop their small parts; each car follows its own doors; partial close |
 | AI | `OpenBVE/Game/AI/AI.SimpleHuman.cs` | In conductor mode the AI leaves the doors to you and waits for your signal (or 6 s) |
 | Animation | `FunctionScripts.cs`, `OpenBveApi/FunctionScripts/FunctionScript.cs`, `Instructions.cs` | VR variables for animated objects; per-car doors |
@@ -96,7 +116,7 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 | `assets/VrKit/<train>/vr.xml` | Per-train VR kits (R142, R142A ×2, R211A, R32 ×3, R62a): handles, buttons, lamps, door panels, key, windows, conductor's panel, TOD |
 | `assets/VrKit/Common/` | The door key model, pushable light buttons, click sounds (all made for this project) |
 | `assets/VrHands/` | The hand model (WebXR generic hand, MIT) |
-| `vr-dev/tools/` | Blender and Python tools: the key, click sounds, `panel_from_photo` (turns a panel picture into a clickable 3D panel) |
+| `vr-dev/tools/` | The test scripts; Blender and Python tools: the key, click sounds, `panel_from_photo` (turns a panel picture into a clickable 3D panel) |
 | `.claude/skills/panel-from-photo/` | The same panel tool as a skill for coding agents |
 
 No train files are changed, and none are included.

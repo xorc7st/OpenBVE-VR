@@ -398,6 +398,7 @@ namespace OpenBve {
 
 		public override bool LoadObject(string path, System.Text.Encoding Encoding, out UnifiedObject Object)
 		{
+			Graphics.VrMenu.StillLoading(); // OpenBVE VR: a train's kit can load thousands of parts: the headset's loading page goes on
 			if (base.LoadObject(path, Encoding, out Object))
 			{
 				return true;

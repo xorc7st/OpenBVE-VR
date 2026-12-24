@@ -28,9 +28,13 @@ Every placed element uses the same attributes. They mean what `Track.FreeObj` me
 
 Numbers are written with a `.` decimal point, whatever the computer's language.
 
+There is one difference from `Track.FreeObj`, on a route with `Track.Height`: OpenBVE puts a model placed on the ground
+(`Track.FreeObj -1;...`) that height lower than its numbers say. Here `y` always counts from the rail's top, so give
+such a thing its `object` too: a reader finds the model at either height, and takes the place where it really stands.
+
 An element may also give `object`: the file name of the model the route places there with `Track.FreeObj`, as the
 route's `Structure.FreeObj` line names it (relative to the Object folder). A reader may use the real placement of that
-free object (the one with that file nearest the given place, within 5 m) instead of working the place out again, so
+free object (the one with that file nearest the given place, within 5 m, lowered by `Track.Height` or not) instead of working the place out again, so
 the VR parts line up exactly with the model on curves. OpenBVE VR compares names in lower case, with `/` read as `\`
 and a leading `\` dropped, against the end of the full path.
 
@@ -88,7 +92,7 @@ OpenBVE can't load a route that has both switches and `Track.Turn`, so RouteBuil
 
 A conductor's indication board: its middle, and `yaw` the way its face looks (180 faces a train coming up the line).
 The middle is always taken from `position`, `x` and `y` (a model's origin is seldom its middle); `object` only helps a
-reader turn it the way the model is turned. A reader adds these to the boards it finds by file name (`conductorsboard`, `zebra`), and drops any found by name within
+reader turn it the way the model is turned, and lower it with a model that stands on the ground (above). A reader adds these to the boards it finds by file name (`conductorsboard`, `zebra`), and drops any found by name within
 2 m of one listed here, so a board is never counted twice.
 
 ### `Station`
@@ -139,21 +143,8 @@ A reader ignores an element it doesn't know inside a button, so later versions c
 
 ## Reaching
 
-A punch box beside the line may be further from the cab window than an arm reaches. OpenBVE VR gives every cab a
-**yellow reach board**: grab it and its far end presses route buttons as a fingertip does. RouteBuilder Studio's VR
-check says which buttons a driver can reach by hand from the cab window, which need the board, and which neither
-reaches.
-
-Used for that check, in metres:
-- an arm reaches **0.75 m** past the window opening;
-- the board adds **0.8 m** more. It is 1.0 m long, its far end 0.9 m past the fist, and the fist is about 0.1 m short
-  of where a fingertip would be.
-
-Where the board hangs in a cab can be set in the train's VR kit (`vr.xml`):
-`<ReachBoard position="x,y,z" yaw="deg" conductor="x,y,z" conductoryaw="deg" />`, the handle's place in the driver's car
-and in the conductor's car (the car's frame, as the kit's other places), the board hanging down from it flat against a
-side wall, `yaw` turning it about the car's up. Without it, it hangs under the driver's side window just behind the
-driver, and under the conductor's panel.
+Route buttons are pressed by a fingertip from the cab window, so put a punch box within an arm's reach of it: an arm
+reaches **0.75 m** past the window opening, a little more leaning out.
 
 ## Version history
 

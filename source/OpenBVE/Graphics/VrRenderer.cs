@@ -4,6 +4,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime;
+using System.Runtime.InteropServices;
 using LibRender2;
 using LibRender2.Cameras;
 using LibRender2.Viewports;
@@ -43,10 +44,16 @@ namespace OpenBve.Graphics
 		private static bool menuWasDown;
 
 		/// <summary>True while the headset is driving the camera.</summary>
-		internal static bool HeadTracked => session != null && session.IsRunning;
+		internal static bool HeadTracked => session != null && session.IsRunning || VrSelfTest.AsInHeadset;
+
+		/// <summary>VR was asked for, but the game goes on without a headset (there was none, it went away, or it's off and you
+		/// play on at the desktop): nobody is there to be the conductor (DESIGN §17.44).</summary>
+		internal static bool Alone => Requested && startTried && (session == null || pausedOff && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal);
 
 		// Head position and turn that count as "sitting in the driver's seat".
 		private static bool haveReference;
+		/// <summary>The view was just put somewhere, and is re-centred there before this frame is drawn.</summary>
+		internal static bool Recentring => !haveReference;
 		private static double refX, refY, refZ, refYaw;
 
 		// Frame statistics
@@ -203,8 +210,12 @@ namespace OpenBve.Graphics
 		/// <returns>False when the caller should draw the normal desktop frame instead.</returns>
 		internal static bool TryRenderFrame(double timeElapsed, double realTimeElapsed)
 		{
+			// a stall (loading, a breakpoint) isn't something a hand, a stick or a timer should do in one step
+			realTimeElapsed = Math.Min(realTimeElapsed, LongestStep);
+			Heard = false;
 			// The train's bodies show with the cab only while the headset draws the cab view (set again below).
 			global::TrainManager.Car.CarBase.VrTrainVisible = false;
+			OpenBveApi.Objects.AnimatedObject.VrFixedOverlay = false;
 			if (!Requested)
 			{
 				return false;
@@ -216,6 +227,15 @@ namespace OpenBve.Graphics
 			}
 			if (session == null)
 			{
+				TryAgain();
+			}
+			if (VrStress.What != null)
+			{
+				VrStress.Frame(); // the stress test's made-up head and hands for this frame (DESIGN §17.44)
+			}
+			if (session == null)
+			{
+				CrewOnly(realTimeElapsed);
 				return false;
 			}
 			if (VrMenu.Used)
@@ -225,7 +245,20 @@ namespace OpenBve.Graphics
 			session.PollEvents();
 			if (session.Ended)
 			{
-				Stop("the headset ended the VR session");
+				lookAgain = session.Lost;
+				LetGo();
+				Stop(lookAgain ? "the headset went away" : "quit from the headset's own menu");
+				if (!lookAgain)
+				{
+					MainLoop.Quit = QuitMode.QuitProgram; // the player closed the game there, as with the pause panel's Quit
+					return false;
+				}
+				// nobody can see the track now, so the game waits; the Pause key plays on without the headset (the window says so)
+				if (!VrMenu.InGameOpen && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal) VrMenu.OpenInGame(null);
+				nextLook = statsClock.Elapsed.TotalSeconds + LookEvery;
+				playedOn = false;
+				pausedOff = true; // (played on without it, a headset that's found again but lies on the table doesn't stop the game once more)
+				Log("VR: looking for the headset every " + LookEvery.ToString("0", CultureInfo.InvariantCulture) + " s; the game waits, and goes back into it when it's there (the Pause key plays on without it, looking once a minute).");
 				return false;
 			}
 			if (session.IsRunning != wasRunning)
@@ -234,22 +267,240 @@ namespace OpenBve.Graphics
 			}
 			if (!session.IsRunning)
 			{
+				NotShown(realTimeElapsed);
+				CrewOnly(realTimeElapsed);
 				return false;
 			}
 			if (frameStart != 0)
 			{
 				frameParts[PartBefore] = MsSince(frameStart) - frameParts[PartWorld] - frameParts[PartTrain];
 			}
+			SettleSky(TrainManager.PlayerTrain);
 			bool shouldRender = session.BeginFrame();
 			frameParts[PartWait] = session.WaitMs;
 			if (!shouldRender)
 			{
-				// The headset is not showing us right now (menu open, headset off): submit nothing.
+				// The headset is not showing us right now (menu open, headset off): submit nothing. The hands are gone too
+				// (VrInput), so what they held and pressed is let go.
 				session.EndFrame(false);
+				NotShown(realTimeElapsed);
+				if (haveReference && !VrMenu.InGameOpen)
+				{
+					FrameBase(Program.Renderer.Camera);
+					WorkCab(realTimeElapsed);
+				}
+				else CrewOnly(realTimeElapsed);
 				return false;
 			}
+			try
+			{
+				DrawFrame(timeElapsed, realTimeElapsed);
+				badFrames = 0;
+			}
+			catch (Exception ex) when (++badFrames < MostBadFrames)
+			{
+				// one frame that goes wrong isn't worth the whole trip: it's dropped, and the log says why
+				if (badFrames == 1 && statsClock.Elapsed.TotalSeconds - badLogged > 5.0)
+				{
+					badLogged = statsClock.Elapsed.TotalSeconds;
+					Log("VR: a frame was dropped after an error: " + ex);
+				}
+				DroppedFrames++;
+				session?.DropFrame();
+			}
+			return true;
+		}
 
+		private static int skyJumps = -1, skyFrames;
+
+		/// <summary>At the start and after a jump the sky of that place is there at once. The game fades to it for most of a
+		/// second, and in a tunnel that was a second of blue sky all round (DESIGN §17.44).</summary>
+		internal static void SettleSky(global::TrainManager.Trains.TrainBase train)
+		{
+			if (train == null) return;
+			if (train.VrJumps != skyJumps)
+			{
+				skyJumps = train.VrJumps;
+				skyFrames = 5; // the view gets there, and passes the change of sky, in the next frame or two
+			}
+			if (skyFrames == 0) return;
+			skyFrames--;
+			if (Program.CurrentRoute.TargetBackground == null || Program.CurrentRoute.TargetBackground == Program.CurrentRoute.CurrentBackground) return;
+			Program.CurrentRoute.CurrentBackground = Program.CurrentRoute.TargetBackground;
+			Program.CurrentRoute.TargetBackground = null;
+		}
+
+		/// <summary>Frames in a row that went wrong; so many (about 3 s) and the error stops the game after all, with
+		/// OpenBVE's crash report.</summary>
+		private static int badFrames;
+		private const int MostBadFrames = 200;
+		/// <summary>The longest time one frame counts for (seconds).</summary>
+		private const double LongestStep = 0.25;
+		private static double badLogged = -10.0;
+		/// <summary>Frames dropped after an error, this run (the stress test).</summary>
+		internal static int DroppedFrames;
+
+		// the headset went away (a cable, Quest Link): it's looked for this often (seconds); seldom once you play on at the
+		// desktop, as each look holds the picture up
+		private const double LookEvery = 5.0, LookWhilePlaying = 60.0;
+		private static bool lookAgain, playedOn;
+
+		/// <summary>What the desktop window says under "Pause" while the headset is gone or off (empty otherwise).</summary>
+		internal static string GoneText => lookAgain && session == null ? "The headset is gone. The game looks for it, and goes back into it when it's there.  Pause key: play on without it." :
+			pausedOff && session != null ? "The headset is off. The game waits for you to put it back on.  Pause key: play on without it." : "";
+		private static double nextLook;
+		/// <summary>Look for the headset now (the stress test: it doesn't wait a minute).</summary>
+		internal static void LookNow() => nextLook = 0.0;
+
+		// the headset off your head: the game waits
+		private const double OffFor = 3.0;
+		private static bool shown, pausedOff;
+		private static double offFor;
+
+		/// <summary>The headset shows nothing: it's off your head, or asleep. After a moment the game pauses (nobody sees the
+		/// track, and the train ran on). The desktop's Pause key plays on without it, and it isn't paused for this again until the
+		/// headset has been back (DESIGN §17.44).</summary>
+		private static void NotShown(double realTimeElapsed)
+		{
+			if (!shown) return; // (not on yet since the game started)
+			if (Program.Renderer.CurrentInterface != LibRender2.Screens.InterfaceType.Normal)
+			{
+				pausedOff = true;
+				return;
+			}
+			if (pausedOff)
+			{
+				VrMenu.InGameUpdate(); // un-paused at the desktop: the panel goes too
+				return;
+			}
+			if ((offFor += Math.Min(realTimeElapsed, LongestStep)) < OffFor) return;
+			pausedOff = true;
+			VrMenu.OpenInGame(session);
+			Log("VR: the headset is off: the game waits (the Pause key plays on without it).");
+		}
+
+		/// <summary>The headset shows nothing and the game plays on at the desktop: what needs no hands goes on, the doors told to
+		/// shut after their chime, and the game's own conductor (who had the doors, and never opened them; DESIGN §17.44).</summary>
+		private static void CrewOnly(double realTimeElapsed)
+		{
+			if (Program.Renderer.CurrentInterface != LibRender2.Screens.InterfaceType.Normal || TrainManager.PlayerTrain == null) return;
+			VrDoorPanel.Update(TrainManager.PlayerTrain, realTimeElapsed);
+			VrAiConductor.Update(TrainManager.PlayerTrain, realTimeElapsed);
+		}
+
+		/// <summary>After the headset went away: now and then, see if it's back, and start a new session.</summary>
+		private static void TryAgain()
+		{
+			if (!lookAgain) return;
+			bool playing = Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal;
+			if (playing != playedOn)
+			{
+				playedOn = playing;
+				nextLook = statsClock.Elapsed.TotalSeconds + (playing ? LookWhilePlaying : 0.0); // paused again: it may well be back
+			}
+			if (statsClock.Elapsed.TotalSeconds < nextLook)
+			{
+				return;
+			}
+			Start(true);
+			nextLook = statsClock.Elapsed.TotalSeconds + (playing ? LookWhilePlaying : LookEvery);
+			if (session != null)
+			{
+				lookAgain = false;
+				Log("VR: the headset is back.");
+				if (VrMenu.InGameOpen) VrMenu.NewSession(session);
+			}
+		}
+
+		/// <summary>The start menu's headset went away by itself: looks for it until it's back (null: `closed` said so first).</summary>
+		internal static VrSession FindAgain(Func<bool> closed)
+		{
+			Stop("the headset went away");
+			Log("VR: looking for the headset every " + LookEvery.ToString("0", CultureInfo.InvariantCulture) + " s; the start menu goes back into it when it's there.");
+			while (session == null)
+			{
+				for (double until = statsClock.Elapsed.TotalSeconds + LookEvery; statsClock.Elapsed.TotalSeconds < until;)
+				{
+					if (closed()) return null;
+					System.Threading.Thread.Sleep(20);
+				}
+				Start(true);
+			}
+			Log("VR: the headset is back.");
+			return session;
+		}
+
+		/// <summary>The headset stops showing the game: there are no hands any more, so what they held and pressed is let go.</summary>
+		internal static void LetGo()
+		{
+			if (haveReference && !VrMenu.InGameOpen && session?.Input != null)
+			{
+				session.Input.Clear();
+				FrameBase(Program.Renderer.Camera);
+				WorkCab(0.0);
+			}
+			VrCord.ReleaseAll(); // (no time goes by here for a pulled cord to spring back: its horn went on)
+			VrIntercom.Close(); // (nobody is there to see a talk button let go: the train went on hearing the room)
+		}
+
+		/// <summary>The driver's eye point this frame, before the head's own movement: the base for the head and hands.</summary>
+		private static void FrameBase(CameraProperties camera)
+		{
+			frameBasePosition = camera.AbsolutePosition;
+			frameBaseDirection = camera.AbsoluteDirection;
+			frameBaseUp = camera.AbsoluteUp;
+			frameBaseSide = camera.AbsoluteSide;
+		}
+
+		/// <summary>The hands in the cab: posed once per frame from the controllers (each eye's cab pass draws them), and
+		/// everything they hold, press and turn.</summary>
+		private static void WorkCab(double realTimeElapsed)
+		{
+			CameraProperties camera = Program.Renderer.Camera;
+			Vector3 headUp = frameBaseUp;
+			VrCabHandle.Update(session.Input, gripToWorld, PlayerScale, InCab(), realTimeElapsed);
+			VrHands.Update(session.Input, realTimeElapsed, gripToWorld, headUp, frameBaseDirection, PlayerScale);
+			VrCabTouch.Update(session.Input, PlayerScale, InCab(), realTimeElapsed);
+			VrCabButtons.Update(session.Input, InCab(), realTimeElapsed);
+			// Cab side windows pulled down by hand, and pointing at the conductor's board (step 10b).
+			VrWindow.Update(session.Input, gripToWorld, realTimeElapsed);
+			VrCord.Update(session.Input, gripToWorld, realTimeElapsed); // pull cords (step 12)
+			HeadInWorld(out Vector3 eyeNow, out _, out _);
+			VrZebra.Update(session.Input, eyeNow, realTimeElapsed);
+			// the route's punch boxes, pressed by a fingertip (DESIGN §17.33)
+			VrRouteButtons.Update(session.Input, eyeNow, realTimeElapsed);
+			// the crew's clocks stop with the game's (paused from the keyboard, or its Esc menu)
+			double crewTime = Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal ? realTimeElapsed : 0.0;
+			if (crewTime > 0.0) VrAiConductor.Update(TrainManager.PlayerTrain, crewTime); // driver + AI conductor: the doors and the ready signal
+			if (VrConductor.Active)
+			{
+				// Conductor mode (step 10b): the key on the belt or in the lock, the buzzer signals, and the view to the post
+				// when asked (at the start, and the left stick click held).
+				HeadInWorld(out Vector3 keyHead, out Vector3 keyRight, out Vector3 keyBack);
+				VrKey.Update(session.Input, gripToWorld, keyHead, keyRight, keyBack, headUp, PlayerScale, realTimeElapsed);
+				if (VrConductor.Update(TrainManager.PlayerTrain, camera, PlayerScale, InCab(), crewTime))
+				{
+					haveReference = false;
+				}
+			}
+			else if (VrDoorPanel.KeyedForDriver)
+			{
+				// The driver's door key (§17.17): on the belt, or in the door panel's keyhole.
+				HeadInWorld(out Vector3 keyHead, out Vector3 keyRight, out Vector3 keyBack);
+				VrKey.Update(session.Input, gripToWorld, keyHead, keyRight, keyBack, headUp, PlayerScale, realTimeElapsed);
+			}
+			VrHands.Shift(0, VrCabButtons.HandStop[0] + VrRouteButtons.HandStop[0]);
+			VrHands.Shift(1, VrCabButtons.HandStop[1] + VrRouteButtons.HandStop[1]);
+			HandleControllerCamera(realTimeElapsed);
+		}
+
+		/// <summary>One frame with the headset showing the game: the hands, both eyes, and the desktop window now and then.</summary>
+		private static void DrawFrame(double timeElapsed, double realTimeElapsed)
+		{
 			cpuTimer.Restart();
+			shown = true;
+			pausedOff = false;
+			offFor = 0.0;
 			NewRenderer renderer = Program.Renderer;
 			CameraProperties camera = renderer.Camera;
 			PlainCabView(camera);
@@ -261,17 +512,22 @@ namespace OpenBve.Graphics
 			double windowAspect = renderer.Screen.AspectRatio;
 			double verticalAngle = camera.VerticalViewingAngle, horizontalAngle = camera.HorizontalViewingAngle;
 
+			// Back after the headset was off: the cab is where it was in the room, with any turn of the stick (it used to go wherever
+			// you happened to look while putting the headset on). Only if you've sat down somewhere else do you get your seat there.
+			Head(out Vector3 headNow, out _, out _, out _, out _);
+			if (cameBack && haveReference && (headNow - headWas).Norm() > MovedAway) session.RecenterRequested = true;
+			cameBack = false;
+			headWas = headNow;
 			if (session.RecenterRequested || !haveReference)
 			{
 				Recenter();
 				session.RecenterRequested = false;
 			}
 
-			// Hands: posed once per frame from the controllers, drawn in each eye by the cab pass.
-			frameBasePosition = headPosition;
-			frameBaseDirection = headDirection;
-			frameBaseUp = headUp;
-			frameBaseSide = headSide;
+			FrameBase(camera);
+			HeadInWorld(out LastEye, out Vector3 eyeSide, out Vector3 eyeBack);
+			Listen(LastEye, eyeSide, eyeBack);
+			StandingPlace(camera);
 			// The left controller's menu button: the pause panel (DESIGN §17.31). While it's up the game is paused, and the
 			// hands don't work the cab: they point at the panel.
 			bool menuDown = session.Input != null && session.Input.Ready && session.Input.Hand(0).Menu;
@@ -280,47 +536,26 @@ namespace OpenBve.Graphics
 				if (VrMenu.InGameOpen) VrMenu.CloseInGame();
 				else VrMenu.OpenInGame(session);
 			}
+			else if (!VrMenu.InGameOpen && VrMenu.Stopped(renderer.CurrentInterface))
+			{
+				VrMenu.OpenInGame(session); // paused from the keyboard, or its Esc menu is up: the headset says so, and can go on
+			}
 			menuWasDown = menuDown;
 			VrMenu.InGameUpdate();
+			VrIntercom.Watch(); // the pause panel shuts a PA button that was held (DESIGN §17.43)
 			bool panelUp = VrMenu.InGameOpen;
 			VrComfort.Moving = false;
-			if (!panelUp)
+			if (panelUp)
 			{
-			VrCabHandle.Update(session.Input, gripToWorld, PlayerScale, InCab(), realTimeElapsed);
-			VrHands.Update(session.Input, realTimeElapsed, gripToWorld, headUp, headDirection, PlayerScale);
-			VrCabTouch.Update(session.Input, PlayerScale, InCab(), realTimeElapsed);
-			VrCabButtons.Update(session.Input, InCab(), realTimeElapsed);
-			// Cab side windows pulled down by hand, and pointing at the conductor's board (step 10b).
-			VrWindow.Update(session.Input, gripToWorld);
-			VrCord.Update(session.Input, gripToWorld, realTimeElapsed); // pull cords (step 12)
-			HeadInWorld(out Vector3 eyeNow, out _, out _);
-			VrZebra.Update(session.Input, eyeNow, realTimeElapsed);
-			// the yellow reach board, and the route's punch boxes pressed by a fingertip or the board (DESIGN §17.33)
-			VrReachBoard.Update(session.Input, gripToWorld, realTimeElapsed);
-			VrRouteButtons.Update(session.Input, eyeNow, realTimeElapsed);
-			VrAiConductor.Update(TrainManager.PlayerTrain, realTimeElapsed); // driver + AI conductor: the doors and the ready signal
-			if (VrConductor.Active)
-			{
-				// Conductor mode (step 10b): the key on the belt or in the lock, the buzzer signals, and the view to the post
-				// when asked (at the start, and the left stick click held).
-				HeadInWorld(out Vector3 keyHead, out Vector3 keyRight, out Vector3 keyBack);
-				VrKey.Update(session.Input, gripToWorld, keyHead, keyRight, keyBack, headUp, PlayerScale);
-				if (VrConductor.Update(TrainManager.PlayerTrain, camera, PlayerScale, InCab(), realTimeElapsed))
-				{
-					haveReference = false;
-				}
+				VrCabHandle.ForgetHands(); // where the hands go while they work the panel moves nothing in the cab
 			}
-			else if (VrDoorPanel.KeyedForDriver)
+			else
 			{
-				// The driver's door key (§17.17): on the belt, or in the door panel's keyhole.
-				HeadInWorld(out Vector3 keyHead, out Vector3 keyRight, out Vector3 keyBack);
-				VrKey.Update(session.Input, gripToWorld, keyHead, keyRight, keyBack, headUp, PlayerScale);
-			}
-			VrHands.Shift(0, VrCabButtons.HandStop[0] + VrRouteButtons.HandStop[0]);
-			VrHands.Shift(1, VrCabButtons.HandStop[1] + VrRouteButtons.HandStop[1]);
-			HandleControllerCamera(realTimeElapsed);
+				WorkCab(realTimeElapsed);
 			}
 			VrComfort.Update(realTimeElapsed);
+			VrNotice.Update(realTimeElapsed);
+			renderer.VrNoticeText = VrNotice.Text;
 
 			// The desktop window only needs a picture now and then; refreshing it every frame costs headset time.
 			mirrorCounter++;
@@ -328,17 +563,22 @@ namespace OpenBve.Graphics
 			overlayTime += realTimeElapsed;
 
 			int drawCalls = 0;
+			bool drawn = true;
 			session.BeginGpuTimer();
 			// One space (D17): every car's body (with its interior) shows with the cab, and the two share one depth buffer,
-			// reversed and floating-point, so the cab's 2.5 cm near plane leaves the far scenery sharp.
-			bool oneSpace = InCab();
+			// reversed and floating-point, so the cab's 2.5 cm near plane leaves the far scenery sharp. (Paused too: the cab
+			// stays there behind the pause panel.)
+			bool oneSpace = CabView();
 			if (oneSpace && VrOneBody.Pending != null && VrOneBody.Pending == TrainManager.PlayerTrain)
 			{
 				VrOneBody.PlaceAndApply(VrOneBody.Pending);
+				VrWalk.StartAll(TrainManager.PlayerTrain);
 			}
-			global::TrainManager.Car.CarBase.VrTrainVisible = oneSpace;
+			// (not from the seat behind a flat picture, where the bodies hide the track: VrFlatCab)
+			global::TrainManager.Car.CarBase.VrTrainVisible = oneSpace && !VrFlatCab.HideBodies;
+			OpenBveApi.Objects.AnimatedObject.VrFixedOverlay = oneSpace;
 			global::TrainManager.Car.CarBase.VrOwnDoors = true; // each car's doors show its own state (half-train doors)
-			NearCars(oneSpace, headPosition);
+			NearCars(oneSpace, LastEye);
 			// The view both eyes see, for leaving out what neither can (NewRenderer.VrCull): the left eye's view widened to
 			// take in the right eye's, which on canted displays (Pimax) points a little outward (DESIGN §17.23).
 			EyesCull(out renderer.VrCullLeft, out renderer.VrCullRight, out renderer.VrCullUp, out renderer.VrCullDown);
@@ -355,11 +595,19 @@ namespace OpenBve.Graphics
 				for (int eye = 0; eye < 2; eye++)
 				{
 					long eyeStart = Ticks;
-					FrameBufferObject.DefaultFramebuffer = session.BindEye(eye);
+					int framebuffer = session.BindEye(eye);
+					if (framebuffer < 0)
+					{
+						drawn = false; // the headset's software gave no picture to draw in: this frame is let go empty
+						break;
+					}
+					FrameBufferObject.DefaultFramebuffer = framebuffer;
 					renderer.Screen.Width = session.EyeWidth(eye);
 					renderer.Screen.Height = session.EyeHeight(eye);
 					session.GetEyeFov(eye, out renderer.VrTanLeft, out renderer.VrTanRight, out renderer.VrTanUp, out renderer.VrTanDown);
 					camera.VerticalViewingAngle = Math.Atan(renderer.VrTanUp) - Math.Atan(renderer.VrTanDown);
+					AheadInEye(eye, out double sx, out _, out double sz);
+					renderer.VrStatsAhead = sz < -0.2 ? sx / -sz : 0.0;
 					renderer.VrEyeActive = true;
 					renderer.VrReuseFaceLists = eye == 1;
 					PlaceEye(eye, camera, headPosition, headDirection, headUp, headSide);
@@ -405,7 +653,7 @@ namespace OpenBve.Graphics
 			session.EndGpuTimer();
 			double cpuMs = cpuTimer.Elapsed.TotalMilliseconds;
 			long mirrorStart = Ticks;
-			session.EndFrame(true);
+			session.EndFrame(drawn);
 
 			// Desktop window: the left eye is already copied in; add the HUD and show it without waiting for the monitor.
 			GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
@@ -425,7 +673,6 @@ namespace OpenBve.Graphics
 			frameParts[PartMirror] = MsSince(mirrorStart);
 
 			UpdateStats(cpuMs, drawCalls);
-			return true;
 		}
 
 		/// <summary>The start menu (VrMenu) starts the headset before anything loads; the game then goes on with the same
@@ -441,8 +688,29 @@ namespace OpenBve.Graphics
 			return session;
 		}
 
-		private static void Start()
+		/// <summary>Ends the headset's session and starts a new one with this many MSAA samples (the stress test).</summary>
+		internal static void StartAgain(int msaa)
 		{
+			if (session != null) Stop("starting again");
+			RequestedMsaa = msaa;
+			Start();
+		}
+
+		/// <summary>What OpenBVE's own desktop menu says when VR was asked for and there's no headset (it said nothing: the
+		/// reason was in the log only). Empty with a headset, or without /vr.</summary>
+		internal static string[] NoHeadset = { };
+
+		/// <param name="quiet">Looking for a headset that went away: only a success is worth the log's lines.</param>
+		private static void Start(bool quiet = false)
+		{
+			System.Collections.Generic.List<string> kept = quiet ? new System.Collections.Generic.List<string>() : null;
+			string last = "";
+			void Log(string line)
+			{
+				last = line;
+				if (kept == null) VrRenderer.Log(line);
+				else kept.Add(line);
+			}
 			VrSession.GetCurrentContext(out IntPtr hdc, out IntPtr hglrc);
 			if (!settingsLoaded)
 			{
@@ -451,10 +719,22 @@ namespace OpenBve.Graphics
 			string graphics = string.IsNullOrEmpty(GraphicsOverride) ? Graphics : GraphicsOverride;
 			Log("VR: starting (MSAA " + RequestedMsaa + ", player size " + (PlayerScale * 100).ToString("0", CultureInfo.InvariantCulture) + "%, graphics " + graphics + ")");
 			session = VrSession.Create(hdc, hglrc, RequestedMsaa, Log, graphics);
+			NoHeadset = new string[] { };
 			if (session == null)
 			{
+				NoHeadset = new[] { "No headset found, so this is the game on the desktop.", "To play in VR: connect the headset, start its PC app", "(Meta Quest Link, SteamVR, Virtual Desktop, ...), then start again.",
+					last.Contains("no headset found") ? "" : "(" + (last.StartsWith("VR: ") ? last.Substring(4) : last) + ")" };
 				Log("VR: carrying on without the headset.");
 				return;
+			}
+			if (kept != null)
+			{
+				foreach (string line in kept) VrRenderer.Log(line);
+				kept = null; // and from here on straight to the log
+			}
+			if (!quiet && Interface.CurrentOptions.ShadowResolution != OpenBveApi.Interface.ShadowMapResolution.Off)
+			{
+				Log("VR: OpenBVE's shadows (Options) aren't drawn in the headset.");
 			}
 			// A window with anti-aliasing cannot take a straight copy of an eye, so the mirror is left off there.
 			GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
@@ -469,13 +749,21 @@ namespace OpenBve.Graphics
 		{
 			wasRunning = running;
 			NewRenderer renderer = Program.Renderer;
+			if (!running)
+			{
+				LetGo();
+			}
 			if (running)
 			{
+				cameBack = true;
 				Log("VR: headset is showing the game.");
 				// xrWaitFrame paces the game to the headset; the monitor must not hold it back.
 				renderer.GameWindow.VSync = VSyncMode.Off;
 				renderer.LookAllAround = true;
-				haveReference = false;
+				// This frame's view was still the desktop's, with its eyes 10 cm ahead of the neck and its look ahead. Taken for the
+				// headset's, it put a conductor (who stands turned to the side) 14 cm off the post each time the headset was lost and
+				// found again: DESIGN §17.44.
+				World.UpdateAbsoluteCamera(0.0);
 				// Avoid long blocking garbage collections while in the headset (background GC still runs).
 				previousLatencyMode = GCSettings.LatencyMode;
 				GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
@@ -487,6 +775,7 @@ namespace OpenBve.Graphics
 				renderer.GameWindow.VSync = Interface.CurrentOptions.VerticalSynchronization ? VSyncMode.On : VSyncMode.Off;
 				renderer.LookAllAround = false;
 				renderer.VrStatsLines = null;
+				renderer.VrNoticeText = null;
 				GCSettings.LatencyMode = previousLatencyMode;
 				frameStart = 0;
 				renderer.UpdateViewport(ViewportChangeMode.NoChange);
@@ -520,18 +809,109 @@ namespace OpenBve.Graphics
 		/// <summary>Takes where the head is now as the driver's seat position, facing forward.</summary>
 		private static void Recenter()
 		{
-			session.GetEyePose(0, out double lx, out double ly, out double lz, out double qx, out double qy, out double qz, out double qw);
-			session.GetEyePose(1, out double rx, out double ry, out double rz, out _, out _, out _, out _);
-			refX = 0.5 * (lx + rx);
-			refY = 0.5 * (ly + ry);
-			refZ = 0.5 * (lz + rz);
-			Rotate(qx, qy, qz, qw, 0.0, 0.0, -1.0, out double fx, out _, out double fz);
-			refYaw = Math.Atan2(-fx, -fz);
+			VrCabHandle.ForgetHands(); // the play space may have moved under the hands
+			Head(out Vector3 head, out double qx, out double qy, out double qz, out double qw);
+			refX = head.X;
+			refY = head.Y;
+			refZ = head.Z;
+			refYaw = YawOf(qx, qy, qz, qw);
+			StickTurn = 0.0;
+			// Standing somewhere in the train (not just put at a post or in the seat): you stay there, at standing height, and
+			// only what's straight ahead is new. (It used to put your eyes at the seat's point of the car: as much too low as
+			// you had stood up, and as far aside as you had stepped; DESIGN §17.44.)
+			if (haveReference && !VrWalk.Seated && placeKnown && CabView() && TrainManager.PlayerTrain.CameraCar == placeCar)
+			{
+				global::TrainManager.Trains.TrainBase train = TrainManager.PlayerTrain;
+				Vector3 at = place;
+				VrWalk.Map m = VrWalk.MapOf(train, placeCar);
+				if (m != null) at.Y = m.Floor + VrWalk.StandingEyeHeight * PlayerScale;
+				Vector3 off = ToPlayDirection(VrWalk.FromCar(train.Cars[placeCar], at) - Program.Renderer.Camera.AbsolutePosition) * (1.0 / PlayerScale);
+				refX -= off.X;
+				refY -= off.Y;
+				refZ -= off.Z;
+				Log("VR: re-centred where you stand.");
+				return;
+			}
 			if (VrWalk.Seated) refY -= VrComfort.SeatHeight / PlayerScale; // sit this much above the train's own eye point
 			haveReference = true;
-			StickTurn = 0.0;
-			Log("VR: seat position set (head at " + (0.5 * (ly + ry)).ToString("0.00", CultureInfo.InvariantCulture) + " m in the play space).");
+			Log("VR: seat position set (head at " + head.Y.ToString("0.00", CultureInfo.InvariantCulture) + " m in the play space).");
 		}
+
+		// the head in the play space in the last frame drawn, and whether the session has come back since
+		private static Vector3 headWas;
+		private static bool cameBack;
+		private const double MovedAway = 0.7;
+
+		// where the head was in the train the last time it was drawn (the car's frame)
+		private static Vector3 place;
+		private static int placeCar;
+		/// <summary>The stress test: the same.</summary>
+		internal static Vector3 LastPlace => place;
+		private static bool placeKnown;
+
+		private static void StandingPlace(CameraProperties camera)
+		{
+			global::TrainManager.Trains.TrainBase train = TrainManager.PlayerTrain;
+			placeKnown = train?.Cars != null && CabView() && train.CameraCar >= 0 && train.CameraCar < train.Cars.Length;
+			if (!placeKnown) return;
+			placeCar = train.CameraCar;
+			place = VrWalk.ToCar(train.Cars[placeCar], LastEye);
+		}
+
+		/// <summary>The head this frame, in the play space: between the eyes, and turned half-way between them (a wide
+		/// headset's two displays each look a little outward, so one eye's own ahead isn't the head's: DESIGN §17.23).</summary>
+		private static void Head(out Vector3 at, out double qx, out double qy, out double qz, out double qw)
+		{
+			session.GetEyePose(0, out double lx, out double ly, out double lz, out double ax, out double ay, out double az, out double aw);
+			session.GetEyePose(1, out double rx, out double ry, out double rz, out double bx, out double by, out double bz, out double bw);
+			at = new Vector3(0.5 * (lx + rx), 0.5 * (ly + ry), 0.5 * (lz + rz));
+			HalfWay(ax, ay, az, aw, bx, by, bz, bw, out qx, out qy, out qz, out qw);
+		}
+
+		/// <summary>The turn half-way between two (quaternions).</summary>
+		internal static void HalfWay(double ax, double ay, double az, double aw, double bx, double by, double bz, double bw, out double qx, out double qy, out double qz, out double qw)
+		{
+			double s = ax * bx + ay * by + az * bz + aw * bw < 0.0 ? -1.0 : 1.0; // q and -q are the same turn
+			qx = ax + s * bx;
+			qy = ay + s * by;
+			qz = az + s * bz;
+			qw = aw + s * bw;
+			double n = Math.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+			if (n < 1e-9)
+			{
+				qx = ax; qy = ay; qz = az; qw = aw;
+				return;
+			}
+			qx /= n; qy /= n; qz /= n; qw /= n;
+		}
+
+		/// <summary>Which way a turn looks along the floor (radians, plus: to the left).</summary>
+		private static double YawOf(double qx, double qy, double qz, double qw)
+		{
+			Rotate(qx, qy, qz, qw, 0.0, 0.0, -1.0, out double fx, out _, out double fz);
+			return Math.Atan2(-fx, -fz);
+		}
+
+		// ---- what you hear (Sounds.UpdateInverseModel) ----
+
+		/// <summary>True while the headset draws the game: the sounds are heard from the head as it is turned now, not as
+		/// the driver's eye point looks (DESIGN §17.44).</summary>
+		internal static bool Heard;
+		internal static Vector3 EarAt;
+		internal static OpenBveApi.Math.Orientation3 EarsTurned;
+
+		/// <summary>The ears: turned with the head. Their place is the driver's eye point (many cab sounds sit exactly
+		/// there, and a head a hand's breadth beside one would hear it from one side only), moving along once the head is
+		/// well away from it.</summary>
+		private static void Listen(Vector3 eye, Vector3 side, Vector3 back)
+		{
+			Vector3 off = eye - frameBasePosition;
+			double far = off.Norm();
+			EarAt = far <= EarsStay ? frameBasePosition : frameBasePosition + off * ((far - EarsStay) / far);
+			EarsTurned = new OpenBveApi.Math.Orientation3(side, Vector3.Cross(-back, side), -back);
+			Heard = true;
+		}
+		private const double EarsStay = 0.3;
 
 		/// <summary>Seat height changed on the settings page: seated, the view moves with it straight away.</summary>
 		internal static void SetSeatHeight(double metres)
@@ -575,7 +955,8 @@ namespace OpenBve.Graphics
 			refX = hx - (ex * c + ez * s);
 			refZ = hz - (-ex * s + ez * c);
 			StickTurn += angle;
-			if (Math.Abs(angle) > 0.02) Log(string.Format(CultureInfo.InvariantCulture, "VR: view turned {0} {1:0} degrees (with the stick: {2:0} degrees in all).", angle > 0 ? "right" : "left", Math.Abs(angle) * 180 / Math.PI, StickTurn * 180 / Math.PI));
+			// (a snap; a smooth turn is a little every frame, and a line of the log takes a millisecond)
+			if (Math.Abs(angle) > 0.08) Log(string.Format(CultureInfo.InvariantCulture, "VR: view turned {0} {1:0} degrees (with the stick: {2:0} degrees in all).", angle > 0 ? "right" : "left", Math.Abs(angle) * 180 / Math.PI, StickTurn * 180 / Math.PI));
 		}
 
 		/// <summary>The field of view, as edge tangents in the left eye's frame, that holds both eyes' views: the right eye's
@@ -650,6 +1031,50 @@ namespace OpenBve.Graphics
 			axisZ = ToWorld(zx, zy, zz, baseDirection, baseUp, baseSide);
 		}
 
+		/// <summary>Self-test (no headset): a made-up view for made-up hands. The seat's place in the play space and its turn,
+		/// the player's size, and the camera as it is now.</summary>
+		internal static VrHands.GripToWorld TestView(double x, double y, double z, double yaw, double scale)
+		{
+			refX = x;
+			refY = y;
+			refZ = z;
+			refYaw = yaw;
+			PlayerScale = scale;
+			FrameBase(Program.Renderer.Camera);
+			return gripToWorld;
+		}
+
+		// ---- for the stress test (VrStress, DESIGN §17.44) ----
+
+		/// <summary>The last frame: milliseconds of processor and graphics card, and draw calls.</summary>
+		internal static double LastCpuMs, LastGpuMs;
+		internal static int LastDrawCalls;
+		/// <summary>Where the head was drawn from, in the world.</summary>
+		internal static Vector3 LastEye;
+
+		/// <summary>A place in the play space (metres, x right, y up, z back), in the world: PlayPoseToWorld from where the
+		/// camera is now.</summary>
+		internal static Vector3 FromPlay(Vector3 p)
+		{
+			CameraProperties c = Program.Renderer.Camera;
+			PlayPoseToWorld(p.X, p.Y, p.Z, 0.0, 0.0, 0.0, 1.0, c.AbsolutePosition, c.AbsoluteDirection, c.AbsoluteUp, c.AbsoluteSide, out Vector3 world, out _, out _, out _);
+			return world;
+		}
+
+		/// <summary>The other way: a place in the world, in the play space.</summary>
+		internal static Vector3 ToPlay(Vector3 world)
+		{
+			return new Vector3(refX, refY, refZ) + ToPlayDirection(world - Program.Renderer.Camera.AbsolutePosition) * (1.0 / PlayerScale);
+		}
+
+		internal static Vector3 ToPlayDirection(Vector3 d)
+		{
+			CameraProperties camera = Program.Renderer.Camera;
+			double ex = Vector3.Dot(d, camera.AbsoluteSide), ey = Vector3.Dot(d, camera.AbsoluteUp), ez = -Vector3.Dot(d, camera.AbsoluteDirection);
+			double c = Math.Cos(refYaw), s = Math.Sin(refYaw);
+			return new Vector3(ex * c + ez * s, ey, ez * c - ex * s);
+		}
+
 		// ---- Player size and moving the camera with the controllers ----
 
 		/// <summary>Player size: 1 = real size. Below 1 the player is smaller, so the train looks bigger. Saved in vr.cfg.</summary>
@@ -709,6 +1134,8 @@ namespace OpenBve.Graphics
 		/// biggest cost), and the next one while you're within DetailEnd of that end (you see into it through the end
 		/// doors); the rest show their bodies (DESIGN §17.21).</summary>
 		internal const int NearCarReach = 2, DetailReach = 0;
+		/// <summary>/vronce=0: parts that only have a see-through picture are drawn twice, as OpenBVE does (VrSoftMap).</summary>
+		internal static bool DrawOnce = true;
 		internal const double DetailEnd = 6.0;
 
 		internal static void NearCars(bool oneSpace, Vector3 head)
@@ -717,6 +1144,7 @@ namespace OpenBve.Graphics
 			if (!oneSpace || train?.Cars == null || train.CameraCar < 0 || train.CameraCar >= train.Cars.Length)
 			{
 				global::TrainManager.Car.CarBase.VrNearCar = -1;
+				global::TrainManager.Car.CarBase.VrHeadOut = false;
 				return;
 			}
 			// the car your head is in, not the camera's car: seated, the stick moves the view with no walls and the camera's
@@ -726,13 +1154,31 @@ namespace OpenBve.Graphics
 			Vector3 local = VrWalk.ToCar(car, head);
 			double half = 0.5 * (car.Width > 0.5 ? car.Width : 2.7);
 			bool headOut = Math.Abs(local.X) > half - 0.05;
+			bool trucks = VrWalk.HasTrucks(train); // each car is three: a truck, the body, another truck
 			global::TrainManager.Car.CarBase.VrNearCar = near;
-			global::TrainManager.Car.CarBase.VrCarReach = headOut || VrConductor.Active || VrPlatformMonitor.WholeTrain(head) ? int.MaxValue : NearCarReach;
-			global::TrainManager.Car.CarBase.VrDetailReach = DetailReach;
+			global::TrainManager.Car.CarBase.VrHeadOut = headOut;
+			global::TrainManager.Car.CarBase.VrCarReach = headOut || VrConductor.Active || VrPlatformMonitor.WholeTrain(head) ? int.MaxValue : trucks ? CarsNear(train, near) : NearCarReach;
+			global::TrainManager.Car.CarBase.VrDetailReach = trucks ? DetailReach + 2 : DetailReach;
 			double length = car.Length > 1.0 ? car.Length : 20.0;
-			int next = local.Z > 0.5 * length - DetailEnd ? near - 1 : local.Z < -0.5 * length + DetailEnd ? near + 1 : -1;
-			global::TrainManager.Car.CarBase.VrDetailExtra = next >= 0 && next < train.Cars.Length ? next : -1;
+			double front = trucks ? VrWalk.End(train, near, true) : 0.5 * length, back = trucks ? VrWalk.End(train, near, false) : 0.5 * length;
+			global::TrainManager.Car.CarBase.VrDetailExtra = local.Z > front - DetailEnd ? VrWalk.Next(train, near, -1) : local.Z < -back + DetailEnd ? VrWalk.Next(train, near, 1) : -1;
 		}
+
+		/// <summary>As many of a train's short "cars" either side as make up two real ones.</summary>
+		private static int CarsNear(global::TrainManager.Trains.TrainBase train, int near)
+		{
+			int reach = 0;
+			double ahead = 0.0, behind = 0.0;
+			do
+			{
+				reach++;
+				ahead += near - reach >= 0 ? Math.Max(1.0, train.Cars[near - reach].Length) : TwoCars;
+				behind += near + reach < train.Cars.Length ? Math.Max(1.0, train.Cars[near + reach].Length) : TwoCars;
+			}
+			while (ahead < TwoCars || behind < TwoCars);
+			return reach;
+		}
+		private const double TwoCars = 40.0;
 
 		/// <summary>The car whose body the point is in (along the train), or the nearest one; the camera's car if none
 		/// is near.</summary>
@@ -740,11 +1186,13 @@ namespace OpenBve.Graphics
 		{
 			int best = train.CameraCar;
 			double bestPast = double.MaxValue;
+			bool trucks = VrWalk.HasTrucks(train);
 			for (int i = 0; i < train.Cars.Length; i++)
 			{
+				if (trucks && VrWalk.Truck(train, i)) continue; // (only a truck: the car you're in is the body over it)
 				global::TrainManager.Car.CarBase c = train.Cars[i];
 				Vector3 local = VrWalk.ToCar(c, point);
-				double past = Math.Abs(local.Z) - 0.5 * (c.Length > 1.0 ? c.Length : 20.0);
+				double past = Math.Abs(local.Z) - (trucks ? VrWalk.End(train, i, local.Z > 0.0) : 0.5 * (c.Length > 1.0 ? c.Length : 20.0));
 				if (past < bestPast)
 				{
 					bestPast = past;
@@ -763,21 +1211,23 @@ namespace OpenBve.Graphics
 			{
 				camera.CurrentMode = OpenBveApi.Runtime.CameraViewMode.Interior;
 			}
+			if (camera.CurrentRestriction == OpenBveApi.Graphics.CameraRestrictionMode.On && CabView()) VrFlatCab.Free(TrainManager.PlayerTrain, camera);
 		}
 
-		private static bool InCab()
+		private static bool InCab() => Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal && CabView();
+
+		/// <summary>The view is the cab's (not an outside one), paused or not.</summary>
+		private static bool CabView()
 		{
 			CameraProperties camera = Program.Renderer.Camera;
-			return Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal &&
-			       (camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.Interior || camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.InteriorLookAhead);
+			return camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.Interior || camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.InteriorLookAhead;
 		}
 
 		/// <summary>The headset (between the eyes) in the world, with its right and back directions.</summary>
 		private static void HeadInWorld(out Vector3 position, out Vector3 right, out Vector3 back)
 		{
-			session.GetEyePose(0, out double lx, out double ly, out double lz, out double qx, out double qy, out double qz, out double qw);
-			session.GetEyePose(1, out double rx, out double ry, out double rz, out _, out _, out _, out _);
-			PlayPoseToWorld(0.5 * (lx + rx), 0.5 * (ly + ry), 0.5 * (lz + rz), qx, qy, qz, qw, frameBasePosition, frameBaseDirection, frameBaseUp, frameBaseSide,
+			Head(out Vector3 p, out double qx, out double qy, out double qz, out double qw);
+			PlayPoseToWorld(p.X, p.Y, p.Z, qx, qy, qz, qw, frameBasePosition, frameBaseDirection, frameBaseUp, frameBaseSide,
 				out position, out right, out _, out back);
 		}
 
@@ -785,9 +1235,7 @@ namespace OpenBve.Graphics
 		{
 			VrInput input = session.Input;
 			CameraProperties camera = Program.Renderer.Camera;
-			bool inGame = Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal &&
-			              (camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.Interior || camera.CurrentMode == OpenBveApi.Runtime.CameraViewMode.InteriorLookAhead);
-			if (input == null || !input.Ready || !inGame)
+			if (input == null || !input.Ready || !InCab())
 			{
 				StopCameraMove(camera);
 				return;
@@ -826,10 +1274,7 @@ namespace OpenBve.Graphics
 			}
 
 			// Head position and facing in the world (between the eyes).
-			session.GetEyePose(0, out double elx, out double ely, out double elz, out double eqx, out double eqy, out double eqz, out double eqw);
-			session.GetEyePose(1, out double erx, out double ery, out double erz, out _, out _, out _, out _);
-			PlayPoseToWorld(0.5 * (elx + erx), 0.5 * (ely + ery), 0.5 * (elz + erz), eqx, eqy, eqz, eqw, frameBasePosition, frameBaseDirection, frameBaseUp, frameBaseSide,
-				out Vector3 headWorld, out _, out _, out Vector3 headBack);
+			HeadInWorld(out Vector3 headWorld, out _, out Vector3 headBack);
 			global::TrainManager.Trains.TrainBase train = TrainManager.PlayerTrain;
 
 			// Hold the left stick click to sit down (in the driver's seat) or stand up (D5, D13). A tap does nothing.
@@ -898,7 +1343,7 @@ namespace OpenBve.Graphics
 			if (VrCabHandle.UsesStick(walkHand)) sx = sy = 0.0;
 			if (VrCabHandle.UsesStick(turnHand)) up = 0.0;
 			if (sx != 0.0 || sy != 0.0 || up != 0.0) VrComfort.Moving = true;
-			if (train != null) VrWalk.Update(train, camera);
+			if (train != null) VrWalk.Update(train, camera, headWorld);
 			// Standing: the left stick walks through the train (VrWalk keeps you out of seats and walls). Seated: it doesn't.
 			if (train != null && !VrWalk.Seated && (sx != 0.0 || sy != 0.0))
 			{
@@ -914,9 +1359,8 @@ namespace OpenBve.Graphics
 			if (seatNudge)
 			{
 				// Seated: the left stick nudges the seat position as before (no walls; it's for lining up with the cab).
-				session.GetEyePose(0, out _, out _, out _, out double qx, out double qy, out double qz, out double qw);
-				Rotate(qx, qy, qz, qw, 0.0, 0.0, -1.0, out double fx, out _, out double fz);
-				double headLeftYaw = Math.Atan2(-fx, -fz) - refYaw;
+				Head(out _, out double qx, out double qy, out double qz, out double qw);
+				double headLeftYaw = YawOf(qx, qy, qz, qw) - refYaw;
 				double h = -headLeftYaw + camera.Alignment.Yaw;
 				camera.Move(OpenBveApi.Interface.Translations.Command.CameraMoveRight, (sy * Math.Sin(h) + sx * Math.Cos(h)) * walk);
 				camera.Move(OpenBveApi.Interface.Translations.Command.CameraMoveForward, (sy * Math.Cos(h) - sx * Math.Sin(h)) * walk);
@@ -969,8 +1413,29 @@ namespace OpenBve.Graphics
 			rz = vz + w * tz + (x * ty - y * tx);
 		}
 
+		/// <summary>The memory this process has taken, asked of Windows itself: .NET's Process reads every process on the PC for it
+		/// (7 ms, in the middle of a ride), and Environment.WorkingSet starts again from 0 at 4 GB (DESIGN §17.44).</summary>
+		internal static double ProcessMegabytes()
+		{
+			MemoryCounters m = new MemoryCounters { Size = (uint)Marshal.SizeOf(typeof(MemoryCounters)) };
+			return K32GetProcessMemoryInfo(GetCurrentProcess(), ref m, m.Size) ? m.Private.ToUInt64() / 1048576.0 : 0.0;
+		}
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct MemoryCounters // PROCESS_MEMORY_COUNTERS_EX
+		{
+			internal uint Size, PageFaults;
+			internal UIntPtr PeakWorkingSet, WorkingSet, PeakPagedPool, PagedPool, PeakNonPagedPool, NonPagedPool, Pagefile, PeakPagefile, Private;
+		}
+
+		[DllImport("kernel32.dll")] private static extern bool K32GetProcessMemoryInfo(IntPtr process, ref MemoryCounters counters, uint size);
+		[DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+
 		private static void UpdateStats(double cpuMs, int drawCalls)
 		{
+			LastCpuMs = cpuMs;
+			LastGpuMs = session.GpuMs;
+			LastDrawCalls = drawCalls;
 			double now = statsClock.Elapsed.TotalSeconds;
 			screenStats.Add(cpuMs, session.GpuMs, session.FrameIntervalMs, session.DisplayPeriodMs, drawCalls);
 			logStats.Add(cpuMs, session.GpuMs, session.FrameIntervalMs, session.DisplayPeriodMs, drawCalls);
@@ -1010,7 +1475,7 @@ namespace OpenBve.Graphics
 					Log(breakdown);
 				}
 				Log(string.Format(CultureInfo.InvariantCulture, "VR memory: managed {0:0} MB, process {1:0} MB, GC gen0/1/2 so far {2}/{3}/{4}",
-					GC.GetTotalMemory(false) / 1048576.0, Environment.WorkingSet / 1048576.0, GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2)));
+					GC.GetTotalMemory(false) / 1048576.0, ProcessMegabytes(), GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2)));
 				if (slowNotLogged > 0)
 				{
 					Log("VR: " + slowNotLogged + " more slow frames in those 10 s (not listed).");

@@ -274,6 +274,12 @@ namespace LibRender2.Textures
 		/// <returns>Whether loading the texture was successful.</returns>
 		public bool LoadTexture(ref Texture handle, OpenGlTextureWrapMode wrap, int currentTicks, InterpolationMode Interpolation, int AnisotropicFilteringLevel)
 		{
+			// OpenBVE VR: asked for every face of every frame; a still picture that's there needs no clock (DESIGN §17.44)
+			if (handle != null && handle.OpenGlTextures != null && !handle.MultipleFrames && handle.OpenGlTextures[(int)wrap].Valid)
+			{
+				handle.LastAccess = currentTicks;
+				return true;
+			}
 			Stopwatch uploadTimer = Stopwatch.StartNew();
 			bool result = LoadTextureInternal(ref handle, wrap, currentTicks, Interpolation, AnisotropicFilteringLevel);
 			UploadCount++;
@@ -591,6 +597,11 @@ namespace LibRender2.Textures
 						handle.OpenGlTextures[(int)wrap].Name = 0;
 						return false;
 					}
+					// OpenBVE VR: where it's half see-through, while the dots are at hand
+					if (VrSoftMap.On && handle.VrSoft == null && handle.Transparency == TextureTransparencyType.Alpha && texture.PixelFormat == PixelFormat.RGBAlpha && !texture.MultipleFrames && textureBytes.Length >= texture.Width * texture.Height * 4)
+					{
+						handle.VrSoft = new VrSoftMap(textureBytes, texture.Width, texture.Height);
+					}
 					switch (Interpolation)
 					{
 						case InterpolationMode.NearestNeighbor:
@@ -851,6 +862,10 @@ namespace LibRender2.Textures
 						 * and the entry in the texture cache.
 						 * The data is lazily re-decoded from the origin if required again.
 						 */
+						if (holdPixels)
+						{
+							return true; // OpenBVE VR: LoadAllTextures lets them go when it has loaded every wrap mode
+						}
 						texture.ReleaseBytes();
 						Texture cachedTexture = null;
 						lock (TextureLookupLock)
@@ -962,17 +977,23 @@ namespace LibRender2.Textures
 		}
 
 		/// <summary>Loads all registered textures.</summary>
-		public void LoadAllTextures()
+		/// <param name="progress">OpenBVE VR: told how far along it is (0 to 1) after each one, for the headset's loading page.</param>
+		public void LoadAllTextures(Action<double> progress = null)
 		{
 			lock (TextureLookupLock)
 			{
 				for (int i = 0; i < RegisteredTexturesCount && i < RegisteredTextures.Length; i++)
 				{
+					progress?.Invoke((double)i / RegisteredTexturesCount);
 					for (int j = 0; j < 4; j++)
 					{
 						if (RegisteredTextures[i] != null && RegisteredTextures[i].OpenGlTextures[j].Used)
 						{
+							// OpenBVE VR: drawn in another wrap mode too: keep the pixels for that, instead of reading the file again
+							holdPixels = false;
+							for (int k = j + 1; k < 4; k++) holdPixels |= RegisteredTextures[i].OpenGlTextures[k].Used && !RegisteredTextures[i].OpenGlTextures[k].Valid;
 							LoadTexture(ref RegisteredTextures[i], (OpenGlTextureWrapMode)j, CPreciseTimer.GetClockTicks(), renderer.currentOptions.Interpolation, renderer.currentOptions.AnisotropicFilteringLevel);
+							holdPixels = false;
 						}
 
 					}
@@ -980,6 +1001,9 @@ namespace LibRender2.Textures
 				}
 			}
 		}
+
+		/// <summary>OpenBVE VR: while true, a picture's pixels stay in memory after it's loaded.</summary>
+		private bool holdPixels;
 
 		/// <summary>Unloads all registered textures.</summary>
 		/// <param name="currentlyReloading">When true, textures whose source file is unchanged are preserved.</param>

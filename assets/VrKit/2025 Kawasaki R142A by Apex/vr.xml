@@ -47,10 +47,27 @@
   <Button control="57" name="SHUTTLE"              from="3Dcab/3Dcab.b3d" at="-1.1934,2.3427,6.9383" radius="0.013" push="-1,0,0" travel="0.003" action="None" />
   <Button control="58" name="DEZONING"             from="3Dcab/3Dcab.b3d" at="-1.1934,2.2654,7.0034" radius="0.013" push="-1,0,0" travel="0.003" action="None" />
   <Button control="59" name="LOCAL RECYCLE"        from="3Dcab/3Dcab.b3d" at="-1.1934,2.1374,6.9402" radius="0.013" push="-1,0,0" travel="0.003" action="None" />
+  <!-- Talking to the passengers (DESIGN §17.43): hold the button in and speak; your voice comes out of every car's
+       speakers (PA), or, with ICS, only the other cabs'. No door key needed. They are the green PA and ICS
+       buttons on the communications panel ahead, and light up while you talk; the PTT buttons on the desk
+       do the same as PA. The conductor's cab has the panel too. -->
+  <Button control="80" name="PA" from="3Dcab/3Dcab.b3d" at="0.4651,2.5123,7.1778" radius="0.0075" shape="square" push="-0.298,-0.006,0.955" travel="0.003" action="Intercom:PA" mode="hold" lamp="pressed" color="70,255,150"
+          conductor="3Dcab/3Dcab.b3d" conductorat="0.4680,2.4679,7.1778" />
+  <Button control="81" name="ICS" from="3Dcab/3Dcab.b3d" at="0.4655,2.4928,7.1778" radius="0.0075" shape="square" push="-0.298,-0.006,0.955" travel="0.003" action="Intercom:IC" mode="hold" lamp="pressed" color="70,255,150"
+          conductor="3Dcab/3Dcab.b3d" conductorat="0.4680,2.4483,7.1778" />
+  <Button control="82" name="PTT (left)" from="3Dcab/3Dcab.b3d" at="0.7054,1.7617,6.8193" radius="0.0115" push="0,-1,0" travel="0.003" action="Intercom:PA" mode="hold" />
+  <Button control="83" name="PTT (right)" from="3Dcab/3Dcab.b3d" at="1.0043,1.7617,6.8181" radius="0.0115" push="0,-1,0" travel="0.003" action="Intercom:PA" mode="hold" />
+
+  <!-- The reverser arrow (DESIGN §17.43), only painted on the console (Reverser.png): made to stand up and turn. Pinch it with
+       the index trigger and twist, or slide it round. Forward is away from you, neutral to the right; the places are the photo's pixels. -->
+  <Reverser part="3Dcab/3Dcab.b3d" photo="Reverser.png" size="3601,1186" pivot="1986,332" shape="26.5,0 15.5,6.4 -22,6.4 -22,-6.4 15.5,-6.4" arrow="2104,302 2062,340 1898,382 1880,328 2044,280"
+            neutral="2101,332" forward="2101,301" mark="2101,364,12,12,2101,301,1"
+            cover="1856,335 1874,318 2044,270 2112,300 2119,318 2086,356 1915,418 1877,411 1859,384" clean="-180,118" rise="0.013" />
+
   <!-- Conductor mode (/vrrole=conductor, DESIGN §17.25): both door panels above are copied into the cab of car 5 (car 4
        counting from 0: a reversed car, so they're mirrored), where the car body has the same cab. Every button and lamp
        on them gets a twin there (controls + 100) that works only with the key turned in that panel's keyhole: each panel
-       works the doors on its own side of the train, its left column cars 1-5 and its right column cars 6-10. The T/O
+       works the doors on its own side of the train, each column the cars on that side of you as you face it. The T/O
        (the AI) buzzes twice once the doors are shut; buzz back twice and the train leaves. -->
   <Conductor car="4" mirror="true" name="conductor's right panel" panel="3Dcab/3Dcab.b3d" onto="3Dcab/3Dcab.b3d" min="1.10,2.10,6.80" max="1.17,2.53,7.07" face="1,0,0"
              keyhole="1.1245,2.334,6.931" buzzerbutton="BUZZER" signal="2" controls="100"

@@ -99,17 +99,32 @@ namespace OpenBve.Graphics
 				return false;
 			}
 			Program.FileSystem.AppendToLogFile("VR: TOD: running " + dll + " (with its own folder as the train folder) in place of this train's own plugin.");
-			PluginSwapped = train.LoadPlugin(dll, folder);
+			try
+			{
+				PluginSwapped = train.LoadPlugin(dll, folder);
+			}
+			catch (Exception ex)
+			{
+				// (a damaged copy of it, or another version: it stopped the whole route from loading, DESIGN §17.44)
+				Program.FileSystem.AppendToLogFile("VR: TOD: that plugin went wrong: " + ex.Message);
+				train.Plugin = null;
+				PluginSwapped = false;
+			}
 			if (!PluginSwapped)
 			{
 				Program.FileSystem.AppendToLogFile("VR: TOD: that plugin didn't load; this train keeps its own.");
+				return false;
 			}
-			else
+			try
 			{
 				// the plugin asks for its sounds by number: give it the numbers of its own train, not this one's
 				LoadSounds(train, folder, true, e.GetAttribute("beep"));
 			}
-			return PluginSwapped;
+			catch (Exception ex)
+			{
+				Program.FileSystem.AppendToLogFile("VR: TOD: its sounds couldn't be read: " + ex.Message);
+			}
+			return true;
 		}
 
 		/// <summary>The sound numbers the TOD's plugin plays (0 the selection beep on every key, 1-18 the Special Automatic
@@ -297,51 +312,12 @@ namespace OpenBve.Graphics
 			string outFolder = Path.Combine(Program.FileSystem.SettingsFolder, "VrTod");
 			Directory.CreateDirectory(outFolder);
 			StringBuilder text = new StringBuilder();
-			text.AppendLine("; Made by OpenBVE VR from " + panelFile + " (its TOD section, paths pointing back into its folder). Rewritten on every load.");
-			bool include = false;
-			int bad = 0;
-			for (int i = start; i < lines.Length; i++)
-			{
-				string line = lines[i];
-				string bare = line.Split(';')[0].Trim();
-				if (include && bare.Length > 0)
-				{
-					include = false;
-					string path = Point(outFolder, folder, bare);
-					if (path == null) bad++;
-					text.AppendLine(path ?? line);
-					continue;
-				}
-				if (bare.Equals("[Include]", StringComparison.OrdinalIgnoreCase))
-				{
-					include = true;
-					text.AppendLine(line);
-					continue;
-				}
-				int eq = bare.IndexOf('=');
-				if (eq > 0 && bare.Substring(0, eq).Trim().Equals("States", StringComparison.OrdinalIgnoreCase))
-				{
-					string[] files = bare.Substring(eq + 1).Split(',');
-					for (int f = 0; f < files.Length; f++)
-					{
-						string p = files[f].Trim();
-						if (p.Length == 0) continue;
-						files[f] = Point(outFolder, folder, p);
-						if (files[f] == null)
-						{
-							bad++;
-							files[f] = p;
-						}
-					}
-					text.AppendLine("States = " + string.Join(", ", files));
-					continue;
-				}
-				text.AppendLine(line);
-			}
-			if (bad > 0)
-			{
-				Program.FileSystem.AppendToLogFile("VR: TOD: " + bad + " path(s) couldn't be pointed back into " + folder + " (another drive?).");
-			}
+			// The first line tells the animated-file reader whose folder the paths in it are from (Object.Animated's
+			// Plugin.Parser.cs). They used to be written anew to point there from here, which no path can do when the trains are
+			// on another drive: the screen stayed blank (DESIGN §17.44).
+			text.AppendLine("; OpenBVE VR folder=" + folder);
+			text.AppendLine("; Made by OpenBVE VR from " + panelFile + " (its TOD section; the paths are its folder's). Rewritten on every load.");
+			for (int i = start; i < lines.Length; i++) text.AppendLine(lines[i]);
 			string name = new DirectoryInfo(folder).Name;
 			string outFile = Path.Combine(outFolder, name + " TOD.animated");
 			File.WriteAllText(outFile, text.ToString(), new UTF8Encoding(false));
@@ -363,22 +339,6 @@ namespace OpenBve.Graphics
 			}
 			VrCabKit.AddTo(train, -1, parts);
 			return parts.Count;
-		}
-
-		/// <summary>A path written relative to the source folder, written instead relative to `from` (where the made file
-		/// is). Null if there's no such path (another drive).</summary>
-		private static string Point(string from, string folder, string relative)
-		{
-			string target = Path.GetFullPath(Path.Combine(folder, relative.Replace('/', Path.DirectorySeparatorChar)));
-			string[] a = Path.GetFullPath(from).TrimEnd(Path.DirectorySeparatorChar).Split(Path.DirectorySeparatorChar);
-			string[] b = target.Split(Path.DirectorySeparatorChar);
-			int common = 0;
-			while (common < a.Length && common < b.Length && string.Equals(a[common], b[common], StringComparison.OrdinalIgnoreCase)) common++;
-			if (common == 0) return null;
-			List<string> parts = new List<string>();
-			for (int i = common; i < a.Length; i++) parts.Add("..");
-			for (int i = common; i < b.Length; i++) parts.Add(b[i]);
-			return string.Join("\\", parts);
 		}
 
 		/// <summary>The source's touch zones (Panel.animated.xml), made as OpenBVE's panel parser makes them, moved by Place.</summary>

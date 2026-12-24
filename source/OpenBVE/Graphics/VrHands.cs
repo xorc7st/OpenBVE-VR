@@ -44,6 +44,13 @@ namespace OpenBve.Graphics
 		private static readonly double[][][] skin = new double[2][][];
 		private static readonly double[][] placement = new double[2][];
 		private static readonly bool[] visible = new bool[2];
+		// the hand model couldn't be loaded: no hands to see, but the fingertips still press things, from the controllers' own
+		// place (DESIGN §17.44)
+		private static readonly bool[] bare = new bool[2], barePointing = new bool[2];
+		private static readonly Vector3[] bareTip = new Vector3[2];
+		/// <summary>The index fingertip of a pointing right hand in the grip's frame, as the hand model has it (the left's is
+		/// its mirror image). The self-test checks it against the model.</summary>
+		internal static readonly Vector3 TipInGrip = new Vector3(-0.002, -0.121, -0.027);
 		private static readonly double[] curlIndex = new double[2], curlFingers = new double[2], thumbRest = new double[2];
 		private static Vector3 lightDirection = new Vector3(0, 1, 0);
 
@@ -164,17 +171,11 @@ namespace OpenBve.Graphics
 			{
 				modelFailed = true;
 				Program.FileSystem.AppendToLogFile("VR: hands disabled, could not load " + path + ": " + ex.Message);
+				VrNotice.Show("The hands can't be shown: a file is missing.\nRun the OpenBVE VR Setup again to repair it.", 12.0);
 				return false;
 			}
 		}
 
-		/// <summary>Poses both hands for this frame.</summary>
-		/// <param name="input">The controllers.</param>
-		/// <param name="dt">Seconds since the last frame.</param>
-		/// <param name="gripToWorld">Maps a grip pose (play space) to a world position and axes.</param>
-		/// <param name="up">The cab's up direction, for the light.</param>
-		/// <param name="forward">The cab's forward direction, for the light.</param>
-		/// <param name="playerScale">Player size: 1 = real size; smaller makes the world look bigger.</param>
 		// A hand held on a cab handle (VrCabHandle): drawn at the handle's grip instead of the controller.
 		private static readonly bool[] locked = new bool[2];
 		private static readonly Vector3[] lockP = new Vector3[2], lockX = new Vector3[2], lockY = new Vector3[2], lockZ = new Vector3[2];
@@ -315,7 +316,9 @@ namespace OpenBve.Graphics
 			Vector3 l2 = Vector3.Normalize(ll - la * Vector3.Dot(ll, la)), l3 = Vector3.Cross(la, l2);
 			Vector3 wa = Vector3.Normalize(across), w2 = along - wa * Vector3.Dot(along, wa);
 			w2 = w2.NormSquared() > 1e-12 ? Vector3.Normalize(w2) : Vector3.Cross(wa, new Vector3(0, 1, 0));
-			Vector3 w3 = Vector3.Cross(wa, w2);
+			// OpenBVE's world is left-handed and the grip's own space isn't, so the third axis goes the other way round
+			// here (it didn't: a right hand on a key was drawn as a left one, DESIGN §17.44)
+			Vector3 w3 = Vector3.Cross(w2, wa);
 			// world = W * L^T * local: column k of the grip axes is W * (row k of L)
 			gx = wa * la.X + w2 * l2.X + w3 * l3.X;
 			gy = wa * la.Y + w2 * l2.Y + w3 * l3.Y;
@@ -401,6 +404,42 @@ namespace OpenBve.Graphics
 				"{0}key pinch: thumb pad and index side {1:0.0} mm apart (joint centres; thumb {11:0.0} mm from where it's wanted; thumb angles {12}), at {2:0.000},{3:0.000},{4:0.000} in the grip; across {5:0.00},{6:0.00},{7:0.00}, shank {8:0.00},{9:0.00},{10:0.00}.",
 				pinchOk ? "ok   " : "FAIL ", KeyPinchGap * 1000, keyHold.X, keyHold.Y, keyHold.Z, keyAcross.X, keyAcross.Y, keyAcross.Z, keyAlong.X, keyAlong.Y, keyAlong.Z, KeyPinchMiss * 1000,
 				keyThumb == null ? "-" : string.Join(" ", Array.ConvertAll(keyThumb, x => x.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)))));
+			// a hand on a key must be that hand, not its mirror image: its axes have the handedness of a real grip's
+			// (x right, y up, z back is side, up, -direction in OpenBVE's world: a determinant of -1)
+			for (int h = 0; h < 2; h++)
+			{
+				GripForKeyPinch(h, new Vector3(1, 2, 3), new Vector3(0.2, 1.0, 0.1), new Vector3(1.0, -0.1, 0.6), 1.0, out Vector3 gp, out Vector3 gx, out Vector3 gy, out Vector3 gz);
+				double det = Vector3.Dot(Vector3.Cross(gx, gy), gz);
+				KeyPinchAt(h, gp, gx, gy, gz, 1.0, out Vector3 back, out _, out _);
+				bool handOk = Math.Abs(det + 1.0) < 1e-6 && (back - new Vector3(1, 2, 3)).Norm() < 1e-9;
+				if (!handOk) failures++;
+				log((handOk ? "ok   " : "FAIL ") + "a " + (h == 0 ? "left" : "right") + " hand on a key is drawn as " + (det < 0.0 ? "itself" : "the other hand (mirrored)") + ".");
+			}
+			// the fingertip used when the hand model is missing is where the model has it
+			for (int h = 0; h < 2; h++)
+			{
+				double curl = curlIndex[h];
+				bool shown = visible[h];
+				double[] at = (double[])placement[h].Clone();
+				visible[h] = true;
+				curlIndex[h] = 0.0;
+				PoseHand(skin[h], 0.0, 0.1, 0.0);
+				Place(h, Vector3.Zero, new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1), 1.0);
+				IndexTip(h, out Vector3 modelled, out _);
+				Vector3 plain = BareTipForTest(h, new VrHandState { PoseValid = true, Qw = 1.0 }, (double px, double py, double pz, double qx, double qy, double qz, double qw, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z) =>
+				{
+					p = new Vector3(px, py, pz);
+					x = new Vector3(1, 0, 0);
+					y = new Vector3(0, 1, 0);
+					z = new Vector3(0, 0, 1);
+				}, 1.0);
+				visible[h] = shown;
+				curlIndex[h] = curl;
+				Array.Copy(at, placement[h], 16);
+				double apart = (modelled - plain).Norm();
+				if (apart > 0.006) failures++;
+				log((apart <= 0.006 ? "ok   " : "FAIL ") + "without the hand model the " + (h == 0 ? "left" : "right") + " fingertip is " + (apart * 1000).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " mm from where the model has it.");
+			}
 			// through IndexTip: a pointing right hand placed at the origin, unscaled
 			bool wasVisible = visible[1];
 			double[] wasPlacement = (double[])placement[1].Clone();
@@ -433,6 +472,12 @@ namespace OpenBve.Graphics
 		{
 			tip = Vector3.Zero;
 			pointing = false;
+			if (bare[hand])
+			{
+				tip = bareTip[hand];
+				pointing = barePointing[hand] && !locked[hand];
+				return true;
+			}
 			if (!visible[hand] || fingerChains == null)
 			{
 				return false;
@@ -448,11 +493,19 @@ namespace OpenBve.Graphics
 			return true;
 		}
 
+		/// <summary>Poses both hands for this frame.</summary>
+		/// <param name="input">The controllers.</param>
+		/// <param name="dt">Seconds since the last frame.</param>
+		/// <param name="gripToWorld">Maps a grip pose (play space) to a world position and axes.</param>
+		/// <param name="up">The cab's up direction, for the light.</param>
+		/// <param name="forward">The cab's forward direction, for the light.</param>
+		/// <param name="playerScale">Player size: 1 = real size; smaller makes the world look bigger.</param>
 		internal static void Update(VrInput input, double dt, GripToWorld gripToWorld, Vector3 up, Vector3 forward, double playerScale)
 		{
-			visible[0] = visible[1] = false;
+			visible[0] = visible[1] = bare[0] = bare[1] = false;
 			if (!EnsureModel())
 			{
+				for (int h = 0; h < 2; h++) Bare(h, input != null && input.Ready ? input.Hand(h) : default(VrHandState), gripToWorld, playerScale);
 				return;
 			}
 			lightDirection = Vector3.Normalize(up * 0.85 - forward * 0.35 + Vector3.Cross(up, forward) * 0.25);
@@ -505,6 +558,24 @@ namespace OpenBve.Graphics
 				}
 				Place(h, p, gx, gy, gz, playerScale);
 			}
+		}
+
+		/// <summary>A hand without a model: only its fingertip.</summary>
+		private static void Bare(int h, VrHandState s, GripToWorld gripToWorld, double scale)
+		{
+			if (!s.PoseValid) return;
+			gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out Vector3 p, out Vector3 gx, out Vector3 gy, out Vector3 gz);
+			bare[h] = true;
+			barePointing[h] = !s.TriggerTouch;
+			bareTip[h] = p + scale * (gx * (h == 0 ? -TipInGrip.X : TipInGrip.X) + gy * TipInGrip.Y + gz * TipInGrip.Z);
+		}
+
+		/// <summary>Self-test: this hand's fingertip without a hand model, from the same pose.</summary>
+		internal static Vector3 BareTipForTest(int h, VrHandState s, GripToWorld gripToWorld, double scale)
+		{
+			Bare(h, s, gripToWorld, scale);
+			bare[h] = false;
+			return bareTip[h];
 		}
 
 		// Scratch matrices for posing, so a frame allocates nothing.
@@ -808,7 +879,7 @@ void main()
 			if (vao != 0) { GL.DeleteVertexArray(vao); vao = 0; }
 			if (vbo != 0) { GL.DeleteBuffer(vbo); vbo = 0; }
 			if (ebo != 0) { GL.DeleteBuffer(ebo); ebo = 0; }
-			visible[0] = visible[1] = false;
+			visible[0] = visible[1] = bare[0] = bare[1] = false;
 		}
 	}
 }

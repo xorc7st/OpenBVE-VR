@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- OpenBVE VR kit for the Kawasaki R211A 2025. Nothing in the train's own folder is changed. DESIGN §11a. -->
 <VrCab version="1" division="B">
+  <!-- The two yellow HORN buttons on the console, left and right of the master controller (only painted in its photo,
+       New cab/Panel1.png, as the PTT is: DESIGN §17.44). -->
+  <Button control="0" name="horn (left)"  from="New cab/Cab.b3d" at="0.5633,2.0562,-0.8444" radius="0.036" push="0,-1,0" travel="0.0035" action="Command:HornPrimary" mode="hold" />
+  <Button control="1" name="horn (right)" from="New cab/Cab.b3d" at="0.9789,2.0562,-0.8211" radius="0.033" push="0,-1,0" travel="0.0035" action="Command:HornPrimary" mode="hold" />
   <!-- The door panel on the cab's right wall (step 11): a box (New cab/Cab.b3d, texture YourStuff.png) whose face is a
        photo, in two planes: the top half (lamps, PARTIAL CLOSE, SHUTTLE) faces into the cab, the bottom half (OPEN, BUZZER,
        CLOSE, LOCAL RECYCLE, the key switch, DEZONING) is turned towards the driver. Positions are the cab model's own
@@ -47,13 +51,34 @@
   <Button control="57" name="SHUTTLE" from="LeftDoorPanel.csv" at="-1.0979,2.4077,-0.644" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="None" />
   <Button control="58" name="DEZONING" from="LeftDoorPanel.csv" at="-1.04,2.3405,-0.6204" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="None" />
   <Button control="59" name="LOCAL RECYCLE" from="LeftDoorPanel.csv" at="-1.095,2.2285,-0.6428" radius="0.0112" push="-0.3779,0,0.9258" travel="0.0040" action="None" />
+  <!-- Talking to the passengers (DESIGN §17.43): hold the button in and speak; your voice comes out of every car's
+       speakers (PA), or, with ICS, only the other cabs'. No door key needed. They are the green PA and ICS
+       buttons on the communications panel ahead, and light up while you talk; the PTT button on the desk
+       does the same as PA. The conductor's cab has the panel too. -->
+  <Button control="80" name="PA" from="New cab/Cab.b3d" at="0.5095,2.7841,-0.5151" radius="0.0078" shape="square" push="0,0,1" travel="0.003" action="Intercom:PA" mode="hold" lamp="pressed" color="70,255,150"
+          conductor="New cab/Cab.b3d" conductorat="0.5095,2.7819,-0.5151" />
+  <Button control="81" name="ICS" from="New cab/Cab.b3d" at="0.5095,2.7613,-0.5151" radius="0.0078" shape="square" push="0,0,1" travel="0.003" action="Intercom:IC" mode="hold" lamp="pressed" color="70,255,150"
+          conductor="New cab/Cab.b3d" conductorat="0.5095,2.7585,-0.5151" />
+  <Button control="82" name="PTT" from="New cab/Cab.b3d" at="1.0823,2.0562,-0.8362" radius="0.0110" push="0,-1,0" travel="0.003" action="Intercom:PA" mode="hold" />
+
+  <!-- The reverser arrow (DESIGN §17.43), only painted on the console (Panel1.png): made to stand up and turn. Pinch it with
+       the index trigger and twist, or slide it round. Forward is to the right, neutral straight ahead; the places are the photo's pixels. -->
+  <Reverser part="New cab/Cab.b3d" photo="Panel1.png" size="1936,466" pivot="1198,220" shape="31,0 21,7 -20,7 -20,-7 21,-7" arrow="1222,137 1235,158 1234,228 1207,228 1209,160"
+            neutral="1198,157" forward="1225,166" mark="1171,166,6,8,1225,166,-1 1198,157.5,3.5,3,1198,162.5,1"
+            cover="1222,133 1230,137 1234.5,147 1240,154 1241,180 1241,234 1234,246 1218,258 1186,257 1182,248 1183,230 1173,216 1173,204 1183,194 1184,177 1204,152 1216,137" clean="-112,0" rise="0.013" />
+
   <!-- Conductor mode (/vrrole=conductor, DESIGN §17.25): both door panels are copied into the cab of car 5 (car 4
        counting from 0: a reversed car, so they're mirrored), whose body has the same cab. Every button and lamp on them
        gets a twin there (controls + 100) that works only with the key turned in that panel's keyhole: each panel works
-       the doors on its own side of the train, its left column cars 1-5 and its right column cars 6-10. The T/O (the AI)
-       buzzes twice once the doors are shut; buzz back twice and the train leaves. -->
-  <Conductor car="4" mirror="true" name="conductor's right panel" panel="New cab/cab.b3d" onto="New cab/cab.b3d" min="0.95,2.20,-1.10" max="1.25,3.05,-0.55" face="1,0,0" plate="1.19"
-             keyhole="1.0746,2.4171,-0.9471" buzzerbutton="BUZZER" signal="2" controls="100"
+       the doors on its own side of the train, each column the cars on that side of you as you face it (DESIGN §17.42).
+       The T/O (the AI) buzzes twice once the doors are shut; buzz back twice and the train leaves.
+       The body's cab is an older model than the driver's on the right wall: its door panel is 18 cm further forward, 10%
+       narrower and only a photo. The copy goes there (shift=, matched by the photo's corners) in place of that one
+       (clear=), or two panels stand side by side; the narrow strips beside it are the body's own. -->
+  <Conductor car="4" mirror="true" name="conductor's right panel" panel="New cab/cab.b3d" onto="New cab/cab.b3d" min="0.95,2.20,-1.11" max="1.25,3.05,-0.72" face="1,0,0"
+             only="YourStuff.png;YourStuff2.png;9877.png" shift="0.030,0.003,0.180"
+             clear="YourStuff.png;9877.png" clearmin="1.05,2.23,-0.89" clearmax="1.24,3.01,-0.5425"
+             keyhole="1.0746,2.4171,-0.9471" keyin="0.767,0.098,0.634" buzzerbutton="BUZZER" signal="2" controls="100"
              buzzer="Sounds/Buzzer.wav" key="../Common/VaporKey.csv">
     <Panel name="conductor's left panel" panel="LeftDoorPanel.csv" min="-1.26,2.04,-0.73" max="-0.94,2.83,-0.54" face="-0.3779,0,0.9258" keyhole="-1.0979,2.3393,-0.6467" />
   </Conductor>

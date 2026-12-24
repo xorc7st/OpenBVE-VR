@@ -61,11 +61,11 @@ namespace CsvRwRouteParser
 			FreeObjects.TryGetValue(Type, out UnifiedObject obj);
 			obj?.CreateObject(wpos, GroundTransformation, new Transformation(Yaw, Pitch, Roll), new ObjectCreationParameters(TrackPosition, StartingDistance, EndingDistance));
 			Board(obj, wpos, GroundTransformation, TrackPosition);
-			Watch(obj, wpos, GroundTransformation, TrackPosition);
+			Watch(obj, wpos, GroundTransformation, TrackPosition, Height);
 		}
 
 		/// <summary>OpenBVE VR: if the route's VR file asks about this model, note where it went: its origin and its own axes.</summary>
-		private void Watch(UnifiedObject obj, Vector3 position, Transformation baseTransformation, double trackPosition)
+		private void Watch(UnifiedObject obj, Vector3 position, Transformation baseTransformation, double trackPosition, double height = 0.0)
 		{
 			if (obj == null || !Watched.TryGetValue(Type, out string file) || Plugin.CurrentRoute?.VrPlacedObjects == null)
 			{
@@ -81,7 +81,7 @@ namespace CsvRwRouteParser
 			}
 			Plugin.CurrentRoute.VrPlacedObjects.Add(new VrPlacedObject
 			{
-				File = file, Position = position, X = Axis(new Vector3(1, 0, 0)), Y = Axis(new Vector3(0, 1, 0)), Z = Axis(new Vector3(0, 0, 1)), TrackPosition = trackPosition
+				File = file, Position = position, X = Axis(new Vector3(1, 0, 0)), Y = Axis(new Vector3(0, 1, 0)), Z = Axis(new Vector3(0, 0, 1)), TrackPosition = trackPosition, Height = height
 			});
 		}
 

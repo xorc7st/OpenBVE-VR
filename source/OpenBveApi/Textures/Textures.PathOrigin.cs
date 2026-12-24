@@ -75,6 +75,7 @@ namespace OpenBveApi.Textures
 				return false;
 			}
 
+			(texture.Origin as ByteArrayOrigin)?.ReadFrom(this); // OpenBVE VR: so its pixels can be let go
 			return true;
 		}
 

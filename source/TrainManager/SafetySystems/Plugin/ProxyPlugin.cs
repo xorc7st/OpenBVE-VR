@@ -257,60 +257,79 @@ namespace TrainManager.SafetySystems {
 				}
 				data = proxyData.Data;
 			}
-			catch
+			catch (Exception ex)
 			{
-				lastError = externalCrashed.ToString();
+				lastError = ex.ToString(); // OpenBVE VR: was the flag below, so the log only said "False"
+				externalCrashed = true;
+			}
+		}
+
+		/// <summary>OpenBVE VR: a call the helper program doesn't take (it has died, or the line to it is closed) unloads the
+		/// plugin at the next Elapse, as a failed Elapse does, instead of ending the game.</summary>
+		private void Tell(Action call)
+		{
+			if (externalCrashed)
+			{
+				return;
+			}
+			try
+			{
+				call();
+			}
+			catch (Exception ex)
+			{
+				lastError = ex.ToString();
 				externalCrashed = true;
 			}
 		}
 
 		protected override void SetReverser(int reverser)
 		{
-			pipeProxy.SetReverser(reverser);
+			Tell(() => pipeProxy.SetReverser(reverser));
 		}
 
 		protected override void SetPower(int powerNotch)
 		{
-			pipeProxy.SetPowerNotch(powerNotch);
+			Tell(() => pipeProxy.SetPowerNotch(powerNotch));
 		}
 
 		protected override void SetBrake(int brakeNotch)
 		{
-			pipeProxy.SetBrake(brakeNotch);
+			Tell(() => pipeProxy.SetBrake(brakeNotch));
 		}
 
 		public override void KeyDown(VirtualKeys key)
 		{
-			pipeProxy.KeyDown(key);
+			Tell(() => pipeProxy.KeyDown(key));
 		}
 
 		public override void KeyUp(VirtualKeys key)
 		{
-			pipeProxy.KeyUp(key);
+			Tell(() => pipeProxy.KeyUp(key));
 		}
 
 		public override void HornBlow(HornTypes type)
 		{
-			pipeProxy.HornBlow(type);
+			Tell(() => pipeProxy.HornBlow(type));
 		}
 
 		public override void DoorChange(DoorStates oldState, DoorStates newState)
 		{
-			pipeProxy.DoorChange(oldState, newState);
+			Tell(() => pipeProxy.DoorChange(oldState, newState));
 		}
 
 		protected override void SetSignal(SignalData[] signal)
 		{
 			if (LastAspects.Length == 0 || signal[0].Aspect != LastAspects[0])
 			{
-				pipeProxy.SetSignal(signal[0].Aspect);
+				Tell(() => pipeProxy.SetSignal(signal[0].Aspect));
 			}
 		}
 
 		protected override void SetBeacon(BeaconData beacon)
 		{
 			AI?.SetBeacon(beacon);
-			pipeProxy.SetBeacon(beacon);
+			Tell(() => pipeProxy.SetBeacon(beacon));
 		}
 
 		protected override void PerformAI(AIData data)
@@ -332,7 +351,7 @@ namespace TrainManager.SafetySystems {
 
 		public override void KeepAlive()
 		{
-			pipeProxy.KeepAlive();
+			Tell(() => pipeProxy.KeepAlive());
 		}
 	}
 }

@@ -11,7 +11,7 @@ namespace RouteManager2.Events
 		private readonly BackgroundHandle previousBackground;
 
 		/// <summary>The background which applies after this point</summary>
-		private readonly BackgroundHandle nextBackground;
+		public readonly BackgroundHandle nextBackground; // OpenBVE VR: public, so its picture can be loaded in advance (VrPreload)
 
 		public BackgroundChangeEvent(CurrentRoute CurrentRoute, double TrackPositionDelta, BackgroundHandle PreviousBackground, BackgroundHandle NextBackground) : base(TrackPositionDelta)
 		{

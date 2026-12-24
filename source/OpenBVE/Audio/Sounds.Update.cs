@@ -23,6 +23,12 @@ namespace OpenBve
 			 * */
 			Vector3 listenerPosition = Program.Renderer.Camera.AbsolutePosition;
 			Orientation3 listenerOrientation = new Orientation3(Program.Renderer.Camera.AbsoluteSide, Program.Renderer.Camera.AbsoluteUp, Program.Renderer.Camera.AbsoluteDirection);
+			if (Graphics.VrRenderer.Heard)
+			{
+				// OpenBVE VR: heard from the head as it's turned now (the camera is back at the driver's eye point between frames)
+				listenerPosition = Graphics.VrRenderer.EarAt;
+				listenerOrientation = Graphics.VrRenderer.EarsTurned;
+			}
 			Vector3 listenerVelocity;
 			if (Program.Renderer.Camera.CurrentMode == CameraViewMode.Interior || Program.Renderer.Camera.CurrentMode == CameraViewMode.InteriorLookAhead || Program.Renderer.Camera.CurrentMode == CameraViewMode.Exterior) {
 				CarBase car = TrainManager.PlayerTrain.Cars[TrainManager.PlayerTrain.DriverCar];

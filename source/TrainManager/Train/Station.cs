@@ -109,6 +109,15 @@ namespace TrainManager.Trains
 					tb = TrainManagerBase.CurrentRoute.Stations[i].Stops[n].BackwardTolerance;
 					StationDistanceToStopPoint = p1 - p0;
 				}
+				else if (TrainManagerBase.CurrentRoute.Stations[i].Stops.Length > 0)
+				{
+					// OpenBVE VR: a track with no stop of its own (a platform reached over a punch box's points): the stop on the
+					// station's other track is about where this one's would be, or before it. It counted as standing at the stop
+					// anywhere from the station's start on
+					StationDistanceToStopPoint = TrainManagerBase.CurrentRoute.Stations[i].GetStopPosition(this) - FrontCarTrackPosition;
+					tf = double.MaxValue;
+					tb = 60.0;
+				}
 				else
 				{
 					StationDistanceToStopPoint = 0.0;

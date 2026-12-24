@@ -1,5 +1,6 @@
 ﻿using System;
 using OpenBveApi.Routes;
+using OpenBveApi.Trains;
 
 namespace RouteManager2.Events
 {
@@ -17,8 +18,15 @@ namespace RouteManager2.Events
 			currentRoute = route;
 		}
 
+		/// <summary>OpenBVE VR: the camera is being taken along with a train that jumped</summary>
+		public static bool CameraJumps;
+
 		public override void Trigger(int direction, TrackFollower trackFollower)
 		{
+			if (CameraJumps || trackFollower.Train != null && trackFollower.Train.StationState == TrainStopState.Jumping)
+			{
+				return; // OpenBVE VR: a jump to a station stays on the track it was given, whichever way the points on the way are set
+			}
 			switch (trackFollower.TriggerType)
 			{
 				case EventTriggerType.FrontBogieAxle:

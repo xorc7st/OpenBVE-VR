@@ -709,6 +709,10 @@ namespace TrainManager.Car
 		/// <summary>OpenBVE VR: also show and move every car's body (exterior section, which holds its passenger
 		/// interior) while the cab view is on, so the cab and the cars are one space. Set by the VR renderer each frame.</summary>
 		public static bool VrTrainVisible;
+		/// <summary>OpenBVE VR: your head is out of the train (a cab window): its trucks and couplers show as well. OpenBVE
+		/// leaves them out of the cab view, and seen from outside the cars hung in the air (DESIGN §17.44).</summary>
+		public static bool VrHeadOut;
+		private bool vrTrucksShown;
 		/// <summary>OpenBVE VR: with VrTrainVisible, only the cars within VrCarReach of this one show (and are moved); -1 all.</summary>
 		public static int VrNearCar = -1;
 		public static int VrCarReach = int.MaxValue;
@@ -772,7 +776,7 @@ namespace TrainManager.Car
 						min = new Vector3(Math.Min(min.X, q.X), Math.Min(min.Y, q.Y), Math.Min(min.Z, q.Z));
 						max = new Vector3(Math.Max(max.X, q.X), Math.Max(max.Y, q.Y), Math.Max(max.Z, q.Z));
 					}
-					Vector3 offset = new Vector3(st.Translation.Row3.X, st.Translation.Row3.Y, st.Translation.Row3.Z);
+					Vector3 offset = new Vector3(st.Translation.Row3.X, st.Translation.Row3.Y, -st.Translation.Row3.Z);
 					min += offset;
 					max += offset;
 					// its surface: a strip map's hundreds of lit dots spread over the car add up to little; seats, walls,
@@ -826,6 +830,30 @@ namespace TrainManager.Car
 			return true;
 		}
 
+		/// <summary>OpenBVE VR: another train's car (DESIGN §17.44). Each took as long as your own train, also out of sight and
+		/// kilometres away: an R142's ten cars have 18,561 parts, and two such trains took more than a headset's frame. One out of
+		/// sight is worked out every 8th frame, in turn; one beyond 60 m without the parts inside it.</summary>
+		private void UpdateOther(CarSection section, Vector3 p, Vector3 d, Vector3 s, byte dnb, double timeElapsed, bool forceUpdate, bool enableDamping, double distanceSquared)
+		{
+			vrFrame++;
+			if (!forceUpdate && !CurrentlyVisible && vrOtherShown == false && ((vrFrame + Index) & 7) != 0)
+			{
+				vrSkipped += timeElapsed;
+				return;
+			}
+			vrOtherShown = CurrentlyVisible;
+			int detail = distanceSquared < 60.0 * 60.0 ? 2 : 0;
+			vrThrottle = true;
+			vrDetailChanged = detail != vrLastDetail;
+			vrLastDetail = detail;
+			UpdateSection(section, p, d, s, dnb, timeElapsed + vrSkipped, forceUpdate, enableDamping, detail);
+			vrThrottle = false;
+			vrSkipped = 0.0;
+		}
+
+		private double vrSkipped;
+		private bool vrOtherShown = true;
+
 		/// <summary>Moves and animates one section's objects (the always-shown group and the current additional group).</summary>
 		private void UpdateSection(CarSection section, Vector3 p, Vector3 d, Vector3 s, byte dnb, double TimeElapsed, bool ForceUpdate, bool EnableDamping, int detail = 2)
 		{
@@ -863,6 +891,26 @@ namespace TrainManager.Car
 		/// <summary>OpenBVE VR: this car's detail level changed this frame (left-out parts are hidden again).</summary>
 		private bool vrDetailChanged = true;
 		private int vrLastDetail = -1;
+
+		/// <summary>OpenBVE VR: where a flat cab's picture belongs in the car: round the driver's eye point, turned as the desktop's
+		/// camera is for it (DriverYaw, DriverPitch: so that the track's far end lies where the picture has its windshield).</summary>
+		private void VrPlaceFlat(Vector3 position, Vector3 d, Vector3 s)
+		{
+			Vector3 u = Up;
+			AnimatedObject.VrOverlayAt = position + s * Driver.X + u * Driver.Y + d * Driver.Z;
+			if (baseTrain != null && baseTrain.CurrentDirection == TrackDirection.Reverse)
+			{
+				d = -d; // the driver faces the car's back
+				s = -s;
+			}
+			d.Rotate(u, DriverYaw);
+			s.Rotate(u, DriverYaw);
+			d.Rotate(s, -DriverPitch);
+			u.Rotate(s, -DriverPitch);
+			AnimatedObject.VrOverlayDirection = d;
+			AnimatedObject.VrOverlayUp = u;
+			AnimatedObject.VrOverlaySide = s;
+		}
 
 		private void UpdateElements(CarSection section, int g, Vector3 p, Vector3 d, Vector3 s, byte dnb, double TimeElapsed, bool ForceUpdate, bool EnableDamping, int detail)
 		{
@@ -936,13 +984,22 @@ namespace TrainManager.Car
 			// Updates the brightness value
 			byte dnb = (byte)Brightness.CurrentBrightness(TrainManagerBase.Renderer.Lighting.DynamicCabBrightness, 0.0);
 			// update current section
+			bool other = VrTrainVisible && (baseTrain == null || !baseTrain.IsPlayerTrain); // OpenBVE VR: another train, while the headset draws the cab
 			if (CarSections.TryGetValue(CurrentCarSection, out CarSection currentCarSection))
 			{
-				UpdateSection(currentCarSection, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping);
+				if (other && CurrentCarSection == CarSectionType.Exterior)
+				{
+					UpdateOther(currentCarSection, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping, dist);
+				}
+				else
+				{
+					UpdateSection(currentCarSection, p, d, s, dnb, TimeElapsed, ForceUpdate, EnableDamping);
+				}
 			}
 			// OpenBVE VR: the car body (with its passenger interior) also shows in the cab view, so the cab and the train
 			// are one space to walk through (DESIGN §10.1, D17).
-			if (VrTrainVisible && (VrNearCar < 0 || Math.Abs(Index - VrNearCar) <= VrCarReach) && CurrentCarSection != CarSectionType.Exterior && CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior))
+			// Only the player's: another train that isn't there yet, or has gone, must not show (DESIGN §17.44).
+			if (VrTrainVisible && !other && (VrNearCar < 0 || Math.Abs(Index - VrNearCar) <= VrCarReach) && CurrentCarSection != CarSectionType.Exterior && CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior))
 			{
 				VrDoorsCar = VrOwnDoors ? Index : -1;
 				int far = VrNearCar < 0 ? 0 : Math.Abs(Index - VrNearCar);
@@ -972,6 +1029,16 @@ namespace TrainManager.Car
 						}
 					}
 				}
+			}
+			if (CurrentCarSection == CarSectionType.Exterior) vrTrucksShown = false; // (an outside view shows them itself, and leaving it hides them)
+			bool trucks = VrHeadOut && vrExteriorShown;
+			if (CurrentCarSection != CarSectionType.Exterior && trucks != vrTrucksShown)
+			{
+				// OpenBVE VR: see VrHeadOut
+				vrTrucksShown = trucks;
+				FrontBogie.ChangeSection(trucks ? 0 : -1);
+				RearBogie.ChangeSection(trucks ? 0 : -1);
+				Coupler?.ChangeSection(trucks ? 0 : -1);
 			}
 			//Update camera restriction
 
@@ -1004,6 +1071,7 @@ namespace TrainManager.Car
 			if (CarSection.Type == ObjectType.Overlay & (TrainManagerBase.Renderer.Camera.CurrentRestriction != CameraRestrictionMode.NotAvailable && TrainManagerBase.Renderer.Camera.CurrentRestriction != CameraRestrictionMode.Restricted3D))
 			{
 				p = new Vector3(Driver.X, Driver.Y, Driver.Z);
+				if (AnimatedObject.VrFixedOverlay) VrPlaceFlat(Position, Direction, Side);
 			}
 			else
 			{
@@ -1074,6 +1142,7 @@ namespace TrainManager.Car
 			if (CarSection.Type == ObjectType.Overlay & (TrainManagerBase.Renderer.Camera.CurrentRestriction != CameraRestrictionMode.NotAvailable && TrainManagerBase.Renderer.Camera.CurrentRestriction != CameraRestrictionMode.Restricted3D))
 			{
 				p = new Vector3(Driver.X, Driver.Y, Driver.Z);
+				if (AnimatedObject.VrFixedOverlay) VrPlaceFlat(Position, Direction, Side);
 			}
 			else
 			{

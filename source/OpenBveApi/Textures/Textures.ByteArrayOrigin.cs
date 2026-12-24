@@ -22,6 +22,36 @@ namespace OpenBveApi.Textures
 
 		private readonly double FrameInterval;
 
+		/// <summary>OpenBVE VR: the file these pixels were read from, or a null reference.</summary>
+		private TextureOrigin File;
+
+		/// <summary>OpenBVE VR: says which file the pixels can be read from again.</summary>
+		internal void ReadFrom(TextureOrigin file)
+		{
+			File = file;
+		}
+
+		/// <summary>OpenBVE VR: how much memory the pixels take now.</summary>
+		public long Kept
+		{
+			get
+			{
+				long n = 0;
+				if (File != null) foreach (byte[] b in TextureBytes) n += b?.LongLength ?? 0;
+				return n;
+			}
+		}
+
+		/// <summary>OpenBVE VR: lets the pixels go, if they can be read from their file again when they are needed. (They stayed
+		/// in memory after they were on the graphics card: about 2 GB on a long route.)</summary>
+		internal void Release()
+		{
+			if (File != null && TextureBytes.Length == 1)
+			{
+				TextureBytes[0] = null; // the array itself stays: it's what tells this origin from others
+			}
+		}
+
 		/// <summary>Creates a byte array origin</summary>
 		/// <param name="width">The width of the underlying texture</param>
 		/// <param name="height">The height of the underlying texture</param>
@@ -104,6 +134,10 @@ namespace OpenBveApi.Textures
 		/// <returns>Whether the texture could be obtained successfully.</returns>
 		public override bool GetTexture(out Texture texture)
 		{
+			if (TextureBytes[0] == null)
+			{
+				return File.GetTexture(out texture); // OpenBVE VR: let go (see Release)
+			}
 			if (Palette32 != null)
 			{
 				if (TextureBytes.Length == 1)

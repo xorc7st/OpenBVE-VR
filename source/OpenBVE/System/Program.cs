@@ -58,6 +58,9 @@ namespace OpenBve {
 
 		// --- functions ---
 		
+		/// <summary>OpenBVE VR: lines for the log from before it's started afresh (which wiped them).</summary>
+		internal static readonly System.Collections.Generic.List<string> VrEarlyLog = new System.Collections.Generic.List<string>();
+
 		/// <summary>Is executed when the program starts.</summary>
 		/// <param name="args">The command-line arguments.</param>
 		[STAThread]
@@ -104,6 +107,7 @@ namespace OpenBve {
 
 			// --- check the command-line arguments for route and train ---
 			LaunchParameters result = CommandLine.ParseArguments(args);
+			if (Graphics.VrMenu.NoBoxes) Graphics.VrGuard.Arm(); // OpenBVE VR: a crash in a driver, or memory running out, isn't silent
 			
 			try
 			{
@@ -179,19 +183,22 @@ namespace OpenBve {
 			
 			
 			// --- check whether route and train exist ---
+			string vrMissing = ""; // OpenBVE VR: what isn't there; the start menu in the headset says so (DESIGN §17.44)
 			if (result.RouteFile != null) {
 				if (!System.IO.File.Exists(result.RouteFile))
 				{
+					vrMissing = "That route isn't there: " + result.RouteFile + "  ";
 					result.RouteFile = null;
 				}
 			}
 			if (result.TrainFolder != null) {
 				if (!System.IO.Directory.Exists(result.TrainFolder)) {
+					vrMissing += "That train isn't there: " + result.TrainFolder;
 					result.TrainFolder = null;
 				}
 			}
 			// --- if a route was provided but no train, try to use the route default ---
-			if (result.RouteFile != null && result.TrainFolder == null)
+			if (result.RouteFile != null && result.TrainFolder == null && !(Graphics.VrRenderer.Requested && vrMissing.Length > 0))
 			{
 				if (!CurrentHost.LoadPlugins(FileSystem, Interface.CurrentOptions, out string error, TrainManager, Renderer))
 				{
@@ -205,7 +212,14 @@ namespace OpenBve {
 					if (Program.CurrentHost.Plugins[i].Route != null && Program.CurrentHost.Plugins[i].Route.CanLoadRoute(result.RouteFile))
 					{
 						object Route = Program.CurrentRoute; //must cast to allow us to use the ref keyword.
-						Program.CurrentHost.Plugins[i].Route.LoadRoute(result.RouteFile, result.RouteEncoding, null, null, null, true, ref Route);
+						// OpenBVE VR: with the object and sound folders (as Loading.cs), and a route that can't be read this way isn't kept: null, it ended the game before a window was up (DESIGN §17.44)
+						string railwayFolder = FileSystem.GetRailwayFolder(result.RouteFile, Application.StartupPath);
+						if (!Program.CurrentHost.Plugins[i].Route.LoadRoute(result.RouteFile, result.RouteEncoding, null, Path.CombineDirectory(railwayFolder, "Object"), Path.CombineDirectory(railwayFolder, "Sound"), true, ref Route) || Route == null)
+						{
+							VrEarlyLog.Add("The route's own train couldn't be looked up: " + Program.CurrentHost.Plugins[i].Route.LastException?.Message);
+							loaded = true;
+							break;
+						}
 						Program.CurrentRoute = (CurrentRoute) Route;
 						Program.Renderer.Lighting.OptionAmbientColor = CurrentRoute.Atmosphere.AmbientLightColor;
 						Program.Renderer.Lighting.OptionDiffuseColor = CurrentRoute.Atmosphere.DiffuseLightColor;
@@ -279,6 +293,7 @@ namespace OpenBve {
 			// OpenBVE VR: /vr=1 without a route or a train: the start menu in the headset, not the desktop's (DESIGN §17.20)
 			if (Graphics.VrRenderer.Requested && !Graphics.VrSelfTest.Requested && (result.RouteFile == null || result.TrainFolder == null))
 			{
+				Graphics.VrMenu.Given(result.TrainFolder, result.RouteFile, vrMissing.Length > 0 || result.RouteFile == null ? vrMissing.Trim() : "That route doesn't say which of your trains runs on it: pick one.");
 				Graphics.VrMenu.Pending = true;
 			}
 			if (Graphics.VrMenu.Pending)
@@ -340,10 +355,11 @@ namespace OpenBve {
 						for (int i = 0; i < TrainManager.Trains.Count; i++) {
 							if (TrainManager.Trains[i] != null && TrainManager.Trains[i].Plugin != null) {
 								if (TrainManager.Trains[i].Plugin.LastException != null) {
-									CrashHandler.LoadingCrash(ex.Message, true);
-									Program.ShowMessageBox(@"The train plugin " + TrainManager.Trains[i].Plugin.PluginTitle + @" caused a runtime exception: " + TrainManager.Trains[i].Plugin.LastException.Message, Application.ProductName);
+									CrashHandler.LoadingCrash(ex.ToString(), true); // OpenBVE VR: with where in the plugin it was
+									string pluginError = @"The train plugin " + TrainManager.Trains[i].Plugin.PluginTitle + @" caused a runtime exception: " + TrainManager.Trains[i].Plugin.LastException.Message;
+									if (!Graphics.VrMenu.NoBoxes) Program.ShowMessageBox(pluginError, Application.ProductName); // (OpenBVE VR)
 									found = true;
-									RestartArguments = "";
+									RestartArguments = VrRestart(pluginError);
 									break;
 								}
 							}
@@ -353,7 +369,7 @@ namespace OpenBve {
 							if (ex is DllNotFoundException)
 							{
 								Interface.AddMessage(MessageType.Critical, false, "The required system library " + ex.Message + " was not found on the system.");
-								switch (ex.Message)
+								if (!Graphics.VrMenu.NoBoxes) switch (ex.Message) // (OpenBVE VR)
 								{
 									case "libopenal.so.1":
 										Program.ShowMessageBox(@"openAL was not found on this system. \n Please install libopenal1 via your distribution's package management system.", Translations.GetInterfaceString(HostApplication.OpenBve, new[] { "program", "title" }));
@@ -376,13 +392,14 @@ namespace OpenBve {
 								Interface.AddMessage(MessageType.Critical, false, "The route and train loader encountered the following critical error: " + ex.Message);
 								CrashHandler.LoadingCrash(ex + Environment.StackTrace, false);
 							}
-							RestartArguments = "";
+							RestartArguments = VrRestart("The game stopped with an error: " + Graphics.VrGuard.Words(ex));
 						}
 					}
 				}
 				Deinitialize();
 			}
 			// --- restart the program if necessary ---
+			if (RestartArguments != null && !Graphics.VrGuard.MayStartAgain()) return; // OpenBVE VR
 			if (RestartArguments != null) {
 				string arguments;
 				if (FileSystem.RestartArguments.Length != 0 & RestartArguments.Length != 0) {
@@ -429,9 +446,18 @@ namespace OpenBve {
 			// end HACK //
 			string programVersion = @"v" + Application.ProductVersion + OpenBve.Program.VersionSuffix;
 			FileSystem.ClearLogFile(programVersion);
+			foreach (string line in VrEarlyLog) FileSystem.AppendToLogFile(line); // OpenBVE VR
 			return true;
 		}
 		
+		/// <summary>OpenBVE VR: how the game starts again after an error: at the desktop's menu, or in the headset at its start
+		/// menu, which says what happened. (Not after an error in that menu itself, or it would go round for ever.)</summary>
+		private static string VrRestart(string error)
+		{
+			if (string.IsNullOrEmpty(MainLoop.currentResult.RouteFile)) return Graphics.VrMenu.NoBoxes && !Graphics.VrRenderer.Requested ? null : "";
+			return Graphics.VrMenu.RestartAfter(error.TrimEnd('.', ' ', '\r', '\n') + ". A report is in " + FileSystem.SettingsFolder, "");
+		}
+
 		/// <summary>Deinitializes the program.</summary>
 		private static void Deinitialize()
 		{

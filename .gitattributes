@@ -8,6 +8,8 @@
 *.xml text
 *.csv text
 *.controls text
+# OpenBVE VR: a shell script with Windows line endings only runs in Git Bash
+*.sh text eol=lf
 
 *.dll binary
 *.exe binary

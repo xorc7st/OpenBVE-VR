@@ -98,8 +98,9 @@ namespace Plugin {
 							return true;
 						}
 
-						if (identifier1 == 0xE0FFD8FF | identifier1 == 0xE1FFD8FF) {
-							/* JPEG */
+						if ((identifier1 & 0x00FFFFFF) == 0x00FFD8FF) {
+							/* JPEG. OpenBVE VR: whatever its first part is, not only JFIF or Exif (DESIGN §17.44): one that starts
+							 * with its colour profile was refused, and the walls of the R142's car 5 cab stayed white */
 							return true;
 						}
 

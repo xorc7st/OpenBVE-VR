@@ -21,7 +21,7 @@
        specs/R32-left-door-panel.json). Each works its own side's doors, and only with the door key in its key switch,
        turned ("PUSH KEY AND TURN"). The panel's buttons aren't labelled in the photo: read as the R62a's labelled one,
        the row above the key is CLOSE and the row below it OPEN; the bottom row is SIGNAL (the buzzer, to the T/O) and a
-       spare. Looking at a panel, the column nearer the front works the cars ahead of it (in conductor mode). The red lamp
+       spare. In conductor mode each column works the cars on that side of you as you face the panel. The red lamp
        is lit while the panel is switched on. The R32 has no door chime: CLOSE shuts the doors straight away. -->
   <Doors manual="true" closedelay="0" keyhole="1.42,2.3828,7.9249" keypart="3D Cab/Cab.b3d" keyin="1,0,0" lockplate="0.06" key="../Common/VaporKey.csv" />
   <Lamp control="60" name="DOOR ENABLE"             from="3D Cab/Cab.b3d" at="1.42,2.5185,7.9275" radius="0.010" push="1,0,0" light="doorenable" color="255,40,30" />
@@ -40,6 +40,11 @@
   <Button control="73" name="left CLOSE (front cars)" from="LeftDoorPanel.csv" at="-1.3955,2.4571,7.9588" radius="0.0123" push="-1,0,0" travel="0.0040" action="Door:CloseLeft" />
   <Button control="74" name="SIGNAL" from="LeftDoorPanel.csv" at="-1.3955,2.2039,7.8985" radius="0.0123" push="-1,0,0" travel="0.0040" action="Command:HornSecondary" mode="hold" />
   <Button control="75" name="SPARE" from="LeftDoorPanel.csv" at="-1.3955,2.2039,7.9558" radius="0.0123" push="-1,0,0" travel="0.0040" action="None" />
+
+  <!-- Talking to the passengers (DESIGN §17.43): hold the button in and speak; your voice comes out of every car's
+       speakers (PA). No door key needed. The PA button is over the right door
+       panel (CabWallWindow1.png). The conductor's copy of the panel has it too. -->
+  <Button control="90" name="PA" from="3D Cab/Cab.b3d" at="1.42,2.6800,7.8969" radius="0.012" push="1,0,0" travel="0.003" action="Intercom:PA" mode="hold" />
 
   <!-- Conductor mode (DESIGN §17.25): in the middle car, at its cab end (car 3 of 4, 3921 A, which runs forward). That car's own cab model
        (R32 Exterior/Interior/Cab/Cab.b3d) has the same right-wall photo, so the right panel's copy is that wall again;

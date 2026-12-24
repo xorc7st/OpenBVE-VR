@@ -254,6 +254,11 @@ float CalculateShadowFactor()
     return mix(1.0, shadow, uShadowStrength);
 }
 
+// OpenBVE VR: the route's see-through things (rain, a lamp's beam) are left out inside the cars you're in: boxes, each a
+// matrix from the eye's space to the box, -1 to 1 (VrCarCut, DESIGN 17.44)
+uniform int uKeepOutCount;
+uniform mat4 uKeepOut[3];
+
 void main(void)
 {
 	vec4 finalColor;
@@ -275,6 +280,15 @@ void main(void)
 	
 	// Multiply material alpha by it's opacity
 	finalColor.a *= uOpacity;
+
+	for(int i = 0; i < uKeepOutCount; i++)
+	{
+		vec3 inBox = abs((uKeepOut[i] * vec4(oViewPos.xyz, 1.0)).xyz);
+		if(max(inBox.x, max(inBox.y, inBox.z)) < 1.0)
+		{
+			discard;
+		}
+	}
 
 	/*
 	 * Alpha-to-coverage mode (see bgolus, "Anti-Aliased Alpha Test - The
@@ -361,7 +375,8 @@ void main(void)
 		}
 		else
 		{
-			fogFactor = exp(-pow(uFogDensity * (gl_FragCoord.z / gl_FragCoord.w), 2.0));
+			// OpenBVE VR: 1/w is the distance ahead whichever way round the depth is (z/w was next to nothing in the headset)
+			fogFactor = exp(-pow(uFogDensity / gl_FragCoord.w, 2.0));
 		}
 	}
 

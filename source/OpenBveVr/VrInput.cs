@@ -71,6 +71,48 @@ namespace OpenBveVr
 		/// <summary>True once the actions are set up and attached.</summary>
 		public bool Ready { get; private set; }
 
+		/// <summary>No hands: the headset has stopped showing the game.</summary>
+		public void Clear()
+		{
+			hands[0] = hands[1] = new VrHandState();
+			seenAt[0] = seenAt[1] = 0;
+		}
+
+		// where each controller was last seen, and when (display time, nanoseconds; 0 = not since it was last ours)
+		private readonly VrHandState[] seen = new VrHandState[2];
+		private readonly long[] seenAt = new long[2];
+		/// <summary>The headset loses sight of a controller now and then (one hand behind the other, or down by your side). For
+		/// this long (nanoseconds) it's taken to be where it was last seen, so the hand doesn't drop what it holds
+		/// (DESIGN §17.44).</summary>
+		public const long OutOfSight = 300000000;
+
+		/// <summary>One controller's state for this frame; a place it doesn't give is the last one, for a moment.</summary>
+		public void Take(int h, VrHandState s, long time)
+		{
+			if (s.PoseValid)
+			{
+				seen[h] = s;
+				seenAt[h] = Math.Max(1, time);
+			}
+			else if (seenAt[h] != 0 && time - seenAt[h] <= OutOfSight)
+			{
+				VrHandState l = seen[h];
+				s.PoseValid = true;
+				s.Px = l.Px; s.Py = l.Py; s.Pz = l.Pz;
+				s.Qx = l.Qx; s.Qy = l.Qy; s.Qz = l.Qz; s.Qw = l.Qw;
+				if (!s.AimValid && l.AimValid)
+				{
+					s.AimValid = true;
+					s.Ax = l.Ax; s.Ay = l.Ay; s.Az = l.Az;
+					s.AQx = l.AQx; s.AQy = l.AQy; s.AQz = l.AQz; s.AQw = l.AQw;
+				}
+			}
+			hands[h] = s;
+		}
+
+		/// <summary>Controllers without a headset, for the self-test: their states are put in with Take.</summary>
+		public static VrInput MadeUp() => new VrInput { Ready = true };
+
 		/// <summary>The controller state from the last Update: 0 = left, 1 = right.</summary>
 		public VrHandState Hand(int index) => hands[index];
 
@@ -94,6 +136,13 @@ namespace OpenBveVr
 			{
 				log("VR: no controller input; the headset view still works.");
 			}
+		}
+
+		/// <summary>No runtime: for a look at the bindings only (Lacking), or made-up controllers (MadeUp).</summary>
+		private VrInput()
+		{
+			trigger = 1;
+			menu = 2;
 		}
 
 		private ulong Path(string path)
@@ -228,9 +277,22 @@ namespace OpenBveVr
 		}
 
 		/// <summary>Every controller type, with the game's actions on the buttons it has. The jobs: grip holds, the trigger
-		/// presses and points; the lower button (A/X) works the doors on trains without a door panel; the left upper button
+		/// presses and points; the lower button (A/X) works the doors on a train you drive yourself; the left upper button
 		/// (Y) held changes player size and walking speed; the left stick (or trackpad) walks and its click held sits or
 		/// stands; the right stick turns. Controllers without A/B/X/Y use their menu button and trackpad click instead.</summary>
+		/// <summary>The controller types that lack something the game can't do without: a trigger and a menu button (the
+		/// self-test; without a menu button there is no way to pause, change a setting or leave).</summary>
+		public static List<string> Lacking()
+		{
+			List<string> bad = new List<string>();
+			foreach (Profile p in new VrInput().Profiles())
+			{
+				if (!p.Bindings.Exists(b => b.Key == 1)) bad.Add(p.Name + ": no trigger");
+				if (!p.Bindings.Exists(b => b.Key == 2 && b.Value.StartsWith("/user/hand/left"))) bad.Add(p.Name + ": no menu button on the left hand");
+			}
+			return bad;
+		}
+
 		private IEnumerable<Profile> Profiles()
 		{
 			Profile P(string name, string path, string extension = null) =>
@@ -250,7 +312,8 @@ namespace OpenBveVr
 				.Both(squeeze, "/input/squeeze/value").Both(trigger, "/input/trigger/value").Both(triggerTouch, "/input/trigger/touch")
 				.Both(thumbTouch, "/input/thumbstick/touch").Both(thumbTouch, "/input/trackpad/touch").Both(thumbTouch, "/input/a/touch").Both(thumbTouch, "/input/b/touch")
 				.Both(primary, "/input/a/click").Both(secondary, "/input/b/click")
-				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick");
+				.Both(stickClick, "/input/thumbstick/click").Both(stick, "/input/thumbstick")
+				.Left(menu, "/input/trackpad/force"); // it has no menu button for games: the left trackpad, pressed
 
 			// HTC Vive / Vive Pro wands: a trackpad instead of a stick, a menu button instead of A/B/X/Y.
 			yield return P("HTC Vive", "/interaction_profiles/htc/vive_controller")
@@ -363,28 +426,33 @@ namespace OpenBveVr
 				XrActionsSyncInfo sync = new XrActionsSyncInfo { type = XrType.ActionsSyncInfo, countActiveActionSets = 1, activeActionSets = &active };
 				synced = Xr.xrSyncActions(session, ref sync) >= 0;
 			}
+			if (!synced)
+			{
+				// The headset's own menu is up, or it's off: the controllers belong to that, not to the cab. The hands are
+				// gone from the game, so they let go of what they held and can't press anything (DESIGN §17.44).
+				Clear();
+				return;
+			}
 			for (int h = 0; h < 2; h++)
 			{
-				VrHandState s = new VrHandState();
-				if (synced)
+				VrHandState s = new VrHandState
 				{
-					s.Grip = GetFloat(squeeze, h);
-					s.Trigger = GetFloat(trigger, h);
-					s.TriggerTouch = GetBool(triggerTouch, h) || s.Trigger > 0.05f;
-					s.ThumbTouch = GetBool(thumbTouch, h);
-					s.Primary = GetBool(primary, h);
-					s.Secondary = GetBool(secondary, h);
-					s.StickClick = GetBool(stickClick, h);
-					s.Menu = h == 0 && GetBool(menu, h);
-					XrActionStateGetInfo info = new XrActionStateGetInfo { type = XrType.ActionStateGetInfo, action = stick, subactionPath = handPaths[h] };
-					XrActionStateVector2f v = new XrActionStateVector2f { type = XrType.ActionStateVector2f };
-					if (Xr.xrGetActionStateVector2f(session, ref info, ref v) >= 0 && v.isActive != 0)
-					{
-						s.StickX = v.x;
-						s.StickY = v.y;
-					}
+					Grip = GetFloat(squeeze, h),
+					Trigger = GetFloat(trigger, h),
+					ThumbTouch = GetBool(thumbTouch, h),
+					Primary = GetBool(primary, h),
+					Secondary = GetBool(secondary, h),
+					StickClick = GetBool(stickClick, h),
+					Menu = h == 0 && GetBool(menu, h)
+				};
+				s.TriggerTouch = GetBool(triggerTouch, h) || s.Trigger > 0.05f;
+				XrActionStateGetInfo info = new XrActionStateGetInfo { type = XrType.ActionStateGetInfo, action = stick, subactionPath = handPaths[h] };
+				XrActionStateVector2f v = new XrActionStateVector2f { type = XrType.ActionStateVector2f };
+				if (Xr.xrGetActionStateVector2f(session, ref info, ref v) >= 0 && v.isActive != 0)
+				{
+					s.StickX = v.x;
+					s.StickY = v.y;
 				}
-				// Poses can be located while the session is visible but not focused (e.g. the Oculus menu is up).
 				XrSpaceLocation location = new XrSpaceLocation { type = XrType.SpaceLocation };
 				if (Xr.xrLocateSpace(gripSpaces[h], playSpace, displayTime, ref location) >= 0)
 				{
@@ -411,7 +479,7 @@ namespace OpenBveVr
 					everTracked[h] = true;
 					log("VR: " + (h == 0 ? "left" : "right") + " controller found.");
 				}
-				hands[h] = s;
+				Take(h, s, displayTime);
 			}
 		}
 
@@ -422,7 +490,7 @@ namespace OpenBveVr
 		/// <param name="frequency">Hz, or 0 to let the runtime choose.</param>
 		public void Vibrate(int hand, float amplitude, double seconds, float frequency = 0.0f)
 		{
-			if (!Ready || hand < 0 || hand > 1)
+			if (!Ready || session == 0 || hand < 0 || hand > 1)
 			{
 				return;
 			}

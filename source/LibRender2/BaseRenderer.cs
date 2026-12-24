@@ -804,8 +804,12 @@ namespace LibRender2
 		/// the required VAO objects</remarks>
 		public void InitializeVisibility()
 		{
+			// OpenBVE VR: each shape once, not once for every place it stands (a route puts the same pillar up a thousand times,
+			// and each sent it to the card again: 5 s, and 4.5 GB of arrays to throw away on the A; DESIGN §17.44)
+			HashSet<Mesh> sent = new HashSet<Mesh>();
 			for (int i = 0; i < StaticObjectStates.Count; i++)
 			{
+				if (!sent.Add(StaticObjectStates[i].Prototype.Mesh)) continue;
 				VAOExtensions.CreateOrUpdateVAO(StaticObjectStates[i].Prototype.Mesh, false, DefaultShader.VertexLayout, this);
 				/*
 				 * n.b.
@@ -818,6 +822,7 @@ namespace LibRender2
 			}
 			for (int i = 0; i < DynamicObjectStates.Count; i++)
 			{
+				if (!sent.Add(DynamicObjectStates[i].Prototype.Mesh)) continue; // OpenBVE VR: as above
 				VAOExtensions.CreateOrUpdateVAO(DynamicObjectStates[i].Prototype.Mesh, false, DefaultShader.VertexLayout, this);
 			}
             ObjectsSortedByStart = StaticObjectStates.Select((x, i) => new { Index = i, Distance = x.StartingDistance }).OrderBy(x => x.Distance).Select(x => x.Index).ToArray();

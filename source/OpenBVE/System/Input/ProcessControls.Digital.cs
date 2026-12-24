@@ -481,6 +481,7 @@ namespace OpenBve
 						{
 							Program.Renderer.Camera.Alignment.Position = new OpenBveApi.Math.Vector3(0.0, 0.0,
 								0.0);
+							if (Graphics.VrFlatCab.Level && Graphics.VrFlatCab.Flat && Graphics.VrWalk.Seated) Program.Renderer.Camera.Alignment.Position = Graphics.VrFlatCab.Seat; // OpenBVE VR: with the picture straight ahead
 						}
 
 						Program.Renderer.Camera.Alignment.Yaw = TrainManager.PlayerTrain.CurrentDirection == TrackDirection.Reverse ? 180 / 57.2957795130824 : 0;

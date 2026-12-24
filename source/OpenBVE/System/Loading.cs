@@ -54,7 +54,7 @@ namespace OpenBve {
 		internal static bool SimulationSetup;
 		private static Thread Loader;
 		/// <summary>The current route file</summary>
-		private static string CurrentRouteFile;
+		internal static string CurrentRouteFile; // OpenBVE VR: (was private) the self-test names it
 		/// <summary>The character encoding of this route file</summary>
 		private static Encoding CurrentRouteEncoding;
 		/// <summary>The current train folder</summary>
@@ -66,6 +66,7 @@ namespace OpenBve {
 		/// <summary>Initializes loading the route and train asynchronously. Set the Loading.Cancel member to cancel loading. Check the Loading.Complete member to see when loading has finished.</summary>
 		internal static void LoadAsynchronously(string routeFile, Encoding routeEncoding, string trainFolder, Encoding trainEncoding) {
 			// members
+			Graphics.VrGuard.Loading = true; // OpenBVE VR
 			Cancel = false;
 			Complete = false;
 			CurrentRouteFile = routeFile;
@@ -207,7 +208,7 @@ namespace OpenBve {
 						if (Program.TrainManager.Trains[i].Plugin.LastException != null) {
 							Interface.AddMessage(MessageType.Critical, false, "The train plugin " + Program.TrainManager.Trains[i].Plugin.PluginTitle + " caused a critical error in the route and train loader: " + Program.TrainManager.Trains[i].Plugin.LastException.Message);
 							CrashHandler.LoadingCrash(Program.TrainManager.Trains[i].Plugin.LastException + Environment.StackTrace, true);
-							 Program.RestartArguments = " ";
+							 Program.RestartArguments = Graphics.VrMenu.RestartAfter("The train's plugin " + Program.TrainManager.Trains[i].Plugin.PluginTitle + " stopped with an error: " + Program.TrainManager.Trains[i].Plugin.LastException.Message, " "); // OpenBVE VR: in the headset, back to its start menu
 							 Cancel = true;    
 							return;
 						}
@@ -216,7 +217,7 @@ namespace OpenBve {
 				if (ex is DllNotFoundException)
 				{
 					Interface.AddMessage(MessageType.Critical, false, "The required system library " + ex.Message + " was not found on the system.");
-					switch (ex.Message)
+					if (!Graphics.VrMenu.NoBoxes) switch (ex.Message) // (OpenBVE VR)
 					{
 						case "libopenal.so.1":
 							Program.ShowMessageBox("openAL was not found on this system. \n Please install libopenal1 via your distribtion's package management system.", Translations.GetInterfaceString(HostApplication.OpenBve, new[] {"program","title"}));
@@ -232,7 +233,7 @@ namespace OpenBve {
 					CrashHandler.LoadingCrash(ex + Environment.StackTrace, false);
 				}
 				
-				Program.RestartArguments = " ";
+				Program.RestartArguments = Graphics.VrMenu.RestartAfter("It didn't load: " + Graphics.VrGuard.Words(ex), " "); // (OpenBVE VR)
 				Cancel = true;                
 			}
 			if (Program.Renderer.RenderThreadJobWaiting)
@@ -272,10 +273,10 @@ namespace OpenBve {
 					}
 					var currentError = Translations.GetInterfaceString(HostApplication.OpenBve, new[] {"errors","critical_file"});
 					currentError = currentError.Replace("[file]", System.IO.Path.GetFileName(CurrentRouteFile));
-					Program.ShowMessageBox(currentError, Translations.GetInterfaceString(HostApplication.OpenBve, new[] {"program","title"}));
+					if (!Graphics.VrMenu.NoBoxes) Program.ShowMessageBox(currentError, Translations.GetInterfaceString(HostApplication.OpenBve, new[] {"program","title"})); // (OpenBVE VR)
 					Interface.AddMessage(MessageType.Critical, false, "The route and train loader encountered the following critical error: " + Program.CurrentHost.Plugins[i].Route.LastException.Message);
 					CrashHandler.LoadingCrash(Program.CurrentHost.Plugins[i].Route.LastException.Message, false);
-					Program.RestartArguments = " ";
+					Program.RestartArguments = Graphics.VrMenu.RestartAfter("The route " + System.IO.Path.GetFileName(CurrentRouteFile) + " didn't load: " + Program.CurrentHost.Plugins[i].Route.LastException.Message, " "); // (OpenBVE VR)
 					Cancel = true;
 					return;
 
@@ -290,7 +291,19 @@ namespace OpenBve {
 				throw new Exception("No plugins capable of loading routefile " + CurrentRouteFile + " were found.");
 			}
 			Graphics.VrRouteFile.AfterRoute(); // OpenBVE VR: its points, boards and stations (DESIGN §17.33)
-			Thread createIllustrations = new Thread(Program.CurrentRoute.Information.LoadInformation) {IsBackground = true};
+			// OpenBVE VR: said here, where it's caught. The route map's thread found it out, and the whole game went down with it
+			if (Program.CurrentRoute.Stations.Length == 0) throw new Exception("the route " + System.IO.Path.GetFileName(CurrentRouteFile) + " has no stations");
+			Thread createIllustrations = new Thread(() =>
+			{
+				try
+				{
+					Program.CurrentRoute.Information.LoadInformation();
+				}
+				catch (Exception ex)
+				{
+					Program.FileSystem.AppendToLogFile("The route map can't be drawn: " + ex.Message); // OpenBVE VR: no reason to end the game
+				}
+			}) {IsBackground = true};
 			createIllustrations.Start();
 			Thread.Sleep(1); if (Cancel) return;
 			Program.CurrentRoute.Atmosphere.CalculateSeaLevelConstants();
@@ -383,6 +396,8 @@ namespace OpenBve {
 				}
 			}
 
+			// OpenBVE VR: say which train it was (it went on, to "Index was outside the bounds of the array")
+			if (TrainManagerBase.PlayerTrain.Cars == null || TrainManagerBase.PlayerTrain.Cars.Length == 0) throw new Exception("the train in " + CurrentTrainFolder + " can't be read");
 			if(TrainManagerBase.PlayerTrain.Cars[TrainManagerBase.PlayerTrain.DriverCar].CarSections.ContainsKey(CarSectionType.Interior))
 			{
 				Program.Renderer.Camera.CurrentMode = CameraViewMode.Interior;

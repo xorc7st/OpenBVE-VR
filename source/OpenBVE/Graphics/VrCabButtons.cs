@@ -37,6 +37,8 @@ namespace OpenBve.Graphics
 			internal VrCabKit.ButtonDef Def;
 			internal AnimatedObject Part;
 			internal int PartGroup = int.MinValue;
+			/// <summary>Its part is in the group that's always on show, so another screen on the TOD doesn't change it.</summary>
+			internal bool Always;
 			// the cap in its own coordinates
 			internal Vector3 Centre;
 			internal double FaceOffset, Radius;
@@ -72,6 +74,8 @@ namespace OpenBve.Graphics
 		/// <summary>Self-test only: when set, FakeTip is in this car's frame and follows it, as a real hand does (the
 		/// camera, and so the hands, ride with the car; a stopped train shuffles a little each frame: DESIGN §17.25).</summary>
 		internal static CarBase FakeTipCar;
+		/// <summary>Self-test only: a second fingertip, the left hand's (with FakeTip; the world).</summary>
+		internal static Vector3? FakeLeftTip;
 		/// <summary>How far each hand was pushed back this frame so it stops at a button's bottom (world, metres).</summary>
 		internal static readonly Vector3[] HandStop = new Vector3[2];
 
@@ -90,7 +94,8 @@ namespace OpenBve.Graphics
 			{
 				Build(train);
 			}
-			VrDoorPanel.Update(train, dt);
+			// (a CLOSE waiting for its doors doesn't run out while the game is paused from the keyboard)
+			VrDoorPanel.Update(train, Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal ? dt : 0.0);
 			CarSection cab = train.Cars[train.DriverCar].CarSections.TryGetValue(CarSectionType.Interior, out CarSection c) ? c : null;
 			int add = cab != null ? cab.CurrentAdditionalGroup + 1 : -1;
 			bool live = inCab && (input != null && input.Ready || FakeTip != null);
@@ -101,21 +106,25 @@ namespace OpenBve.Graphics
 				bool shown = VrHands.IndexTip(h, out tips[h], out pointing[h]);
 				if (FakeTip != null)
 				{
-					shown = pointing[h] = h == 1;
-					tips[h] = FakeTipCar != null ? VrWalk.FromCar(FakeTipCar, FakeTip.Value) : FakeTip.Value;
+					shown = pointing[h] = h == 1 || FakeLeftTip != null;
+					tips[h] = h == 0 ? FakeLeftTip ?? Vector3.Zero : FakeTipCar != null ? VrWalk.FromCar(FakeTipCar, FakeTip.Value) : FakeTip.Value;
 				}
 				pointing[h] &= shown && live;
 			}
 			foreach (Button b in Buttons)
 			{
 				Place(train, b, add);
+			}
+			foreach (Button b in Buttons)
+			{
 				Step(train, b, tips, pointing, input, dt);
 				Output(train, b);
 				MovePart(b);
 			}
+			VrIntercom.Update(train, dt); // what the talk buttons held in this frame opened (DESIGN §17.43)
 			foreach (VrCabKit.LampDef l in VrCabKit.Lamps)
 			{
-				VrVariables.State[l.Control] = l.Keyed && !VrKey.On ? 0.0 : Math.Max(0.0, LampValue(train, l.Light, null));
+				VrVariables.State[l.Control] = l.Lock >= 0 && !VrKey.OnAt(l.Lock) ? 0.0 : Math.Max(0.0, LampValue(train, l.Light, null));
 			}
 		}
 
@@ -126,10 +135,13 @@ namespace OpenBve.Graphics
 			{
 				b.Holder = -1;
 				if (b.CommandDown && b.Def.Command != OpenBveApi.Interface.Translations.Command.None) VrCabControls.Set(b.Def.Command, false);
+				if (b.CommandDown && CabBuzzer(b.Def)) VrConductor.CabBuzzer(TrainManager.PlayerTrain, b.LocalFace, false);
 				if (b.CommandDown && b.Def.Signal) VrConductor.Buzzer(TrainManager.PlayerTrain, false);
 				if (b.CommandDown && VrAiConductor.IsBuzzer(b.Def)) VrAiConductor.DriverBuzzer(TrainManager.PlayerTrain, false);
 				b.CommandDown = false;
+				b.PressLeft = 0.0; // (else one pushed just before goes in again)
 			}
+			VrIntercom.Close();
 		}
 
 		private static void Build(TrainBase train)
@@ -147,10 +159,12 @@ namespace OpenBve.Graphics
 		private static void Place(TrainBase train, Button b, int add)
 		{
 			if (b.Def.Car >= 0) add = -1; // a car body: only its always-shown group
-			if (b.PartGroup != add)
+			// (Looked up again for another screen only if it's on a screen: every button did, by name, on every tap of the TOD
+			// that changed the page, and the picture stood still for half a second: DESIGN §17.44.)
+			if (b.PartGroup != add && !b.Always)
 			{
 				b.PartGroup = add;
-				AnimatedObject part = FindPart(train, b.Def.Car, b.Def.Object, add);
+				AnimatedObject part = FindPart(train, b.Def.Car, b.Def.Object, add, out b.Always);
 				if (part != b.Part)
 				{
 					b.Part = part;
@@ -190,9 +204,25 @@ namespace OpenBve.Graphics
 				b.LocalPush = VrWalk.ToCar(car, centre - push * b.FaceOffset + push) - b.LocalFace;
 				b.HaveLocal = true;
 			}
+			Follow(car, b);
+			b.Placed = true;
+		}
+
+		private static void Follow(CarBase car, Button b)
+		{
 			b.Face = VrWalk.FromCar(car, b.LocalFace);
 			b.Push = Vector3.Normalize(VrWalk.FromCar(car, b.LocalFace + b.LocalPush) - b.Face);
-			b.Placed = true;
+		}
+
+		/// <summary>The stress test: where the buttons are now (the train has moved on since the hands last worked them, 15 cm a
+		/// frame at 40 km/h, and the pretend finger went where they had been).</summary>
+		internal static void Follow(TrainBase train)
+		{
+			if (train == null) return;
+			foreach (Button b in Buttons)
+			{
+				if (b.Placed && b.HaveLocal) Follow(train.Cars[b.Def.Car >= 0 && b.Def.Car < train.Cars.Length ? b.Def.Car : train.DriverCar], b);
+			}
 		}
 
 		private static void Shape(Button b, VertexTemplate[] v)
@@ -220,6 +250,28 @@ namespace OpenBve.Graphics
 				b.Def.Name, b.Def.Control, 2000 * radius, 1000 * face, 1000 * b.Def.Travel));
 		}
 
+		/// <summary>One fingertip works one button: is it nearer another's middle? (PA and ICS are 20 mm apart on the R142's
+		/// panel, and a finger a little low on PA pushed both in: the announcement went to the crew. The button it comes into
+		/// takes it over from the one it was on.)</summary>
+		private static bool Another(Button b, Vector3 tip, double r)
+		{
+			foreach (Button o in Buttons)
+			{
+				if (o == b || !o.Placed) continue;
+				Vector3 rel = tip - o.Face;
+				double a = Vector3.Dot(rel, o.Push), d = (rel - o.Push * a).Norm();
+				if (a > -0.01 && a < o.Def.Travel + 0.03 && d <= o.Radius + EdgeIn && d < r) return true;
+			}
+			return false;
+		}
+
+		/// <summary>Another button that is in gives the same command (two horn buttons, one under each hand).</summary>
+		private static bool HeldElsewhere(Button b) => Buttons.Exists(o => o != b && o.CommandDown && o.Def.Command == b.Def.Command && o.Def.Car == b.Def.Car);
+
+		/// <summary>The driver's cab's own BUZZER, with no AI conductor to answer (VrConductor.CabBuzzer).</summary>
+		internal static bool CabBuzzer(VrCabKit.ButtonDef d) =>
+			d.Car < 0 && !d.Signal && d.Command == OpenBveApi.Interface.Translations.Command.HornSecondary && VrConductor.BuzzStart != null && !VrAiConductor.IsBuzzer(d);
+
 		private static void Step(TrainBase train, Button b, Vector3[] tips, bool[] pointing, VrInput input, double dt)
 		{
 			for (int h = 0; h < 2; h++)
@@ -240,9 +292,10 @@ namespace OpenBve.Graphics
 						b.Holder = -1;
 					}
 				}
-				else if (b.Holder < 0 && b.PrevA[h] < 0 && a >= 0 && a < b.Def.Travel + 0.03 && r <= b.Radius + EdgeIn)
+				else if (b.Holder < 0 && b.PrevA[h] < 0 && a >= 0 && a < b.Def.Travel + 0.03 && r <= b.Radius + EdgeIn && !Another(b, tips[h], r))
 				{
 					// came in through the front face
+					foreach (Button o in Buttons) if (o.Holder == h) o.Holder = -1;
 					b.Holder = h;
 					input?.Vibrate(h, 0.15f, 0.01);
 				}
@@ -272,8 +325,11 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: " + (b.Holder == 0 ? "left" : "right") + " finger pushes " + b.Def.Name + (b.Def.Latch ? (b.Latched ? " (latched in)" : " (released)") : "") +
 				                                   (dead ? " (the panel is off: no key)" : "") + ".");
 				// driver + AI conductor: the doors are the conductor's, the driver's panel doesn't work them
-				bool theirs = b.Def.Car < 0 && b.Def.Door != VrDoorPanel.Action.None && VrAiConductor.BlocksDriverDoors(b.Def.Name);
-				if (!dead && !theirs) VrDoorPanel.Press(train, b.Def.Door, b.Def.Car, b.HaveLocal ? b.LocalFace : (Vector3?)null, b.Def.Keyed && VrKey.CrewAt(b.Def.Lock), b.Def.Half);
+				bool doors = b.Def.Door != VrDoorPanel.Action.None;
+				bool theirs = b.Def.Car < 0 && doors && VrAiConductor.BlocksDriverDoors(b.Def.Name);
+				string no = !doors ? null : theirs ? VrAiConductor.TheirDoors : dead ? "This door panel is off: turn the door key in it to ON" :
+					VrDoorPanel.Press(train, b.Def.Door, b.Def.Car, b.HaveLocal ? b.LocalFace : (Vector3?)null, b.Def.Keyed && VrKey.CrewAt(b.Def.Lock), b.Def.Half);
+				if (no != null) VrCabControls.Refused(input, b.Holder, no);
 			}
 			if (b.FingerDepth <= Rearm)
 			{
@@ -304,12 +360,15 @@ namespace OpenBve.Graphics
 				// Driver + AI conductor: the cab's BUZZER answers the conductor (VrAiConductor sounds it), and door commands are
 				// the conductor's.
 				bool toConductor = VrAiConductor.IsBuzzer(b.Def);
-				bool doorCommand = b.Def.Car < 0 && VrAiConductor.Active && (b.Def.Command == OpenBveApi.Interface.Translations.Command.DoorsLeft || b.Def.Command == OpenBveApi.Interface.Translations.Command.DoorsRight);
-				if (b.Def.Command != OpenBveApi.Interface.Translations.Command.None && !b.Def.Signal && !toConductor && !doorCommand) VrCabControls.Set(b.Def.Command, down);
+				bool doorCommand = b.Def.Car < 0 && VrAiConductor.HasDoors && (b.Def.Command == OpenBveApi.Interface.Translations.Command.DoorsLeft || b.Def.Command == OpenBveApi.Interface.Translations.Command.DoorsRight);
+				bool buzzer = CabBuzzer(b.Def), last = down || !HeldElsewhere(b); // (of two horn buttons held, letting go of one doesn't stop the horn)
+				if (b.Def.Command != OpenBveApi.Interface.Translations.Command.None && !b.Def.Signal && !toConductor && !buzzer && !doorCommand && last) VrCabControls.Set(b.Def.Command, down);
+				if (buzzer && last) VrConductor.CabBuzzer(train, b.HaveLocal ? b.LocalFace : train.Cars[train.DriverCar].Driver, down);
 				if (b.Def.Signal) VrConductor.Buzzer(train, down);
 				if (toConductor) VrAiConductor.DriverBuzzer(train, down);
 				b.CommandDown = down;
 			}
+			if (down && b.Def.Talk != VrIntercom.Line.None) VrIntercom.Hold(b.Def.Talk);
 
 			// the cap: follows the finger in, springs back out
 			double rest = b.Latched ? LatchedDepth : 0.0;
@@ -415,28 +474,77 @@ namespace OpenBve.Graphics
 				new Vector4(-nf * n.X, -nf * n.Y, -nf * n.Z, 1));
 		}
 
+		/// <summary>A group's parts by the last part of their files' names, so looking one up doesn't read every name of the cab
+		/// again (the R142's has 15,000). Parts only ever get added at the end; anything else makes it anew.</summary>
+		private sealed class PartIndex
+		{
+			private readonly List<AnimatedObject> known = new List<AnimatedObject>();
+			private readonly Dictionary<string, List<AnimatedObject>> byName = new Dictionary<string, List<AnimatedObject>>(StringComparer.Ordinal);
+
+			internal AnimatedObject Find(AnimatedObject[] elements, string want)
+			{
+				int n = 0;
+				while (n < known.Count && n < elements.Length && ReferenceEquals(known[n], elements[n])) n++;
+				if (n < known.Count)
+				{
+					known.Clear();
+					byName.Clear();
+					n = 0;
+				}
+				for (; n < elements.Length; n++)
+				{
+					AnimatedObject o = elements[n];
+					known.Add(o);
+					if (o?.StateFiles == null) continue;
+					foreach (string f in o.StateFiles)
+					{
+						if (string.IsNullOrEmpty(f)) continue;
+						string last = Last(Plain(f));
+						if (!byName.TryGetValue(last, out List<AnimatedObject> there)) byName.Add(last, there = new List<AnimatedObject>(1));
+						if (there.Count == 0 || there[there.Count - 1] != o) there.Add(o);
+					}
+				}
+				if (!byName.TryGetValue(Last(want), out List<AnimatedObject> some)) return null;
+				foreach (AnimatedObject o in some)
+				{
+					foreach (string f in o.StateFiles)
+					{
+						string have = Plain(f ?? "");
+						if (have.EndsWith(want, StringComparison.Ordinal) && (have.Length == want.Length || have[have.Length - want.Length - 1] == '/')) return o;
+					}
+				}
+				return null;
+			}
+
+			internal static string Plain(string file) => file.Replace('\\', '/').ToLowerInvariant();
+			private static string Last(string plain) => plain.Substring(plain.LastIndexOf('/') + 1);
+		}
+		private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ElementsGroup, PartIndex> indexes = new System.Runtime.CompilerServices.ConditionalWeakTable<ElementsGroup, PartIndex>();
+
 		/// <summary>The part named by file in the driver's cab (car -1: its always-shown group or the screen group on show)
 		/// or in that car's body (its always-shown group).</summary>
-		internal static AnimatedObject FindPart(TrainBase train, int car, string file, int add)
+		internal static AnimatedObject FindPart(TrainBase train, int car, string file, int add) => FindPart(train, car, file, add, out _);
+
+		/// <param name="always">It's in the group that's always on show.</param>
+		private static AnimatedObject FindPart(TrainBase train, int car, string file, int add, out bool always)
 		{
+			always = false;
 			if (car >= train.Cars.Length || !train.Cars[car < 0 ? train.DriverCar : car].CarSections.TryGetValue(car < 0 ? CarSectionType.Interior : CarSectionType.Exterior, out CarSection cab) ||
 			    cab.Groups == null || cab.Groups.Length == 0)
 			{
 				return null;
 			}
-			string want = (file ?? "").Replace('\\', '/').ToLowerInvariant().Trim();
+			string want = PartIndex.Plain(file ?? "").Trim();
+			if (want.Length == 0) return null;
 			for (int pass = 0; pass < 2; pass++)
 			{
 				int g = pass == 0 ? 0 : add;
 				if (g < 0 || g >= cab.Groups.Length || cab.Groups[g]?.Elements == null || pass == 1 && g == 0) continue;
-				foreach (AnimatedObject o in cab.Groups[g].Elements)
+				AnimatedObject found = indexes.GetOrCreateValue(cab.Groups[g]).Find(cab.Groups[g].Elements, want);
+				if (found != null)
 				{
-					if (o?.StateFiles == null) continue;
-					foreach (string f in o.StateFiles)
-					{
-						string have = (f ?? "").Replace('\\', '/').ToLowerInvariant();
-						if (have == want || have.EndsWith("/" + want, StringComparison.Ordinal)) return o;
-					}
+					always = pass == 0;
+					return found;
 				}
 			}
 			return null;

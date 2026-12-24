@@ -41,6 +41,7 @@ namespace OpenBve.Graphics
 		private static readonly double[] aiming = new double[2];
 		private static ConductorBoard lastAcknowledged;
 		private static bool atStop, doorsWere;
+		private static int stopAt = -1, jumps;
 
 		internal static void Reset()
 		{
@@ -49,6 +50,7 @@ namespace OpenBve.Graphics
 			Expected = null;
 			lastAcknowledged = null;
 			atStop = doorsWere = false;
+			stopAt = -1;
 			aiming[0] = aiming[1] = 0.0;
 		}
 
@@ -67,14 +69,20 @@ namespace OpenBve.Graphics
 			// a stop lasts until the train is really moving again (over 2 km/h, or off the station): a train creeping at
 			// about 0.3 km/h (the AI easing up to a red starter) used to start a fresh stop every frame (DESIGN §17.25)
 			bool stopped = train.Station >= 0 && Math.Abs(train.CurrentSpeed) < (atStop ? 2.0 : 0.3) / 3.6;
-			if (stopped && !atStop)
+			if (stopped && (!atStop || train.Station != stopAt || train.VrJumps != jumps)) // (or jumped, standing still before and after)
 			{
+				stopAt = train.Station;
+				jumps = train.VrJumps;
 				Seen = false;
 				Expected = Nearest(boards, from, Reach);
 				if (Expected != null)
 				{
 					Log(string.Format(CultureInfo.InvariantCulture, "stopped with a conductor's board {0:0.0} m away ({1}).", (Expected.Position - from).Norm(), System.IO.Path.GetFileName(Expected.File)));
 				}
+			}
+			else if (!stopped)
+			{
+				Expected = null; // the last stop's board isn't this one's
 			}
 			atStop = stopped; // OpenBVE VR
 			bool doors = DoorsOpen(train);
@@ -108,7 +116,8 @@ namespace OpenBve.Graphics
 					continue;
 				}
 				aiming[h] += dt;
-				if (aiming[h] >= HoldTime && (target != lastAcknowledged || !Seen))
+				// (once a board: one that isn't this stop's own was counted, buzzed and logged at every frame; DESIGN §17.44)
+				if (aiming[h] >= HoldTime && (target != lastAcknowledged || target == Expected && !Seen))
 				{
 					lastAcknowledged = target;
 					Acknowledged++;

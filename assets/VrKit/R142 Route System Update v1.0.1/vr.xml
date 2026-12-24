@@ -53,6 +53,24 @@
   <Button control="58" name="DEZONING" from="LeftDoorPanel.csv" at="-1.1915,2.6596,7.1465" radius="0.0112" push="-1,0,0" travel="0.0040" action="None" />
   <Button control="59" name="LOCAL RECYCLE" from="LeftDoorPanel.csv" at="-1.1915,2.5531,7.087" radius="0.0123" push="-1,0,0" travel="0.0040" action="None" />
 
+  <!-- Talking to the passengers (DESIGN §17.43): hold the button in and speak; your voice comes out of every car's
+       speakers (PA), or, with ICS, only the other cabs'. No door key needed. They are the green PA and ICS
+       buttons on the communications panel ahead, and light up while you talk; the PTT buttons on the desk
+       do the same as PA. The conductor's cab has the panel too. -->
+  <Button control="80" name="PA" from="3D  cab/Jerome.b3d" at="0.5439,2.6652,7.1792" radius="0.0078" shape="square" push="-0.220,0,0.975" travel="0.003" action="Intercom:PA" mode="hold" lamp="pressed" color="70,255,150"
+          conductor="3D  cab/Cab.b3d" />
+  <Button control="81" name="ICS" from="3D  cab/Jerome.b3d" at="0.5439,2.6455,7.1792" radius="0.0078" shape="square" push="-0.220,0,0.975" travel="0.003" action="Intercom:IC" mode="hold" lamp="pressed" color="70,255,150"
+          conductor="3D  cab/Cab.b3d" />
+  <Button control="82" name="PTT (left)" from="3D  cab/Jerome.b3d" at="0.7488,1.9448,6.8354" radius="0.0107" push="0,-0.997,0.075" travel="0.003" action="Intercom:PA" mode="hold" />
+  <Button control="83" name="PTT (right)" from="3D  cab/Jerome.b3d" at="1.0040,1.9448,6.8351" radius="0.0120" push="0,-0.997,0.075" travel="0.003" action="Intercom:PA" mode="hold" />
+
+  <!-- The reverser arrow (DESIGN §17.43), only painted on the console (Bottom Panel.png): made to stand up and turn. Pinch it with
+       the index trigger and twist, or slide it round. Forward is away from you, neutral to the right; the places are the photo's pixels. -->
+  <Remove part="3D  cab/CabMain.b3d" texture="Bottom Panel.png" />
+  <Reverser part="3D  cab/Jerome.b3d" photo="Bottom Panel.png" size="2424,792" pivot="1341,218" shape="24.5,0 14.5,5.8 -18,5.8 -18,-5.8 14.5,-5.8" arrow="1428,182 1400,208 1288,236 1274,200 1386,168"
+            neutral="1430,218.5" forward="1430,199"
+            cover="1268,198 1386,166 1411,169 1424,181 1424,191 1421,207 1437,209 1441,227 1422,232 1405,247 1330,268 1290,272 1273,264 1265,244 1262,222" clean="0,112" rise="0.013" />
+
   <!-- Conductor mode (/vrrole=conductor, step 10b): both 3D door panels above are copied into the cab of car 5 (car 4
        counting from 0: a reversed A car, so they're mirrored), which has only painted ones: the right wall's from
        CabMain.b3d, and (<Panel>) the left wall's, LeftDoorPanel.csv, whole. Every button and lamp above that is on one of

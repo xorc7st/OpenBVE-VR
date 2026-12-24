@@ -138,6 +138,7 @@ namespace LibRender2.Objects
 			{
 				Objects.Clear();
 				pendingHide.Clear();
+				lock (vrShows) vrShows.Clear();
 				myOpaqueFaces.Clear();
 				myAlphaFaces.Clear();
 				myOverlayOpaqueFaces.Clear();
@@ -160,10 +161,7 @@ namespace LibRender2.Objects
 				if (pendingHide.Remove(State))
 				{
 					// hidden and shown again before a purge: its old faces go first
-					myOpaqueFaces.RemoveAll(x => x.Object == State);
-					myAlphaFaces.RemoveAll(x => x.Object == State);
-					myOverlayOpaqueFaces.RemoveAll(x => x.Object == State);
-					myOverlayAlphaFaces.RemoveAll(x => x.Object == State);
+					RemoveFaces(State);
 				}
 			}
 
@@ -186,6 +184,17 @@ namespace LibRender2.Objects
 
 				bool alpha = classification.Alpha;
 				List<FaceState> list;
+
+				if (alpha && classification.BinaryAlpha && Type != ObjectType.Overlay && VrDrawnOnce(State, face))
+				{
+					// OpenBVE VR: it shows nothing half see-through: with the solid ones, once. (At the end, without looking for others
+					// of its kind: that takes a while with thousands of them, and they're brought together as they're drawn.)
+					lock (LockObject)
+					{
+						myOpaqueFaces.Add(new FaceState(State, face, renderer));
+					}
+					continue;
+				}
 
 				switch (Type)
 				{
@@ -243,6 +252,38 @@ namespace LibRender2.Objects
 					}
 				}
 			}
+		}
+
+		/// <summary>OpenBVE VR: what each face shows of its picture, once it has been looked at (by its list of corners; and the
+		/// picture it had then: a timetable's changes on the way)</summary>
+		private readonly Dictionary<MeshFaceVertex[], KeyValuePair<VrSoftMap, VrSoftMap.Shows>> vrShows = new Dictionary<MeshFaceVertex[], KeyValuePair<VrSoftMap, VrSoftMap.Shows>>();
+
+		/// <summary>OpenBVE VR: a face of a see-through picture that shows only solid places of it; on a train also a plain cut-out.
+		/// (Not the route's cut-outs: with hard edges, trees far away go thin.)</summary>
+		public bool VrDrawnOnce(ObjectState state, MeshFace face)
+		{
+			if (!VrSoftMap.On || state.VrSlides) return false;
+			MeshMaterial material = state.Prototype.Mesh.Materials[face.Material];
+			VrSoftMap map = material.DaytimeTexture?.VrSoft;
+			if (map == null || (material.Flags & (MaterialFlags.CrossFadeTexture | MaterialFlags.DisableTextureAlpha)) != 0) return false;
+			KeyValuePair<VrSoftMap, VrSoftMap.Shows> seen;
+			lock (vrShows)
+			{
+				if (!vrShows.TryGetValue(face.Vertices, out seen) || seen.Key != map)
+				{
+					vrShows[face.Vertices] = seen = new KeyValuePair<VrSoftMap, VrSoftMap.Shows>(map, map.Of(state.Prototype.Mesh, face, material.WrapMode));
+				}
+			}
+			return seen.Value == VrSoftMap.Shows.Solid || seen.Value == VrSoftMap.Shows.CutOut && state.VrTrainPart;
+		}
+
+		/// <summary>OpenBVE VR: on its own, or ShowObject made an object for these lines at every call, needed or not.</summary>
+		private void RemoveFaces(ObjectState State)
+		{
+			myOpaqueFaces.RemoveAll(x => x.Object == State);
+			myAlphaFaces.RemoveAll(x => x.Object == State);
+			myOverlayOpaqueFaces.RemoveAll(x => x.Object == State);
+			myOverlayAlphaFaces.RemoveAll(x => x.Object == State);
 		}
 
 		/// <summary>Describes how a single face of an object is drawn</summary>
@@ -382,7 +423,11 @@ namespace LibRender2.Objects
 			return GetSortedPolygons(AlphaFaces, alphaSortScratch);
 		}
 
-		private List<FaceState> GetSortedPolygons(ReadOnlyCollection<FaceState> faces, PolygonSortScratch scratch)
+		/// <summary>OpenBVE VR: some of the see-through faces, in the order they are drawn in. The headset sorts what's in view: all
+		/// of them, with everything behind you, took up to 2 ms of a frame with a train of ten cars (DESIGN §17.44).</summary>
+		public List<FaceState> GetSortedPolygons(List<FaceState> faces) => GetSortedPolygons(faces, alphaSortScratch);
+
+		private List<FaceState> GetSortedPolygons(IList<FaceState> faces, PolygonSortScratch scratch)
 		{
 			// calculate distance
 			int count = faces.Count;
@@ -402,7 +447,7 @@ namespace LibRender2.Objects
 			Array.Clear(distances, 0, count);
 			Array.Clear(facings, 0, count);
 
-			Parallel.For(0, count, i =>
+			void Measure(int i)
 			{
 				if (faces[i].Face.Vertices.Length >= 3)
 				{
@@ -437,7 +482,10 @@ namespace LibRender2.Objects
 						facings[i] = t;
 					}
 				}
-			});
+			}
+			// OpenBVE VR: handing a few faces out to other threads, and waiting for the last of them, takes longer than doing them
+			if (count < 1000) for (int i = 0; i < count; i++) Measure(i);
+			else Parallel.For(0, count, Measure);
 			// sort
 			// Primary sort: distance (far -> near). Secondary sort: back faces before front faces.
 			// Putting back faces first keeps double-sided transparent meshes blending in the right

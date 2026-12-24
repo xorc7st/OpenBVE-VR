@@ -18,6 +18,8 @@
 //   push     the direction the cap moves when pushed, in the part's own coordinates (x right, y up, z forward).
 //   travel   how far it goes in (metres).
 //   action   Command:<OpenBVE command> (HornPrimary, Headlights, DoorsLeft ...) or Security:<key> (A1, B2 ...).
+//            Intercom:PA | Intercom:IC: a talk button, with mode="hold": your microphone while it's held in, out of every
+//            car's speakers (PA) or the other cabs' (IC); never needs the door key (VrIntercom, DESIGN §17.43).
 //   mode     hold: the command is held while the button is in (a horn); press: a short press when it clicks (a switch).
 //   latch    true: it stays in after a click, until clicked again.
 //   move     false: the part already moves by its own animation, so don't move it as well.
@@ -25,6 +27,10 @@
 //            (vrstate[n]).
 //   from, at, radius  (instead of object) the cap is part of a bigger cab part, file `from`: lift out what lies within
 //            `radius` (metres) of the line through `at` (the part's own coordinates) along `push` (see VrCabLift).
+//   shape    square: a painted cap made there is a square, `radius` from its middle to its sides.
+//   color    (with from and lamp) the cap itself lights up in this colour while its lamp is on.
+//   conductor, conductorat  (a talk button) the same button on the conductor's car's own cab: that body's part, and the
+//            place on it if it isn't `at` (as if the car ran forward).
 // Actions also: Door:OpenLeft | CloseLeft | OpenRight | CloseRight | PartialLeft | PartialRight (the door panel,
 // VrDoorPanel; partial: one leaf of each doorway shut), None (pushes, clicks,
 // does nothing: a switch with no use in the sim yet).
@@ -51,10 +57,21 @@
 // <Cord control name from texture travel action>: a pull cord (the SMEE horn): what of the cab part `from` is drawn with
 //   the picture `texture`, pulled down by hand up to `travel`; `action` (Command:...) is held while it's past half way,
 //   and it springs back up when let go (step 12, VrCord).
-// <ReachBoard position yaw conductor conductoryaw>: where the yellow reach board's handle hangs, in the driver's car
-//   (position) and in the conductor's car (conductor), the board hanging down flat against a side wall, turned by
-//   yaw degrees about the car's up (VrReachBoard, DESIGN §17.33). Without it: under the driver's side window, just
-//   behind the driver, and under the conductor's panel.
+// <Reverser part photo size pivot shape arrow neutral forward cover clean mark rise>: the arrow of the newer trains'
+//   reverser, only painted on the console, made into one that stands up and turns by hand (VrReverser, DESIGN §17.43).
+//   `shape` is its outline in millimetres from what it turns about, tip first, then round by its right: towards the tip,
+//   to the right. `rise` its height (metres). The rest are pixels of the picture `photo` (`size` wide and high): `pivot`
+//   what it turns about, `arrow` the painted top's corners (as in shape), `neutral` and `forward` where the tip points in
+//   those positions (reverse is as far the other way), `cover` the outline painted over so the flat arrow is gone, with
+//   the picture's `clean` (right, down) pixels away, `mark` the labels' dots the painted arrow hides, copied from
+//   others, seven numbers each: from x, y, half its width, height, to x, y, and 1 (or -1: turned left for right).
+// <Remove part texture>: what of the cab part `part` is drawn with the picture `texture` isn't drawn (nor in your way):
+//   scenery made only for the seated desktop view, such as the R62a's painted picture of its own interior, which stands
+//   1.5 m long in the aisle behind the driver (DESIGN §17.42).
+// <Conductor> and its <Panel>s also take: shift="x,y,z", where the car body's own cab has that panel a little elsewhere
+//   than the driver's cab (added to every place on it, in the driver's cab's coordinates); only="a.png;b.png", the
+//   pictures to copy (else everything in the box); clear="a.png;b.png" with clearmin, clearmax: what of the body's own
+//   panel (its part `onto`, in that file's coordinates) the copy takes the place of (DESIGN §17.42).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -94,8 +111,10 @@ namespace OpenBve.Graphics
 			internal string Lamp;
 			internal string Name;
 			internal VrDoorPanel.Action Door;
-			/// <summary>A conductor's door button: the cars it works, 1 those ahead of its car (towards the train's front),
-			/// -1 those behind, 0 the whole train; its car goes with either (DESIGN §17.21).</summary>
+			/// <summary>A talk button: the line it opens while held in (VrIntercom).</summary>
+			internal VrIntercom.Line Talk;
+			/// <summary>A conductor's door button: the cars it works, 1 the front part of the train, -1 the back part, 0 the
+			/// whole train; its own car goes with the part its doors are in, seen from the panel (VrDoorPanel.Front).</summary>
 			internal int Half;
 			/// <summary>Lifted out of a bigger part: its stretched wall, and how deep that is (0 if none).</summary>
 			internal bool Lifted;
@@ -105,7 +124,8 @@ namespace OpenBve.Graphics
 		internal sealed class LampDef
 		{
 			internal int Car = -1;
-			internal bool Keyed;
+			/// <summary>It's on a door panel with this keyhole (VrKey.OnAt): dark while the panel is off. -1: none.</summary>
+			internal int Lock = -1;
 			internal int Control;
 			internal string Light;
 			internal string Name;
@@ -133,15 +153,15 @@ namespace OpenBve.Graphics
 				return Source != null;
 			}
 			loadedFor = train;
+			VrCarDoors.Lend(train); // cars whose doors the train's files leave standing still (DESIGN §17.42)
 			global::TrainManager.Car.CarBase.VrOwnDoors = true; // each car's doors show its own state (half-train doors, partial close)
 			bool loaded = LoadKit(train);
 			VrPlatformMonitor.Build(train); // platform CCTV monitors at every station, driver mode (DESIGN §17.28)
 			VrRouteButtons.Build(train); // the route's punch boxes (its VR file, DESIGN §17.33)
-			VrReachBoard.Build(train); // the yellow reach board in the cab, or at the conductor's post
 			// One body (§17.17): what of the driver car's body lies on the cab comes out of it, for every train; after the
 			// kit, so the parts it lifts out of the cab (windows, buttons) count as the cab. Both have to be in place, so it
 			// waits for the cab view if that isn't on yet.
-			if (VrConductor.Requested)
+			if (VrConductor.Active)
 			{
 				// conductor mode: the driver's cab isn't shown (VrConductor.HideCab), so car 1 keeps its whole body
 			}
@@ -153,6 +173,7 @@ namespace OpenBve.Graphics
 			{
 				VrOneBody.Pending = train;
 			}
+			if (VrOneBody.Pending == null) VrWalk.StartAll(train);
 			return loaded;
 		}
 
@@ -166,15 +187,26 @@ namespace OpenBve.Graphics
 			VrWindow.Reset();
 			VrZebra.Reset();
 			VrTod.Reset();
+			VrCabLift.Removals.Clear();
 			VrCord.Reset();
-			VrReachBoard.ResetKit();
+			VrReverser.Reset();
+			VrIntercom.Close();
 			Source = null;
 			Division = "";
 			Attached = 0;
+			Faults = 0;
 			string file = Find(train);
 			if (file == null)
 			{
 				Program.FileSystem.AppendToLogFile("VR: no vr.xml for this train (looked in its folder and in Data\\VrKit).");
+				NoConductor();
+				return false;
+			}
+			if (train.CurrentDirection == OpenBveApi.Routes.TrackDirection.Reverse)
+			{
+				// OpenBVE turns the train round for such a route: the panels hung 14 m away, at the car's other end (DESIGN §17.44)
+				Program.FileSystem.AppendToLogFile("VR: this route runs the other way round (Options.ReverseDirection): the train's VR kit is left out.");
+				VrNotice.Show("This route turns the train round:\nits door panel and buttons don't work by hand.", 8.0);
 				NoConductor();
 				return false;
 			}
@@ -186,17 +218,50 @@ namespace OpenBve.Graphics
 			}
 			catch (Exception ex)
 			{
+				// nothing of it is left half made: no panel that takes the doors from the train, no conductor's post without
+				// buttons (DESIGN §17.44)
 				Program.FileSystem.AppendToLogFile("VR: vr.xml " + file + " could not be read: " + ex.Message);
 				Buttons.Clear();
 				Lamps.Clear();
+				VrDoorPanel.Reset();
+				VrConductor.Reset();
+				VrAiConductor.Reset();
+				VrWindow.Reset();
+				VrCord.Reset();
+				VrReverser.Reset();
+				VrTod.Reset();
 				VrCabLift.Rebuild();
+				NoConductor();
+				VrNotice.Show("This train's VR controls couldn't be loaded:\nits vr.xml is damaged. Run Setup again.", 12.0);
 				return false;
 			}
 			NoConductor();
+			if (Faults > 0) VrNotice.Show(Faults + (Faults == 1 ? " part" : " parts") + " of this train's VR controls couldn't be loaded.\nRun Setup again if something is missing.", 10.0);
+			if (Buttons.Exists(b => b.Talk != VrIntercom.Line.None)) VrIntercom.Prepare(); // the microphone, ready but not running
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: loaded {0}: division {1}, {2} part(s) attached, {3} button(s), {4} lamp(s){5}{6}.",
 				file, Division.Length > 0 ? Division : "-", Attached, Buttons.Count, Lamps.Count, VrDoorPanel.Configured ? ", a door panel" : "",
 				VrConductor.Configured ? ", a conductor's panel in car " + VrConductor.Car : ""));
 			return true;
+		}
+
+		/// <summary>Elements of the vr.xml that went wrong and were left out (the log says which).</summary>
+		internal static int Faults;
+
+		/// <summary>One element of the vr.xml: if it goes wrong (a mistyped number, a file that can't be written), it's left
+		/// out and the rest still loads.</summary>
+		private static void Try(XmlElement e, Action load, Action undo = null)
+		{
+			try
+			{
+				load();
+			}
+			catch (Exception ex)
+			{
+				Faults++;
+				string name = e == null ? "" : e.GetAttribute("name");
+				Program.FileSystem.AppendToLogFile("VR: vr.xml " + (e == null ? "the key switches" : "<" + e.Name + (name.Length > 0 ? " name=\"" + name + "\"" : "") + ">") + " left out: " + ex.GetType().Name + ": " + ex.Message);
+				undo?.Invoke();
+			}
 		}
 
 		/// <summary>/vrrole=conductor on a train with no conductor's panel: say so (the AI still drives).</summary>
@@ -205,6 +270,7 @@ namespace OpenBve.Graphics
 			if (VrConductor.Requested && !VrConductor.Configured)
 			{
 				Program.FileSystem.AppendToLogFile("VR: conductor mode asked for, but this train's vr.xml has no <Conductor> panel: the AI drives and the doors are its own.");
+				VrNotice.Show("This train has no conductor's panel:\nthe computer drives and works the doors.", 8.0);
 			}
 			VrAiConductor.Loaded(); // driver + AI conductor: on, or why not
 		}
@@ -243,60 +309,23 @@ namespace OpenBve.Graphics
 			{
 				if (node is XmlElement c && c.Name == "Conductor")
 				{
-					VrConductor.Configure(train, c, folder);
+					Try(c, () => VrConductor.Configure(train, c, folder), VrConductor.Reset);
 				}
 				if (node is XmlElement d && d.Name == "Doors")
 				{
-					VrDoorPanel.Configure(train, d, folder);
+					Try(d, () => VrDoorPanel.Configure(train, d, folder), VrDoorPanel.Reset);
 				}
 				if (node is XmlElement p && p.Name == "DoorPanel")
 				{
-					VrDoorPanel.ConfigurePanel(p);
+					Try(p, () => VrDoorPanel.ConfigurePanel(p));
 				}
 			}
-			List<XmlElement> twins = new List<XmlElement>(), windows = new List<XmlElement>();
+			List<XmlElement> twins = new List<XmlElement>(), windows = new List<XmlElement>(), talk = new List<XmlElement>();
 			foreach (XmlNode node in root.ChildNodes)
 			{
-				if (!(node is XmlElement e))
+				if (node is XmlElement e)
 				{
-					continue;
-				}
-				switch (e.Name)
-				{
-					case "Attach":
-						Attach(train, Path.Combine(folder, e.GetAttribute("object")), Vec(e, "position", Vector3.Zero), Num(e, "yaw", 0.0), Num(e, "pitch", 0.0));
-						VrConductor.Attached(train, e.GetAttribute("object"));
-						break;
-					case "Button":
-						ParseButton(train, e, null);
-						if (VrConductor.PanelOf(e.GetAttribute("from"), Vec(e, "at", Vector3.Zero)) >= 0) twins.Add(e);
-						break;
-					case "Lamp":
-						ParseLamp(train, e, null);
-						if (VrConductor.PanelOf(e.GetAttribute("from"), Vec(e, "at", Vector3.Zero)) >= 0) twins.Add(e);
-						break;
-					case "Doors":
-					case "DoorPanel":
-						break; // done above
-					case "Conductor":
-						break; // done above
-					case "Window":
-						windows.Add(e); // after the conductor's twins
-						break;
-					case "Cord":
-						VrCord.Configure(train, e);
-						break;
-					case "ReachBoard":
-						VrReachBoard.Configure(e); // where the yellow reach board hangs (DESIGN §17.33)
-						break;
-					case "TodSounds":
-						break; // read with the plugin (VrTod.LoadPlugin), before the cab is built
-					case "Tod":
-						VrTod.Configure(train, e);
-						break;
-					default:
-						Program.FileSystem.AppendToLogFile("VR: vr.xml element <" + e.Name + "> isn't used yet; ignored.");
-						break;
+					Try(e, () => Element(train, e, folder, twins, windows, talk), e.Name == "Tod" ? VrTod.Reset : (Action)null);
 				}
 			}
 			if (VrConductor.Configured)
@@ -304,11 +333,25 @@ namespace OpenBve.Graphics
 				VrConductor.DropUnmade();
 				foreach (XmlElement e in twins)
 				{
-					int panel = VrConductor.PanelOf(e.GetAttribute("from"), Vec(e, "at", Vector3.Zero));
-					if (panel < 0) continue; // its panel couldn't be made
-					VrCabKit.TwinPlace place = VrConductor.Panels[panel].Twin;
-					if (e.Name == "Button") ParseButton(train, e, place);
-					else ParseLamp(train, e, place);
+					Try(e, () =>
+					{
+						int panel = VrConductor.PanelOf(e.GetAttribute("from"), Vec(e, "at", Vector3.Zero));
+						if (panel < 0) return; // its panel couldn't be made
+						VrCabKit.TwinPlace place = VrConductor.Panels[panel].Twin;
+						if (e.Name == "Button") ParseButton(train, e, place);
+						else ParseLamp(train, e, place);
+					});
+				}
+				// talk buttons away from the door panels: the conductor's car's own cab has the same panel
+				foreach (XmlElement e in talk)
+				{
+					TwinPlace first = VrConductor.Twin;
+					if (first == null) break;
+					Try(e, () => ParseButton(train, e, new TwinPlace
+					{
+						Car = first.Car, Mirror = first.Mirror, From = e.GetAttribute("conductor"), ControlOffset = first.ControlOffset, Buzzer = first.Buzzer,
+						Shift = Vec(e, "conductorat", Vec(e, "at", Vector3.Zero)) - Vec(e, "at", Vector3.Zero)
+					}));
 				}
 				VrConductor.Finish(train);
 			}
@@ -316,10 +359,56 @@ namespace OpenBve.Graphics
 			{
 				VrKey.Build(train, -1, VrDoorPanel.KeyModel); // the driver's door key, on the belt
 			}
-			VrKeySwitch.Build(train); // a modelled key switch on each keyhole (DESIGN §17.26)
+			Try(null, () => VrKeySwitch.Build(train)); // a modelled key switch on each keyhole (DESIGN §17.26)
 			foreach (XmlElement e in windows)
 			{
-				VrWindow.Configure(train, e);
+				Try(e, () => VrWindow.Configure(train, e));
+			}
+		}
+
+		/// <summary>One element of the vr.xml, in the order they stand in it.</summary>
+		private static void Element(TrainBase train, XmlElement e, string folder, List<XmlElement> twins, List<XmlElement> windows, List<XmlElement> talk)
+		{
+			switch (e.Name)
+			{
+				case "Attach":
+					Attach(train, Path.Combine(folder, e.GetAttribute("object")), Vec(e, "position", Vector3.Zero), Num(e, "yaw", 0.0), Num(e, "pitch", 0.0));
+					VrConductor.Attached(train, e.GetAttribute("object"));
+					break;
+				case "Button":
+					ParseButton(train, e, null);
+					if (e.HasAttribute("conductor")) talk.Add(e);
+					else if (VrConductor.PanelOf(e.GetAttribute("from"), Vec(e, "at", Vector3.Zero)) >= 0) twins.Add(e);
+					break;
+				case "Lamp":
+					ParseLamp(train, e, null);
+					if (VrConductor.PanelOf(e.GetAttribute("from"), Vec(e, "at", Vector3.Zero)) >= 0) twins.Add(e);
+					break;
+				case "Doors":
+				case "DoorPanel":
+					break; // done above
+				case "Conductor":
+					break; // done above
+				case "Window":
+					windows.Add(e); // after the conductor's twins
+					break;
+				case "Cord":
+					VrCord.Configure(train, e);
+					break;
+				case "Reverser":
+					VrReverser.Configure(train, e);
+					break;
+				case "Remove":
+					VrCabLift.Remove(train, -1, e.GetAttribute("part"), null, null, e.GetAttribute("texture"), "the cab's " + e.GetAttribute("texture"));
+					break;
+				case "TodSounds":
+					break; // read with the plugin (VrTod.LoadPlugin), before the cab is built
+				case "Tod":
+					VrTod.Configure(train, e);
+					break;
+				default:
+					Program.FileSystem.AppendToLogFile("VR: vr.xml element <" + e.Name + "> isn't used yet; ignored.");
+					break;
 			}
 		}
 
@@ -335,12 +424,17 @@ namespace OpenBve.Graphics
 			/// <summary>Which conductor's panel (its keyhole's number) and its keyhole in the car's own coordinates.</summary>
 			internal int Index;
 			internal Vector3 Keyhole;
-			internal Vector3 Flip(Vector3 v) => Mirror ? new Vector3(-v.X, v.Y, -v.Z) : v;
+			/// <summary>How far the panel sits in the car's body from where it is in the driver's cab (vr.xml shift=).</summary>
+			internal Vector3 Shift;
+			/// <summary>A place on the driver's panel, on the copy; and a direction.</summary>
+			internal Vector3 Flip(Vector3 v) => Turn(v + Shift);
+			internal Vector3 Turn(Vector3 v) => Mirror ? new Vector3(-v.X, v.Y, -v.Z) : v;
 			/// <summary>A door button or lamp on this panel: which side's doors (the wall it's on: 0 left, 1 right) and which
-			/// cars (its column as you face the panel, on either wall: the left one 1, the front of the train up to and with
-			/// the conductor's car; the right one -1, the cars behind it; 0 the middle one), from its place in the car
-			/// (after Flip). The user's 4th headset test: "the left most buttons open cars 1-5 and the right most buttons
-			/// open cars 6-10".</summary>
+			/// cars: those on the button's own side of you as you face the panel (1 the front part of the train, -1 the back
+			/// part; 0 a middle button), from its place in the car (after Flip). On the right wall the front of the train is
+			/// to your left, on the left wall to your right. (The left column was the front cars on either wall until the
+			/// user's headset run of 2026-12-23: "if i press the left doors button it opens the right, vise versa";
+			/// DESIGN §17.42.)</summary>
 			/// <summary>The line between the panel's two columns, where the key switch isn't on it (the R62a's sits over
 			/// the right-hand column; DESIGN §17.25). Null: the keyhole.</summary>
 			internal Vector3? Middle;
@@ -351,7 +445,8 @@ namespace OpenBve.Graphics
 				// facing the panel (looking along push, up +y), your right is up x push
 				Vector3 right = new Vector3(push.Z, 0.0, -push.X);
 				double across = Vector3.Dot(at - (Middle ?? Keyhole), right);
-				half = across < -0.015 ? 1 : across > 0.015 ? -1 : 0;
+				int column = across < -0.015 ? -1 : across > 0.015 ? 1 : 0; // the left one, the right one
+				half = side == 1 ? -column : column;
 			}
 		}
 
@@ -374,12 +469,12 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: vr.xml button control " + b.Control + " is out of range (0-255); skipped.");
 				return;
 			}
-			if (!Action(e.GetAttribute("action"), out b.Command, out b.Door))
+			if (!Does(e.GetAttribute("action"), out b.Command, out b.Door, out b.Talk))
 			{
 				Program.FileSystem.AppendToLogFile("VR: vr.xml button action '" + e.GetAttribute("action") + "' isn't known; skipped.");
 				return;
 			}
-			if (string.IsNullOrEmpty(b.Name)) b.Name = b.Door != VrDoorPanel.Action.None ? b.Door.ToString() : b.Command.ToString();
+			if (string.IsNullOrEmpty(b.Name)) b.Name = b.Talk != VrIntercom.Line.None ? b.Talk.ToString() : b.Door != VrDoorPanel.Action.None ? b.Door.ToString() : b.Command.ToString();
 			string from = e.GetAttribute("from");
 			Vector3 at = Vec(e, "at", Vector3.Zero);
 			if (twin != null)
@@ -387,22 +482,22 @@ namespace OpenBve.Graphics
 				b.Signal = string.Equals(b.Name, twin.Buzzer, StringComparison.OrdinalIgnoreCase);
 				b.Name = "conductor " + b.Name;
 				b.Car = twin.Car;
-				b.Keyed = true;
-				b.Push = twin.Flip(b.Push);
+				b.Keyed = b.Talk == VrIntercom.Line.None; // you can talk without the door key
+				b.Push = twin.Turn(b.Push);
 				at = twin.Flip(at);
 				from = twin.From;
 				b.Lock = twin.Index;
 				if (b.Door != VrDoorPanel.Action.None)
 				{
-					// the conductor's panels: each works its own side of the train, the wall it's on; its left column cars
-					// 1 to the conductor's, its right column the cars behind (Doors)
+					// the conductor's panels: each works its own side of the train, the wall it's on; each column the cars on
+					// that side of you (Doors)
 					twin.Doors(at, b.Push, out int side, out int half);
 					b.Door = VrDoorPanel.OnSide(b.Door, side);
 					b.Half = half;
 				}
 				b.Lamp = twin.Mirror ? VrDoorPanel.Swap(b.Lamp) : b.Lamp;
 			}
-			if (twin == null)
+			if (twin == null && b.Talk == VrIntercom.Line.None)
 			{
 				int lockNumber = VrDoorPanel.OnKeyedPanel(from, at);
 				if (lockNumber >= 0)
@@ -413,7 +508,8 @@ namespace OpenBve.Graphics
 			}
 			if (e.HasAttribute("from"))
 			{
-				VrCabLift.Lifted lifted = VrCabLift.Cut(train, b.Car, from, at, b.Push, Num(e, "radius", 0.012), b.Name, null, b.Control);
+				VrCabLift.Lifted lifted = VrCabLift.Cut(train, b.Car, from, at, b.Push, Num(e, "radius", 0.012), b.Name, null, b.Control,
+					string.Equals(e.GetAttribute("shape"), "square", StringComparison.OrdinalIgnoreCase), e.HasAttribute("color") && b.Lamp.Length > 0 ? Colour(e, Vector3.Zero) : (OpenBveApi.Colors.Color24?)null);
 				if (lifted == null)
 				{
 					return;
@@ -440,17 +536,16 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: vr.xml lamp control " + l.Control + " is out of range (0-255); skipped.");
 				return;
 			}
-			Vector3 c = Vec(e, "color", new Vector3(255, 60, 40));
-			OpenBveApi.Colors.Color24 color = new OpenBveApi.Colors.Color24((byte)Math.Max(0, Math.Min(255, c.X)), (byte)Math.Max(0, Math.Min(255, c.Y)), (byte)Math.Max(0, Math.Min(255, c.Z)));
+			OpenBveApi.Colors.Color24 color = Colour(e, new Vector3(255, 60, 40));
 			string from = e.GetAttribute("from");
 			Vector3 at = Vec(e, "at", Vector3.Zero), push = Vector3.Normalize(Vec(e, "push", new Vector3(0, 0, 1)));
 			if (twin != null)
 			{
 				l.Name = "conductor " + l.Name;
 				l.Car = twin.Car;
-				l.Keyed = true;
+				l.Lock = twin.Index;
 				at = twin.Flip(at);
-				push = twin.Flip(push);
+				push = twin.Turn(push);
 				from = twin.From;
 				if (l.Light == "doorsleft" || l.Light == "doorsright")
 				{
@@ -459,6 +554,12 @@ namespace OpenBve.Graphics
 					l.Light = "zone:" + side + ":" + half + ":" + twin.Car;
 				}
 				else if (twin.Mirror) l.Light = VrDoorPanel.Swap(l.Light);
+			}
+			else if (l.Light == "doorenable" || l.Light == "closing")
+			{
+				// the driver's door panels are dead without the key, and their DOOR ENABLE lamps dark; the ones that say doors
+				// are open show that always
+				l.Lock = VrDoorPanel.OnKeyedPanel(from, at);
 			}
 			VrCabLift.Lifted lens = VrCabLift.Cut(train, l.Car, from, at, push, Num(e, "radius", 0.014), l.Name, color, l.Control);
 			if (lens == null)
@@ -469,11 +570,18 @@ namespace OpenBve.Graphics
 			Lamps.Add(l);
 		}
 
+		private static OpenBveApi.Colors.Color24 Colour(XmlElement e, Vector3 fallback)
+		{
+			Vector3 c = Vec(e, "color", fallback);
+			return new OpenBveApi.Colors.Color24((byte)Math.Max(0, Math.Min(255, c.X)), (byte)Math.Max(0, Math.Min(255, c.Y)), (byte)Math.Max(0, Math.Min(255, c.Z)));
+		}
+
 		/// <summary>Command:Name (an OpenBVE command), Security:Key (a plugin key, e.g. A1), Door:OpenLeft ... (the door
-		/// panel) or None.</summary>
-		private static bool Action(string action, out Translations.Command command, out VrDoorPanel.Action door)
+		/// panel), Intercom:PA or IC (a talk button) or None.</summary>
+		private static bool Does(string action, out Translations.Command command, out VrDoorPanel.Action door, out VrIntercom.Line talk)
 		{
 			command = Translations.Command.None;
+			talk = VrIntercom.Line.None;
 			door = VrDoorPanel.Action.None;
 			if (string.IsNullOrEmpty(action))
 			{
@@ -489,6 +597,10 @@ namespace OpenBve.Graphics
 			if (string.Equals(kind, "Door", StringComparison.OrdinalIgnoreCase))
 			{
 				return Enum.TryParse(name, true, out door) && door != VrDoorPanel.Action.None;
+			}
+			if (string.Equals(kind, "Intercom", StringComparison.OrdinalIgnoreCase))
+			{
+				return Enum.TryParse(name, true, out talk) && talk != VrIntercom.Line.None;
 			}
 			if (string.Equals(kind, "Security", StringComparison.OrdinalIgnoreCase))
 			{
@@ -574,6 +686,15 @@ namespace OpenBve.Graphics
 				elements[first + i] = o;
 			}
 			group.Elements = elements;
+		}
+
+		/// <summary>Are these control numbers (vrstate[n], and `more` after it) there to use? Logged if not.</summary>
+		internal static bool InRange(XmlElement e, int control, int more = 0)
+		{
+			if (control >= 0 && control + more < OpenBveApi.FunctionScripting.VrVariables.State.Length) return true;
+			Faults++;
+			Program.FileSystem.AppendToLogFile("VR: vr.xml <" + e.Name + "> control " + control + (more > 0 ? " to " + (control + more) : "") + " is out of range (0-255); skipped.");
+			return false;
 		}
 
 		internal static double Num(XmlElement e, string name, double fallback)

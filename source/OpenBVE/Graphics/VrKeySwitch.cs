@@ -255,7 +255,7 @@ namespace OpenBve.Graphics
 
 		/// <summary>A face's triangles (vertex indices): OpenBVE merges a model's faces into triangle lists and strips at
 		/// load. Triangles folded away (a button lifted out of the model) are skipped.</summary>
-		private static IEnumerable<int[]> Triangles(MeshFace f)
+		internal static IEnumerable<int[]> Triangles(MeshFace f)
 		{
 			MeshFaceVertex[] v = f.Vertices;
 			if (v == null || v.Length < 3) yield break;

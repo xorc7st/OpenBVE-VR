@@ -13,10 +13,10 @@
 //   - with <Doors keyhole="x,y,z" keypart="..." key="..."> the panel works only with the door key (the Vapor key) in
 //     its keyhole and turned, as on the real train: the key hangs on your belt (VrKey), and the panel's buttons within
 //     keyreach of the keyhole are dead without it. Driver mode only; the conductor has a panel of their own;
-//   - in the conductor's cab (conductor mode) each panel works the doors on its own side of the train, and its two
-//     columns the two halves of it, the same on either wall: the left column (as you face it) the front of the train up
-//     to and with the conductor's car (cars 1-5 on the R142), the right column the cars behind (6-10); the key at CREW
-//     works the conductor's car only;
+//   - in the conductor's cab (conductor mode) each panel works the doors on its own side of the train, and each of its two
+//     columns the cars on that side of you as you face it: on the right wall the left column is the front of the train
+//     (cars 1-5 on the R142) and the right column the back (6-10); on the left wall, where the front of the train is to
+//     your right, the other way round (DESIGN §17.42). The key at CREW works the conductor's car only;
 //   - PARTIAL CLOSE (Door:PartialLeft / PartialRight) shuts one leaf of every doorway it reaches; OPEN opens them again,
 //     CLOSE shuts the rest. Each car's doors show their own state (CarBase.VrOwnDoors), so half a train open shows.
 using System;
@@ -41,6 +41,11 @@ namespace OpenBve.Graphics
 		private const double Standstill = 0.3 / 3.6;
 
 		private static bool manual;
+		/// <summary>The train whose doors were set to manual, and how it had them.</summary>
+		private static TrainBase manualTrain;
+		private static DoorMode wasOpenMode, wasCloseMode;
+		/// <summary>The station at the last update: a jump to another forgets the closes that were waiting.</summary>
+		private static int station = -1, jumps;
 		private static double closeDelay = 3.5;
 		private static SoundBuffer warning, announce;
 		private static SoundSource warningSource, announceSource;
@@ -87,6 +92,16 @@ namespace OpenBve.Graphics
 		internal static string KeyModel = "";
 
 		internal static bool Closing(int side) => pending.Exists(p => p.Side == side);
+		/// <summary>How long until that side's doors told to shut do (0: none are waiting).</summary>
+		internal static double ClosingIn(int side)
+		{
+			double left = 0.0;
+			foreach (Pending p in pending)
+			{
+				if (p.Side == side) left = System.Math.Max(left, p.In);
+			}
+			return left;
+		}
 		/// <summary>CLOSE waits (a chime, an announcement, a delay) before the doors shut; not on a train with none (the R32's).</summary>
 		internal static bool Warns => closeDelay > 0.0 || warning != null || announce != null;
 		internal static bool WarningPlaying => warningSource != null && warningSource.IsPlaying();
@@ -163,6 +178,13 @@ namespace OpenBve.Graphics
 			Configured = false;
 			Locks.Clear();
 			KeyModel = "";
+			if (manual && manualTrain != null)
+			{
+				manualTrain.Specs.DoorOpenMode = wasOpenMode; // no panel (its vr.xml went wrong): the doors work as the train has them
+				manualTrain.Specs.DoorCloseMode = wasCloseMode;
+			}
+			manualTrain = null;
+			station = -1;
 			manual = false;
 			closeDelay = 3.5;
 			warning = null;
@@ -199,6 +221,9 @@ namespace OpenBve.Graphics
 			if (manual)
 			{
 				Program.FileSystem.AppendToLogFile("VR: doors: manual from the panel (were open " + train.Specs.DoorOpenMode + ", close " + train.Specs.DoorCloseMode + ").");
+				manualTrain = train;
+				wasOpenMode = train.Specs.DoorOpenMode;
+				wasCloseMode = train.Specs.DoorCloseMode;
 				train.Specs.DoorOpenMode = DoorMode.Manual;
 				train.Specs.DoorCloseMode = DoorMode.Manual;
 			}
@@ -244,15 +269,19 @@ namespace OpenBve.Graphics
 		/// <summary>The same lamp for the other side (doorsleft / doorsright); any other kind as it is.</summary>
 		internal static string Swap(string light) => light == "doorsleft" ? "doorsright" : light == "doorsright" ? "doorsleft" : light;
 
-		/// <summary>Does a button reach car i? The key at CREW: the panel's car only. A conductor's half: 1 the front of the
-		/// train up to and with the panel's car (cars 1-5 on the R142), -1 the cars behind it (6-10). Else the whole
-		/// train.</summary>
-		private static bool InScope(int i, int car, int half, bool crew)
+		/// <summary>Is car i in the front part of the train, seen from the conductor's cab in `car`? The conductor's own car
+		/// goes with the part its doors are in: a car that runs reversed has its cab at its back end, its doors ahead of you
+		/// (the R142's car 5: 1-5 and 6-10); any other has its cab at its front end, its doors behind you (the R62a's car 6:
+		/// also 1-5 and 6-10).</summary>
+		internal static bool Front(int i, int car) => VrConductor.Mirrored ? i <= car : i < car;
+
+		/// <summary>Does a button reach car i? The key at CREW: the panel's car only. A conductor's half: 1 the front part of
+		/// the train, -1 the back part (Front). Else the whole train.</summary>
+		internal static bool InScope(int i, int car, int half, bool crew)
 		{
 			if (crew) return i == car;
-			if (half > 0) return i <= car;
-			if (half < 0) return i > car;
-			return true;
+			if (half == 0) return true;
+			return Front(i, car) == half > 0;
 		}
 
 		/// <summary>Has that side been told to open (and not yet to close), in the cars a button reaches?</summary>
@@ -272,8 +301,9 @@ namespace OpenBve.Graphics
 		{
 			string s = side == 0 ? "left" : "right";
 			if (crew) return s + " (car " + (car + 1) + " only, the key at CREW)";
-			if (half > 0) return s + " (cars 1-" + (car + 1) + ", ahead)";
-			if (half < 0) return s + " (cars " + (car + 2) + "-" + train.Cars.Length + ", behind)";
+			int front = VrConductor.Mirrored ? car + 1 : car;
+			if (half > 0) return s + " (cars 1-" + front + ", ahead)";
+			if (half < 0) return s + " (cars " + (front + 1) + "-" + train.Cars.Length + ", behind)";
 			return s;
 		}
 
@@ -282,12 +312,13 @@ namespace OpenBve.Graphics
 		/// <param name="car">The car the panel is in (-1: the driver's): where the warning sounds.</param>
 		/// <param name="at">Where in that car (its frame), if known; else its driver's position.</param>
 		/// <param name="crew">The panel's key is at CREW: single-door access, only the panel's own car's doors.</param>
-		/// <param name="half">A conductor's half-train button: 1 the front of the train with `car`, -1 the cars behind; 0 all.</param>
-		internal static void Press(TrainBase train, Action action, int car = -1, OpenBveApi.Math.Vector3? at = null, bool crew = false, int half = 0)
+		/// <param name="half">A conductor's half-train button: 1 the front part of the train, -1 the back part (Front); 0 all.</param>
+		/// <returns>Why it was refused, in words for the player; null if it wasn't.</returns>
+		internal static string Press(TrainBase train, Action action, int car = -1, OpenBveApi.Math.Vector3? at = null, bool crew = false, int half = 0)
 		{
 			if (train == null || action == Action.None)
 			{
-				return;
+				return null;
 			}
 			int side = action == Action.OpenLeft || action == Action.CloseLeft || action == Action.PartialLeft ? 0 : 1;
 			int panelCar = car >= 0 && car < train.Cars.Length ? car : train.DriverCar;
@@ -302,7 +333,7 @@ namespace OpenBve.Graphics
 				{
 					Refused++;
 					Program.FileSystem.AppendToLogFile("VR: doors: " + name + " OPEN refused: " + (Math.Abs(train.CurrentSpeed) >= Standstill ? "the train is moving" : "doors locked (" + train.SafetySystems.DoorInterlockState + ")") + ".");
-					return;
+					return Math.Abs(train.CurrentSpeed) >= Standstill ? NotMoving : "The train has its doors locked";
 				}
 				int stopped = pending.RemoveAll(p => p.Side == side && (crew ? p.Crew && p.Car == panelCar : p.Half == half || p.Half == 0 || half == 0));
 				if (stopped > 0)
@@ -316,7 +347,7 @@ namespace OpenBve.Graphics
 						announceSource = null;
 						chimeIn = -1.0;
 					}
-					return;
+					return null;
 				}
 				int reopened = 0;
 				for (int i = 0; i < train.Cars.Length; i++)
@@ -338,12 +369,12 @@ namespace OpenBve.Graphics
 				}
 				if (allOpen)
 				{
-					return;
+					return null;
 				}
 				if (train.Specs.DoorOpenMode == DoorMode.Automatic)
 				{
 					Program.FileSystem.AppendToLogFile("VR: doors: " + name + " OPEN ignored: this train's doors open by themselves.");
-					return;
+					return "This train's doors open by themselves";
 				}
 				if (whole) train.OpenDoors(side == 0, side == 1);
 				else
@@ -362,8 +393,9 @@ namespace OpenBve.Graphics
 				{
 					Refused++;
 					Program.FileSystem.AppendToLogFile("VR: doors: " + name + " OPEN refused by the interlock (" + train.SafetySystems.DoorInterlockState + ").");
+					return "The train has the doors on this side locked";
 				}
-				return;
+				return null;
 			}
 			if (partial)
 			{
@@ -390,18 +422,18 @@ namespace OpenBve.Graphics
 					if (where.Doors != null && where.Doors.Length > side) where.Doors[side].CloseSound.Play(where.Specs.DoorClosePitch, 1.0, where, false);
 				}
 				Program.FileSystem.AppendToLogFile("VR: doors: " + name + " PARTIAL CLOSE: " + (cars > 0 ? "one leaf of each doorway shut in " + cars + " car(s)." : "no open doors to shut."));
-				return;
+				return null;
 			}
 			if (!AnyOpen(train, side, panelCar, half, crew) || pending.Exists(p => p.Side == side && p.Half == half && p.Crew == crew))
 			{
-				return; // shut, or already closing
+				return null; // shut, or already closing
 			}
 			if (train.Specs.DoorCloseMode == DoorMode.Automatic)
 			{
 				Program.FileSystem.AppendToLogFile("VR: doors: " + name + " CLOSE ignored: this train's doors close by themselves.");
-				return;
+				return "This train's doors close by themselves";
 			}
-			if (!VrConductor.Active) VrPlatformMonitor.OnClose(); // the OPTO T/O looks at the platform first (log only)
+			if (!VrConductor.Active && !VrAiConductor.Active) VrPlatformMonitor.OnClose(); // the OPTO T/O looks at the platform first (log only)
 			CarBase from = train.Cars[panelCar];
 			Vector3 place = at ?? from.Driver;
 			bool talking = announceSource != null && announceSource.IsPlaying() || chimeIn >= 0.0;
@@ -425,6 +457,27 @@ namespace OpenBve.Graphics
 			}
 			pending.Add(new Pending { Side = side, Car = panelCar, Half = half, Crew = crew, In = first + closeDelay });
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: doors: {0} CLOSE: {1}warning, closing in {2:0.0} s.", name, first > 0.0 ? "announcement, " : "", first + closeDelay));
+			return null;
+		}
+
+		private const string NotMoving = "Doors: not while the train is moving";
+
+		/// <summary>At another station (a jump): what was closing at the last one isn't this one's (DESIGN §17.44).</summary>
+		private static void Forget(TrainBase train)
+		{
+			if (train.Station < 0) return;
+			if (station >= 0 && (train.Station != station || train.VrJumps != jumps) && (pending.Count > 0 || held != null))
+			{
+				if (pending.Count > 0) Program.FileSystem.AppendToLogFile("VR: doors: " + (train.Station != station ? "at another station" : "a jump back to this station") + ": the CLOSE that was waiting is forgotten.");
+				pending.Clear();
+				held = null; // (Update moves the leaves back to their doors)
+				chimeIn = -1.0;
+				if (warningSource != null) Program.Sounds.StopSound(warningSource);
+				if (announceSource != null) Program.Sounds.StopSound(announceSource);
+				warningSource = announceSource = null;
+			}
+			station = train.Station;
+			jumps = train.VrJumps;
 		}
 
 		/// <summary>Called once a frame: closes what's due, and moves the partial-close leaves.</summary>
@@ -434,6 +487,7 @@ namespace OpenBve.Graphics
 			{
 				return;
 			}
+			Forget(train);
 			if (chimeIn >= 0.0)
 			{
 				chimeIn -= dt;
@@ -531,8 +585,10 @@ namespace OpenBve.Graphics
 						{
 							for (int s = 0; s < 2; s++)
 							{
-								double open = Moved(train, i, e, s, 1.0, true, track), shut = Moved(train, i, e, s, 0.0, false, track);
-								if (open - shut > 0.05) c.VrLeaves[s].Add(e);
+								double by = Moved(train, i, e, s, 1.0, true, track, false) - Moved(train, i, e, s, 0.0, false, track, false);
+								// one that moves on a little each time (the R32's: value + delta * speed) has to be run until it's there
+								if (Math.Abs(by) < 0.05 && VrCarDoors.ByDoors(e)) by = Moved(train, i, e, s, 1.0, true, track, true) - Moved(train, i, e, s, 0.0, false, track, true);
+								if (by > 0.05) c.VrLeaves[s].Add(e);
 							}
 						}
 					}
@@ -543,7 +599,7 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>How far this part is moved (along x or z) with that side's doors at `state`.</summary>
-		private static double Moved(TrainBase train, int i, AnimatedObject e, int side, double state, bool opening, double track)
+		private static double Moved(TrainBase train, int i, AnimatedObject e, int side, double state, bool opening, double track, bool run)
 		{
 			double sum = 0.0;
 			foreach (OpenBveApi.FunctionScripting.FunctionScript f in new[] { e.TranslateXFunction as OpenBveApi.FunctionScripting.FunctionScript, e.TranslateZFunction as OpenBveApi.FunctionScripting.FunctionScript })
@@ -555,7 +611,9 @@ namespace OpenBve.Graphics
 				CarBase.VrLeafOpen = opening;
 				try
 				{
-					sum += f.ExecuteScript(train, i, Vector3.Zero, track, 0, true, 0.0, e.CurrentState);
+					double to = f.ExecuteScript(train, i, Vector3.Zero, track, 0, true, 0.0, e.CurrentState);
+					for (int k = 0; run && k < 12; k++) to = f.ExecuteScript(train, i, Vector3.Zero, track, 0, true, 0.5, e.CurrentState);
+					sum += to;
 				}
 				catch
 				{
@@ -599,6 +657,14 @@ namespace OpenBve.Graphics
 					}
 					return -1.0;
 			}
+		}
+
+		/// <summary>The controllers' own door buttons (X and A): may they work this side's doors now? At a stand; or to shut
+		/// doors that are open. As on the train, whose doors don't open under way (DESIGN §17.44).</summary>
+		internal static bool ByButton(TrainBase train, int side, out string why)
+		{
+			why = NotMoving;
+			return Math.Abs(train.CurrentSpeed) < Standstill || AnyNotShut(train, side == 0);
 		}
 
 		private static bool Enabled(TrainBase train) => Math.Abs(train.CurrentSpeed) < Standstill && train.SafetySystems.DoorInterlockState != DoorInterlockStates.Locked;

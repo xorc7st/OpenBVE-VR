@@ -29,8 +29,14 @@ download doesn't.
 
 ## What you need
 
-- **Windows 10 or 11, 64-bit**, with a graphics card that runs PC-VR. It was built on an RTX 3060 Ti with 16 GB RAM;
-  slower cards may not hold the headset's frame rate (72 fps on a Quest 2, 90 on most others).
+- **Windows 10 or 11, 64-bit**, with a graphics card that runs PC-VR and **16 GB of RAM**. On the PC it is built on (an
+  RTX 3060 Ti with 8 GB, a Ryzen 5 3600, 16 GB of RAM) the R142, the R211A, the R62a and the R32s hold a Quest 2's 72 fps
+  at its full resolution with a lot to spare, also with your head out of the window; only the R142's driver looking back
+  along all ten cars gets 64. That was measured without the headset's own share of the card (DESIGN-LOG §17.44).
+  **Memory runs out first:** the R32s take 2 to 3 GB, the R62a 4, the R142 7 (it needs 7.5 to load) and the R211A 9. When there
+  isn't enough, the game goes back to its start menu and says so: close other programs, or pick another train.
+- **If it stutters** (≡, then Settings): turn the headset's resolution down first (in its own app), then *Anti-aliasing*
+  to 2x, then *Far scenery*; leave *Platform monitors* off on a PC with few processor cores.
 - **A PC-VR headset with OpenXR**, and its controllers (hand tracking isn't supported yet). It is made and tested on a
   **Meta Quest 2** over **Quest Link**. It talks only standard OpenXR, so the other major headsets should work too;
   these haven't been tested yet:
@@ -53,18 +59,23 @@ download doesn't.
 - **OpenBVE trains and routes.** None are included: they belong to their authors. The VR kits are made for these
   NYC Subway trains, and a kit is picked by the train's **exact folder name**:
 
-  | Train folder | Cab type | What works |
+  | Train folder | Cab type | Driving |
   |---|---|---|
-  | `R142 Route System Update v1.0.1` | NTT | everything: handle, TOD, buttons, both door panels, key, conductor mode |
-  | `R142A (Pre-2020)` | NTT | handle, TOD, buttons, door panel, key |
-  | `2025 Kawasaki R142A by Apex` | NTT | handle, TOD, buttons, door panel, key |
-  | `Kawasaki R211A 2025` | NTT | handle, TOD, buttons, door panel, key |
-  | `1989-1994 R32 Phase II`, `1994-1996 R32 Phase II`, `2007-2010 R32 Phase I` | SMEE | two-handed driving, horn cord, buttons |
-  | `1994 - 2001  R62a [Lenox Set]` | SMEE | handles, buttons |
+  | `R142 Route System Update v1.0.1` | NTT | one handle, turning reverser, TOD touch screen |
+  | `R142A (Pre-2020)` | NTT | one handle, turning reverser, TOD touch screen |
+  | `2025 Kawasaki R142A by Apex` | NTT | one handle, turning reverser, TOD touch screen |
+  | `Kawasaki R211A 2025` | NTT | one handle, turning reverser, TOD touch screen |
+  | `1989-1994 R32 Phase II`, `1994-1996 R32 Phase II`, `2007-2010 R32 Phase I` | SMEE | two handles, reverser key, horn cord |
+  | `1994 - 2001  R62a [Lenox Set]` | SMEE | two handles, reverser key |
 
-  Any other train with a **3D cab** still loads in VR: you can look around, walk the train and use your hands. But its
-  handles and buttons only work if it has a kit (see [DESIGN.md](DESIGN.md) for how to make one). Trains with only a
-  2D panel have nothing to touch.
+  All of them have working cab buttons, a door panel for each side with its key, a PA (and a crew intercom, but for the
+  R32s), windows that open, and a conductor's cab (conductor mode, or driving with an AI conductor).
+
+  Any other train with a **3D cab** loads in VR too: you can look around, walk the train, and usually drive it by hand
+  (the game finds the levers that move with the power, the brake and the reverser). Its buttons, door panel and TOD
+  need a kit (see [DESIGN.md](DESIGN.md) for how to make one); X and A work the doors. In a train whose cab is only a
+  **flat picture** (the start menu says "flat panel") you can sit behind the picture and walk through the cars, but you
+  drive with the keyboard.
 
 ## 1. Get the source and build it
 
@@ -163,7 +174,10 @@ Shown with Touch's names. On other controllers the same jobs are on these button
 | Stick / stick click | Stick / stick click | Trackpad / trackpad click | Stick / stick click | Stick / stick click |
 | A / X (lower button) | A | right Menu | Trackpad click | A / X |
 | Y (upper button) | left B | left Menu | Menu | Y |
-| ≡ menu (left) | left system/menu | left Menu | left Menu | left Menu |
+| ≡ menu (left) | left trackpad, pressed hard | left Menu | left Menu | left Menu |
+
+On Vive wands and Windows MR the left Menu button pauses, so there's no Y: change your size and walking speed on the
+Settings page. Vive wands have no X either: open the left doors on the cab's door panel, with the key.
 
 | Do this | To |
 |---|---|
@@ -171,6 +185,8 @@ Shown with Touch's names. On other controllers the same jobs are on these button
 | **Index finger off the trigger** | point; push buttons and touch the TOD with your fingertip |
 | **Grip** at your hip | take the door key; turn it in a door panel's keyhole (OFF / ON / CREW) |
 | **Grip** with your fingertips on the reverser key (SMEE: R32, R62a) | pinch it; swing it to forward / neutral / reverse (or, holding the master controller, flick that hand's stick forward or back) |
+| **Index trigger** with your fingertips on the reverser arrow (R142, R142As, R211A) | pinch it; twist your wrist, or slide your hand round, to forward / neutral / reverse; let go and it stays |
+| **Hold a PA or PTT button in** with your fingertip | talk to the passengers: your voice comes out of every car's speakers while it's in (IC / ICS: only the crew's cabs) |
 | **Left stick** | walk (standing up) |
 | **Hold left stick click (0.6 s)** | sit in the driver's seat / stand up |
 | **Right stick left / right** | snap turn (30°) |
@@ -179,17 +195,40 @@ Shown with Touch's names. On other controllers the same jobs are on these button
 | **Hold Y + left stick** | walking speed; saved |
 | **Grip a side window's top bar** and pull down | open it; lean out (every kit train has one on the right; the R142 family and the R211A on the left too) |
 | **Point at the zebra board** (conductor) | acknowledge it at a stop |
-| **≡ menu button** (left controller) | pause: Resume, Settings, Back to the start menu (pick another train or route), Quit |
+| **X / A** | open or shut the left / right doors on any train you drive yourself, without the door key: only standing still, or to shut open ones; not with a conductor on the train |
+| **≡ menu button** (left controller), or the **Pause** key on the keyboard | pause: Resume, Settings, Back to the start menu (pick another train or route), Quit. The train is silent until you go on. Take the headset off for 3 seconds and the game pauses by itself |
 
 **Left-handed:** Settings → Sticks → *Right walks* swaps the two sticks: the right one walks, its click held sits and
 stands, and B held changes size and speed; the left one turns and raises. The door key starts on your left hip. Your hands
 work everything the same either way.
 
-**Conductor mode:** you start at the conductor's post in car 5 with the key on your belt. Turn the key to ON in a door
-panel, and use OPEN / CLOSE. Each panel works the doors on its own side of the train; on either panel the left column
-works cars 1–5 and the right column cars 6–10. PARTIAL CLOSE shuts one leaf of each doorway. Give the ready signal with
-two buzzes on the BUZZER once all doors are shut; the train operator buzzes back and leaves (or leaves 6 s after the
-doors shut).
+**Conductor mode:** you start at the conductor's post in the middle of the train (car 5; car 6 on the R62a, car 3 on the
+R32 Phase II) with the key on your belt. Turn the key to ON in a door panel, and use OPEN / CLOSE. Each panel works the
+doors on its own side of the train, and each column the cars on that side of you as you face the panel: left buttons the
+cars to your left, right buttons the cars to your right. PARTIAL CLOSE shuts one leaf of each doorway. Give the ready
+signal with two buzzes on the BUZZER once all doors are shut (on the R32s, whose buttons have no words on them, it is in
+the bottom row of the panel); the train operator buzzes back and leaves (or leaves 6 s after the doors shut). Two buzzes only count with every door shut and your panel's key at ON.
+
+**The horn and the buzzer:** the horn is on the desk (two buttons on the NTT trains, one on the R62a); on the R32s you
+pull the cord. The BUZZER on a panel is the crew's own signal between the driver's cab and the conductor's.
+
+**Punch boxes**, on routes that have them, choose your way at a junction: stop with the cab window beside the box, pull the
+window down and push your line's button with a fingertip. A box has to be within 75 cm of the window, and it refuses while a
+train stands on the points.
+
+**The PA** is on every kit train, for the driver and in the conductor's cab, and needs no door key:
+
+| Train | Where |
+|---|---|
+| R142, R142As, R211A | the communications panel on the wall ahead: green **PA** (second from the top) and **ICS** (third); they light up while you talk. The **PTT** buttons on the desk do the same as PA |
+| R62a | the top of the right door panel: **PA** (black) and **IC** (white) |
+| R32s | the **PA** button over the right door panel |
+
+The microphone is on only while a button is held in; nothing is recorded or sent anywhere, and only you hear it. It uses
+the headset's own microphone if Windows has it (Quest Link does), else Windows' default one; Settings → *Microphone*
+picks another, or Off, and *PA volume* sets how loud you are. With open headset speakers you may hear a slight echo:
+headphones stop it. If Windows asks, or you hear nothing, allow desktop apps to use the microphone (Windows Settings →
+Privacy & security → Microphone).
 
 **Driver + AI conductor:** you drive; the doors are the conductor's (the cab's door buttons, X and A do nothing, and
 there's no key on your belt). Stop within the platform's stop marker: the conductor opens the doors about 1.5 s later.
@@ -213,6 +252,8 @@ straight away. They live in `vr.cfg` in the settings folder:
 | `fastDrawing` | the faster drawing path: 0 off, or its texture size, 256 or 512 px (softer textures, about half the drawing calls; from the next start) | 0 |
 | `farScenery` | how far scenery is drawn, m (0 = OpenBVE's own distance) | 350 |
 | `platformMonitors` | OPTO platform CCTV monitors at stations (driver mode) | true |
+| `microphone` | the PA's microphone: `auto`, `off`, or (part of) a recording device's name | auto |
+| `paVolume` | how loud your voice is in the train's speakers, 0 to 2 | 1.0 |
 | `stats` | frame times shown in the headset | true |
 | `mirror` | the desktop window shows the left eye every Nth frame (0 = never) | 3 |
 | `msaa` | anti-aliasing samples per eye: 0, 2, 4 or 8 (from the next start) | 4 |
@@ -228,10 +269,13 @@ Command-line extras (each wins over `vr.cfg` for that run): `/vrgraphics=auto|op
 (anti-aliasing samples), `/vrstats=0` (hide the frame-time numbers), `/vrmirror=N` (copy the view to the desktop
 window every Nth frame; 0 = never).
 
+OpenBVE's own shadows (Options → Shadows) are drawn in the desktop game only, not in the headset.
+
 ## Troubleshooting
 
 - **The game opens on the desktop, not in the headset.** The headset's app isn't running or isn't the active OpenXR
-  runtime (step 4). The log says why: `log.txt` in the settings folder, lines starting `VR:`.
+  runtime (step 4). The menu says so at the top; start the app, then the game again. The log has more: `log.txt` in the
+  settings folder, lines starting `VR:`.
 - **"takes neither OpenGL nor Direct3D 11", or "can't share OpenGL with Direct3D".** Make SteamVR the OpenXR runtime
   (it takes OpenGL), or update the graphics driver.
 - **A button does nothing on your controller.** The log's `hand profile:` lines name the profile in use; if it is
@@ -240,8 +284,11 @@ window every Nth frame; 0 = never).
 - **Choppy or juddering.** Look in the log for `VR stats (10 s)` lines: fps and missed frames. Lower `/vrmsaa`, turn off
   Air Link's high bitrate, or close other GPU-heavy programs. Conductor mode draws the whole train, so it is the
   heaviest.
-- **A train's handles or buttons don't work.** Its folder name must match a kit folder in `bin_release\Data\VrKit\`
-  exactly, spaces included.
-- **The R142's left door panel is grey.** Do step 2.
+- **A train's buttons don't work.** Its folder name must match a kit folder in `bin_release\Data\VrKit\` exactly,
+  spaces included.
+- **"This train's cab is only a flat picture."** It has no 3D cab to work by hand: drive it with the keyboard.
+- **A train or route doesn't load.** The game goes back to the start menu and says what was wrong; the log has more.
+- **The R142's left door panel is grey.** Its picture comes from the R142's own files. With an installed copy: start it
+  once from the OpenBVE VR shortcut, or press Save in *Train and Route Folders* (Start menu). With your own build: do step 2.
 - **Check everything without the headset:** `bin_release\OpenBve.exe /vrselftest=1 "/route=…" "/train=…"` runs an
   automatic test on the desktop and writes `VR self-test: ok/FAIL` lines to the log.

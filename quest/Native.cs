@@ -33,7 +33,7 @@ namespace OpenBveVr.Quest
 			Rgba = 0x1908, Rgba8 = 0x8058, Srgb8Alpha8 = 0x8C43, DepthComponent24 = 0x81A6, VertexShader = 0x8B31,
 			FragmentShader = 0x8B30, CompileStatus = 0x8B81, LinkStatus = 0x8B82, Triangles = 0x0004, DepthTest = 0x0B71,
 			CullFace = 0x0B44, Front = 0x0404, Blend = 0x0BE2, ColorBufferBit = 0x4000, DepthBufferBit = 0x0100,
-			TextureMinFilter = 0x2801, TextureMagFilter = 0x2800, TextureWrapS = 0x2802, TextureWrapT = 0x2803,
+			TextureMaxAnisotropy = 0x84FE, TextureMinFilter = 0x2801, TextureMagFilter = 0x2800, TextureWrapS = 0x2802, TextureWrapT = 0x2803,
 			LinearMipmapLinear = 0x2703, Linear = 0x2601, Repeat = 0x2901, ClampToEdge = 0x812F, Texture0 = 0x84C0,
 			MaxArrayTextureLayers = 0x88FF, SrcAlpha = 0x0302, OneMinusSrcAlpha = 0x0303, Extensions = 0x1F03, Renderer = 0x1F01, Version = 0x1F02, Lequal = 0x0203;
 

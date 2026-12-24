@@ -28,13 +28,17 @@ namespace Plugin
 			int SoundCount = 0;
 			// load file
 
-			ConfigFile<AnimatedSection, AnimatedKey> cfg = new ConfigFile<AnimatedSection, AnimatedKey>(File.ReadAllLines(FileName, Encoding), FileName, currentHost);
+			string[] Lines = File.ReadAllLines(FileName, Encoding);
+			// OpenBVE VR: a file made from part of another says in its first line whose folder its paths are from (VrTod)
+			const string madeFrom = "; OpenBVE VR folder=";
+			string FilesFolder = Lines.Length > 0 && Lines[0].StartsWith(madeFrom, StringComparison.Ordinal) ? Lines[0].Substring(madeFrom.Length).Trim() : Path.GetDirectoryName(FileName);
+			ConfigFile<AnimatedSection, AnimatedKey> cfg = new ConfigFile<AnimatedSection, AnimatedKey>(Lines, FileName, currentHost);
 
 			while (cfg.RemainingSubBlocks > 0)
 			{
 				var Block = cfg.ReadNextBlock();
 				Vector3 Position = Vector3.Zero;
-				string Folder = Path.GetDirectoryName(FileName);
+				string Folder = FilesFolder;
 				switch (Block.Key)
 				{
 					case AnimatedSection.Include:

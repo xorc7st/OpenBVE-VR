@@ -30,14 +30,15 @@ The headset must be in developer mode, connected by USB, with the PC allowed.
 
 ## A route pack
 
-Bake one on the PC: start OpenBVE VR with the route and a train and `/vrbake=<file>.obvrpack`; it writes the pack
-while loading (its log says `VR pack: baked ...`). Copy it to the headset:
+Bake one on the PC: start OpenBVE VR with the route and a train and `/vrbake=<file>.obvrpack` (no headset needed); it
+writes the pack three seconds after the game has started, or when you close it before that. Its log says
+`VR pack: baked ...` with how much of the cab it caught. Copy it to the headset:
 
 ```
 adb push Lexington.obvrpack /sdcard/Android/data/org.openbvevr.quest/files/
 ```
 
-The app takes the first `*.obvrpack` (by name) in that folder.
+The app takes the first `*.obvrpack` (by name) in that folder that it can read; with none, a board in front of you says so.
 
 To check a pack on the PC first: `/vrpack=<file>.obvrpack` draws the route's static scenery from the pack, with the
 pack's own visibility, as the headset does (with `/vrquestbudget=1` it is measured and pictured).
@@ -56,7 +57,7 @@ then every 10 s the frame rate, where the ride is, objects shown / drawn and dra
 - `PackRenderer.cs`: the pack's texture arrays and meshes on the GPU, OpenBVE's visibility rule along the track, a cull
   against both eyes' views, one instanced call per mesh per texture array. Lighting and fog as the PC's texture-array
   path, at the values the route had when baked.
-- `Ride.cs`: runs along the track at up to 15 m/s, stops 15 s at each station, starts again at the end. Your eye
+- `Ride.cs`: runs along the track at up to 15 m/s, stops 15 s at each station, starts again after the last one. Your eye
   starts at the driver's eye as baked (height and offset above Rail 0); the cab's parts are stored in that eye's space,
   so they are drawn straight in the headset's space.
 - Shared with the PC build: `source/OpenBveVr/OpenXr.cs` (OpenXR structures) and `source/VrPack/Pack.cs` (the pack).

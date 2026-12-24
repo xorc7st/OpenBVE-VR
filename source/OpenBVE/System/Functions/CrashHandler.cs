@@ -31,6 +31,8 @@ namespace OpenBve
             }
         }
         /// <summary>Catches all unhandled exceptions within the current appdomain</summary>
+        // (OpenBVE VR: a crash inside a call to a driver too; without the two marks .NET doesn't tell anybody)
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
         internal static void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
 	        if (Program.CurrentHost.Platform == HostPlatform.AppleOSX && IntPtr.Size !=4)
@@ -55,17 +57,18 @@ namespace OpenBve
                     MessageBox.Show("An unsupported joystick is connected: \n \n Too many axis. \n \n Please unplug all USB joysticks & gamepads and try again.");
                     Environment.Exit(0);
                 }
+                LogCrash(ex + Environment.StackTrace); // OpenBVE VR: the report first: in the headset nobody sees the box, and a game killed under it left none
+                Graphics.VrMenu.Crashed(Graphics.VrGuard.Words(ex)); // OpenBVE VR: in the headset, back to its start menu
                 Program.ShowMessageBox("Unhandled exception:\n\n" + ex.Message, Application.ProductName);
-                LogCrash(ex + Environment.StackTrace);
 
             }
             catch (Exception exc)
             {
                 try
                 {
+                    LogCrash(exc + Environment.StackTrace); // (OpenBVE VR: the report first)
                     Program.ShowMessageBox("A fatal exception occured inside the UnhandledExceptionHandler:" + Environment.NewLine + Environment.NewLine
                         + exc.Message, Application.ProductName);
-                        LogCrash(exc + Environment.StackTrace);
                 }
                 finally
                 {
@@ -86,8 +89,8 @@ namespace OpenBve
 	        }
             try
             {
+                LogCrash(t.Exception + Environment.NewLine + Environment.StackTrace); // (OpenBVE VR: the report first)
                 MessageBox.Show("An unhandled Windows Forms Exception occured. \r\n\r\n OpenBVE will now exit. Please consider reporting this with the \"Report Problem\" button on the bottom left of the main menu.", "OpenBVE Crashed", MessageBoxButtons.OK, MessageBoxIcon.Stop);
-                LogCrash(t.Exception + Environment.NewLine + Environment.StackTrace);
             }
             catch (Exception exc)
             {
@@ -106,6 +109,11 @@ namespace OpenBve
 
         /// <summary>This function logs an unhandled crash to disk</summary>
         internal static void LogCrash(string exceptionText)
+        {
+			try { WriteCrash(exceptionText); } catch { /* OpenBVE VR: no report (a full disk, say) must not keep the message from the player */ }
+        }
+
+        private static void WriteCrash(string exceptionText)
         {
 			if (Program.FileSystem != null) Program.FileSystem.AppendToLogFile("WARNING: Program crashing. Creating CrashLog file: " + CrashLog);
 			using (StreamWriter outputFile = new StreamWriter(CrashLog))
@@ -213,6 +221,11 @@ namespace OpenBve
 
         /// <summary>This function logs an exception caught whilst loading a route/ train to disk</summary>
         internal static void LoadingCrash(string ExceptionText, bool Train)
+        {
+			try { WriteLoadingCrash(ExceptionText, Train); } catch { /* OpenBVE VR: see LogCrash */ }
+        }
+
+        private static void WriteLoadingCrash(string ExceptionText, bool Train)
         {
 			if (Program.FileSystem != null) Program.FileSystem.AppendToLogFile("WARNING: Program crashing. Creating CrashLog file: " + CrashLog);
 			using (StreamWriter outputFile = new StreamWriter(CrashLog))

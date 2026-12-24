@@ -6,6 +6,7 @@ using OpenBveApi.Interface;
 using OpenBveApi.Routes;
 using OpenBveApi.Runtime;
 using OpenBveApi.Trains;
+using RouteManager2.Events;
 using RouteManager2.MessageManager;
 using SoundManager;
 using System;
@@ -92,6 +93,9 @@ namespace TrainManager.Trains
 			}
 		}
 
+		/// <summary>OpenBVE VR: how often a jump has put this train at a station (a new stop, at the same station too)</summary>
+		public int VrJumps;
+
 		public override void Jump(int stationIndex, int trackKey)
 		{
 			if (IsPlayerTrain)
@@ -104,10 +108,17 @@ namespace TrainManager.Trains
 
 			SafetySystems.PassAlarm?.Halt();
 			int currentTrackElement = Cars[0].FrontAxle.Follower.LastTrackElement;
-			StationState = TrainStopState.Jumping;
-			int stopIndex = TrainManagerBase.CurrentRoute.Stations[stationIndex].GetStopIndex(this);
+			// OpenBVE VR: the stop on the track jumped to, not the one the train is on now (from a branch it found none: the train stayed where it was, and "jumping", so no station counted any more)
+			int stopIndex = TrainManagerBase.CurrentRoute.Stations[stationIndex].GetStopIndex(this, trackKey);
+			if (stopIndex < 0 && TrainManagerBase.CurrentRoute.Stations[stationIndex].Stops.Length > 0)
+			{
+				trackKey = TrainManagerBase.CurrentRoute.Stations[stationIndex].Stops[TrainManagerBase.CurrentRoute.Stations[stationIndex].Stops.Length - 1].RailIndex;
+				stopIndex = TrainManagerBase.CurrentRoute.Stations[stationIndex].GetStopIndex(this, trackKey);
+			}
 			if (stopIndex >= 0)
 			{
+				StationState = TrainStopState.Jumping;
+				VrJumps++;
 				if (IsPlayerTrain)
 				{
 					Plugin?.BeginJump((InitializationModes) TrainManagerBase.CurrentOptions.TrainStart);
@@ -123,6 +134,7 @@ namespace TrainManager.Trains
 					Cars[h].FrontBogie.RearAxle.Follower.TrackIndex = trackKey;
 					Cars[h].RearBogie.FrontAxle.Follower.TrackIndex = trackKey;
 					Cars[h].RearBogie.RearAxle.Follower.TrackIndex = trackKey;
+					Cars[h].BeaconReceiver.TrackIndex = trackKey; // OpenBVE VR: it is the one that enters stations
 				}
 
 				double d = TrainManagerBase.CurrentRoute.Stations[stationIndex].Stops[stopIndex].TrackPosition - Cars[0].FrontAxle.Follower.TrackPosition + Cars[0].FrontAxle.Position - 0.5 * Cars[0].Length;
@@ -161,6 +173,50 @@ namespace TrainManager.Trains
 				if (IsPlayerTrain)
 				{
 					SoundsBase.SuppressSoundEvents = false;
+				}
+
+				// OpenBVE VR: a jump that needn't move the train along still puts it on the other track
+				for (int h = 0; h < Cars.Length; h++)
+				{
+					Cars[h].FrontAxle.Follower.UpdateWorldCoordinates(false);
+					Cars[h].RearAxle.Follower.UpdateWorldCoordinates(false);
+					Cars[h].FrontBogie.FrontAxle.Follower.UpdateWorldCoordinates(false);
+					Cars[h].FrontBogie.RearAxle.Follower.UpdateWorldCoordinates(false);
+					Cars[h].RearBogie.FrontAxle.Follower.UpdateWorldCoordinates(false);
+					Cars[h].RearBogie.RearAxle.Follower.UpdateWorldCoordinates(false);
+					Cars[h].BeaconReceiver.UpdateWorldCoordinates(false);
+				}
+
+				// OpenBVE VR: points the train now stands over lie the way it stands (else its last cars ran off along the other track when it left)
+				if (TrainManagerBase.CurrentRoute.Switches != null)
+				{
+					double front = Math.Max(FrontCarTrackPosition, RearCarTrackPosition), rear = Math.Min(FrontCarTrackPosition, RearCarTrackPosition);
+					foreach (RouteManager2.Tracks.Switch points in TrainManagerBase.CurrentRoute.Switches.Values)
+					{
+						if (points.TrackPosition < rear || points.TrackPosition > front || Array.IndexOf(points.AvailableTracks, trackKey) < 0)
+						{
+							continue;
+						}
+						for (int i = 0; i < points.AvailableTracks.Length && points.CurrentlySetTrack != trackKey; i++)
+						{
+							points.Toggle();
+						}
+					}
+				}
+
+				// OpenBVE VR: a camera that rides on the train is on its new track too (left on a branch, it missed every change of sky, light and fog from there on)
+				if (IsPlayerTrain && TrainManagerBase.Renderer.CameraTrackFollower != null && TrainManagerBase.Renderer.Camera.CurrentMode <= CameraViewMode.Exterior)
+				{
+					SwitchEvent.CameraJumps = true;
+					try
+					{
+						TrainManagerBase.Renderer.CameraTrackFollower.TrackIndex = trackKey;
+						TrainManagerBase.Renderer.CameraTrackFollower.UpdateAbsolute(Cars[0].FrontAxle.Follower.TrackPosition, false, false);
+					}
+					finally
+					{
+						SwitchEvent.CameraJumps = false;
+					}
 				}
 
 				if (Handles.EmergencyBrake.Driver)
@@ -212,6 +268,7 @@ namespace TrainManager.Trains
 				}
 
 				StationState = TrainStopState.Pending;
+				Station = stationIndex; // OpenBVE VR: jumped back, a train longer than the way between two stations came into this one before its front had left the other: it was at none
 				if (IsPlayerTrain)
 				{
 					LastStation = stationIndex;

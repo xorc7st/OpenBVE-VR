@@ -74,6 +74,8 @@ namespace OpenBveVr
 		internal const ulong ViewStateOrientationValid = 0x1;
 		internal const ulong ViewStatePositionValid = 0x2;
 		internal const long InfiniteDuration = 0x7fffffffffffffff;
+		// results: a wait that ran out (not an error), and the errors that say the headset's software let us go
+		internal const int TimeoutExpired = 1, ErrorInstanceLost = -13, ErrorSessionLost = -17;
 		internal const int EventUnavailable = 4;
 		internal const string OpenGLExtension = "XR_KHR_opengl_enable";
 		internal const string D3D11Extension = "XR_KHR_D3D11_enable";

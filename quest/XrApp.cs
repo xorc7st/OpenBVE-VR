@@ -92,14 +92,31 @@ namespace OpenBveVr.Quest
 
 		private void LoadPack()
 		{
-			string file = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.obvrpack").OrderBy(f => f).FirstOrDefault() : null;
+			string[] files = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.obvrpack").OrderBy(f => f).ToArray() : new string[0];
+			Stopwatch sw = Stopwatch.StartNew();
+			string file = null, why = null;
+			foreach (string f in files)
+			{
+				try
+				{
+					pack = RoutePack.Load(f);
+					file = f;
+					break;
+				}
+				catch (Exception ex)
+				{
+					// a damaged one, or one from another version: the next one may be good
+					Log($"pack {Path.GetFileName(f)} can't be read: {ex.Message}");
+					why ??= $"{Path.GetFileName(f)} can't be read:\n{ex.Message}\n\nBake it again on the PC\nand copy it here.";
+				}
+			}
 			if (file == null)
 			{
-				Log($"no route pack (*.obvrpack) in {folder}: bake one on the PC with /vrbake and copy it there.");
+				Log($"no route pack (*.obvrpack) that can be read in {folder}: bake one on the PC with /vrbake and copy it there.");
+				pack = MessagePack.Make("OpenBVE VR", why ?? "There is no route on this headset yet.\n\nBake one on the PC\n(see the README)\nand copy it to the app's files folder.");
+				ride = new Ride(pack);
 				return;
 			}
-			Stopwatch sw = Stopwatch.StartNew();
-			pack = RoutePack.Load(file);
 			Log($"pack {Path.GetFileName(file)}: route {pack.RouteName}, {pack.Layers.Count} layers, {pack.Meshes.Count} meshes, {pack.Objects.Count} objects, {pack.Track.Count} track points, {pack.Stations.Count} stations, baked by {pack.BakedBy}; read in {sw.Elapsed.TotalSeconds:0.0} s, {GC.GetTotalMemory(false) / 1048576} MiB managed.");
 			ride = new Ride(pack);
 		}
@@ -196,8 +213,12 @@ namespace OpenBveVr.Quest
 			long* formats = stackalloc long[(int)fc];
 			Check(Xr.xrEnumerateSwapchainFormats(session, fc, out fc, formats), "xrEnumerateSwapchainFormats");
 			long format = 0;
-			for (int i = 0; i < fc; i++) if (formats[i] == Gl.Rgba8) format = Gl.Rgba8;
-			if (format == 0) for (int i = 0; i < fc; i++) if (formats[i] == Gl.Srgb8Alpha8) format = Gl.Srgb8Alpha8;
+			// sRGB first, as on the PC: OpenBVE's colours are ready for a monitor, and a runtime takes RGBA8 for linear light and
+			// brightens it once more (a washed-out picture)
+			foreach (long want in new long[] { Gl.Srgb8Alpha8, Gl.Rgba8 })
+			{
+				for (int i = 0; i < fc && format == 0; i++) if (formats[i] == want) format = want;
+			}
 			if (format == 0) format = formats[0];
 			XrSwapchainCreateInfo sc = new XrSwapchainCreateInfo
 			{

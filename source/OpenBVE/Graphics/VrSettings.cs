@@ -25,7 +25,8 @@ namespace OpenBve.Graphics
 
 		internal static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-		/// <summary>Set by the command line: that run keeps its own value and the settings page shows it.</summary>
+		/// <summary>Set by the command line: that run keeps its own value and the settings page shows it. It isn't saved, unless
+		/// it's changed on that page (which clears this).</summary>
 		internal static bool StatsFromCommandLine, MirrorFromCommandLine, MsaaFromCommandLine, TexArrayFromCommandLine;
 
 		/// <summary>The faster drawing path (VrTexArray, DESIGN §17.41): 0 off, else its texture layers' size (256 or 512 px).
@@ -37,7 +38,7 @@ namespace OpenBve.Graphics
 		/// <summary>Check GitHub for a newer release when the shortcut starts the game (update.cfg check=).</summary>
 		internal static bool UpdateCheck = true;
 
-		private static string VrCfg => Path.Combine(Program.FileSystem.SettingsFolder, "vr.cfg");
+		internal static string VrCfg => Path.Combine(Program.FileSystem.SettingsFolder, "vr.cfg");
 		private static string UpdateCfg => Path.Combine(Program.FileSystem.SettingsFolder, "update.cfg");
 
 		private static readonly int[] MirrorSteps = { 0, 1, 2, 3, 4, 6 };
@@ -110,21 +111,33 @@ namespace OpenBve.Graphics
 			},
 			new Setting
 			{
+				Name = "Microphone", Note = "for the PA; on only while you hold it",
+				Value = () => VrIntercom.MicrophoneText,
+				Step = VrIntercom.StepMicrophone
+			},
+			new Setting
+			{
+				Name = "PA volume", Note = "your voice in the train's speakers",
+				Value = () => (VrIntercom.Volume * 100).ToString("0", Inv) + "%",
+				Step = d => VrIntercom.Volume = Clamp(Math.Round(VrIntercom.Volume * 10 + d) / 10, 0.0, VrIntercom.MaxVolume)
+			},
+			new Setting
+			{
 				Name = "Frame times", Note = "shown in the headset",
 				Value = () => VrRenderer.ShowStats ? "On" : "Off",
-				Step = d => VrRenderer.ShowStats = !VrRenderer.ShowStats
+				Step = d => { StatsFromCommandLine = false; VrRenderer.ShowStats = !VrRenderer.ShowStats; }
 			},
 			new Setting
 			{
 				Name = "Desktop window", Note = "how often it shows the left eye",
 				Value = () => VrRenderer.MirrorEvery <= 0 ? "Off" : VrRenderer.MirrorEvery == 1 ? "Every frame" : "Every " + VrRenderer.MirrorEvery + " frames",
-				Step = d => VrRenderer.MirrorEvery = MirrorSteps[Next(Array.IndexOf(MirrorSteps, NearestInt(MirrorSteps, VrRenderer.MirrorEvery)), d, MirrorSteps.Length)]
+				Step = d => { MirrorFromCommandLine = false; VrRenderer.MirrorEvery = MirrorSteps[Next(Array.IndexOf(MirrorSteps, NearestInt(MirrorSteps, VrRenderer.MirrorEvery)), d, MirrorSteps.Length)]; }
 			},
 			new Setting
 			{
 				Name = "Anti-aliasing", Note = "smoother edges; from the next start",
 				Value = () => VrRenderer.RequestedMsaa <= 0 ? "Off" : VrRenderer.RequestedMsaa + "x",
-				Step = d => VrRenderer.RequestedMsaa = MsaaSteps[Next(Array.IndexOf(MsaaSteps, NearestInt(MsaaSteps, VrRenderer.RequestedMsaa)), d, MsaaSteps.Length)]
+				Step = d => { MsaaFromCommandLine = false; VrRenderer.RequestedMsaa = MsaaSteps[Next(Array.IndexOf(MsaaSteps, NearestInt(MsaaSteps, VrRenderer.RequestedMsaa)), d, MsaaSteps.Length)]; }
 			},
 			new Setting
 			{
@@ -153,7 +166,7 @@ namespace OpenBve.Graphics
 		private static int NearestInt(int[] steps, int v)
 		{
 			int best = steps[0];
-			foreach (int s in steps) if (Math.Abs(s - v) < Math.Abs(best - v)) best = s;
+			foreach (int s in steps) if (Math.Abs((long)s - v) < Math.Abs((long)best - v)) best = s;
 			return best;
 		}
 
@@ -167,7 +180,7 @@ namespace OpenBve.Graphics
 				foreach (KeyValuePair<string, string> kv in Read(VrCfg))
 				{
 					string v = kv.Value.ToLowerInvariant();
-					bool number = double.TryParse(kv.Value, NumberStyles.Float, Inv, out double value);
+					bool number = double.TryParse(kv.Value, NumberStyles.Float, Inv, out double value) && !double.IsNaN(value);
 					switch (kv.Key)
 					{
 						case "graphics":
@@ -195,19 +208,25 @@ namespace OpenBve.Graphics
 							if (number) FastDrawing = value <= 0 ? 0 : NearestInt(FastSteps, Math.Max(256, (int)value));
 							break;
 						case "farscenery":
-							if (number) VrRenderer.FarScenery = value <= 0.0 ? 0.0 : Math.Max(100.0, value);
+							if (number) VrRenderer.FarScenery = value <= 0.0 ? 0.0 : Clamp(value, 100.0, 100000.0);
 							break;
 						case "platformmonitors":
 							VrPlatformMonitor.Enabled = Yes(v);
+							break;
+						case "microphone":
+							VrIntercom.Microphone = v == "auto" ? "" : kv.Value;
+							break;
+						case "pavolume":
+							if (number) VrIntercom.Volume = Clamp(value, 0.0, VrIntercom.MaxVolume);
 							break;
 						case "stats":
 							if (!StatsFromCommandLine) VrRenderer.ShowStats = Yes(v);
 							break;
 						case "mirror":
-							if (number && !MirrorFromCommandLine && value >= 0) VrRenderer.MirrorEvery = (int)value;
+							if (number && !MirrorFromCommandLine && value >= 0) VrRenderer.MirrorEvery = (int)Clamp(value, 0, 1000);
 							break;
 						case "msaa":
-							if (number && !MsaaFromCommandLine && value >= 0) VrRenderer.RequestedMsaa = (int)value;
+							if (number && !MsaaFromCommandLine && value >= 0) VrRenderer.RequestedMsaa = (int)Clamp(value, 0, 32);
 							break;
 					}
 				}
@@ -219,6 +238,9 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: could not read vr.cfg: " + ex.Message);
 			}
 		}
+
+		/// <summary>Why the last Save couldn't write vr.cfg (empty: it could); the settings page says so.</summary>
+		internal static string SaveFailed = "";
 
 		/// <summary>Writes every setting to vr.cfg (and update.cfg), keeping lines it doesn't know.</summary>
 		internal static void Save()
@@ -236,11 +258,17 @@ namespace OpenBve.Graphics
 					{ "fastdrawing", "; draw the scenery from texture arrays, faster but softer: 0 off, else 256 or 512 pixels; from the next start\r\nfastDrawing=" + FastDrawing.ToString(Inv) },
 					{ "farscenery", "; scenery farther than this (metres) isn't drawn in the headset, for frame rate (0 = the game's viewing distance)\r\nfarScenery=" + VrRenderer.FarScenery.ToString("0", Inv) },
 					{ "platformmonitors", "; OPTO platform CCTV monitors at stations (driver mode)\r\nplatformMonitors=" + (VrPlatformMonitor.Enabled ? "true" : "false") },
+					{ "microphone", "; the PA's microphone: auto, off, or (part of) a recording device's name\r\nmicrophone=" + (VrIntercom.Microphone.Length == 0 ? "auto" : VrIntercom.Microphone) },
+					{ "pavolume", "; how loud your voice is in the train's speakers, 0 to 2\r\npaVolume=" + VrIntercom.Volume.ToString("0.0", Inv) },
 					{ "stats", "; frame times in the headset\r\nstats=" + (VrRenderer.ShowStats ? "true" : "false") },
 					{ "mirror", "; the desktop window shows the left eye every this many frames (0 = never)\r\nmirror=" + VrRenderer.MirrorEvery.ToString(Inv) },
 					{ "msaa", "; anti-aliasing samples per eye (0, 2, 4 or 8), from the next start\r\nmsaa=" + VrRenderer.RequestedMsaa.ToString(Inv) },
 					{ "graphics", "; how the eyes reach the headset's runtime: auto, opengl or d3d11\r\ngraphics=" + VrRenderer.Graphics },
 				};
+				// one run's own (/vrstats, /vrmirror, /vrmsaa): the file keeps what it has
+				if (StatsFromCommandLine) known.Remove("stats");
+				if (MirrorFromCommandLine) known.Remove("mirror");
+				if (MsaaFromCommandLine) known.Remove("msaa");
 				List<string> lines = new List<string> { "; OpenBVE VR settings (the settings page in the headset changes these)" };
 				foreach (string v in known.Values) lines.Add(v);
 				if (File.Exists(VrCfg))
@@ -254,9 +282,11 @@ namespace OpenBve.Graphics
 				}
 				File.WriteAllText(VrCfg, string.Join("\r\n", lines) + "\r\n");
 				File.WriteAllText(UpdateCfg, "; OpenBVE VR: check GitHub for a newer release when the shortcut starts the game (1 = yes, 0 = no)\r\ncheck=" + (UpdateCheck ? "1" : "0") + "\r\n");
+				SaveFailed = "";
 			}
 			catch (Exception ex)
 			{
+				SaveFailed = ex.Message;
 				Program.FileSystem.AppendToLogFile("VR: could not save vr.cfg: " + ex.Message);
 			}
 		}

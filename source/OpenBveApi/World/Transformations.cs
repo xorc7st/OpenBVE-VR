@@ -136,13 +136,18 @@ namespace OpenBveApi.World
 			// X, Y and Z represent the basis vector.
 			// Arrange them in row-major to create a change-of-basis matrix.
 			// And converting from the left-handed coordinate system to the right-handed coordinate system by reversing the Z axis.
-			return new Matrix4D(new[]
-			{
-				t.X.X, t.X.Y, -t.X.Z, 0.0,
-				t.Y.X, t.Y.Y, -t.Y.Z, 0.0,
-				-t.Z.X, -t.Z.Y, t.Z.Z, 0.0,
-				0.0, 0.0, 0.0, 1.0
-			});
+			return ToMatrix(t.Z, t.Y, t.X);
+		}
+
+		/// <summary>OpenBVE VR: the same from the three vectors, without a Transformation or an array on the way (made for every
+		/// part of every car in every frame, they were most of the game's garbage; DESIGN §17.44).</summary>
+		public static Matrix4D ToMatrix(Vector3 direction, Vector3 up, Vector3 side)
+		{
+			return new Matrix4D(
+				new Vector4(side.X, side.Y, -side.Z, 0.0),
+				new Vector4(up.X, up.Y, -up.Z, 0.0),
+				new Vector4(-direction.X, -direction.Y, direction.Z, 0.0),
+				new Vector4(0.0, 0.0, 0.0, 1.0));
 		}
 
 		/// <summary>A transformation which leaves the input unchanged</summary>

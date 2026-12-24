@@ -22,6 +22,7 @@ using System.Xml;
 using LibRender2.Cameras;
 using OpenBveApi.Math;
 using OpenBveApi.Objects;
+using OpenBveApi.Trains;
 using SoundManager;
 using TrainManager.Car;
 using TrainManager.Trains;
@@ -52,6 +53,8 @@ namespace OpenBve.Graphics
 			internal AnimatedObject Part;
 			internal VrCabKit.TwinPlace Twin;
 			internal Vector3 Hole, In, Up = new Vector3(0, 1, 0);
+			/// <summary>Into the panel, square to it: the key's way in unless its lock is turned round (keyin=).</summary>
+			internal Vector3 Face;
 			/// <summary>The modelled key switch's escutcheon side and rosette radius (lockplate=, lockdisc=; VrKeySwitch).</summary>
 			internal double PlateSize = VrKeySwitch.DefaultPlate, DiscRadius = VrKeySwitch.DefaultDisc;
 			/// <summary>Its vr.xml element while it waits for its panel to be in the cab (an &lt;Attach&gt;ed one).</summary>
@@ -73,6 +76,8 @@ namespace OpenBve.Graphics
 		internal static event Action<int, bool> SignalSent;
 
 		private const double Standstill = 0.3 / 3.6;
+		/// <summary>Faster than this (m/s) the train has left its stop, whatever was signalled.</summary>
+		private const double UnderWay = 3.0;
 		/// <summary>A buzz held at least this long (seconds) is a long one.</summary>
 		internal const double LongBuzz = 0.6;
 		/// <summary>The T/O's short buzzes, the gap between them, the pause before answering, and the gap that ends a signal.</summary>
@@ -96,9 +101,12 @@ namespace OpenBve.Graphics
 		/// <summary>Seconds after the doors shut that the T/O goes without a signal; how long they've been shut.</summary>
 		internal const double AutoGo = 6.0;
 		private static double shutFor;
+		/// <summary>The sides (left, right) whose doors have been opened at this stop.</summary>
+		private static readonly bool[] served = new bool[2];
+		private static int servedAt = -1, servedJump;
 		private static int buzzLeft;
 		private static bool buzzOn;
-		private static SoundSource operatorSound, ownSound;
+		private static SoundSource operatorSound, ownSound, cabSound;
 		private static int presses, longPresses;
 		private static bool pressing;
 		private static double pressTime, sinceRelease = -1.0;
@@ -121,7 +129,7 @@ namespace OpenBve.Graphics
 			Panels.Clear();
 			keyModel = null;
 			buzzStart = buzzEnd = null;
-			operatorSound = ownSound = null;
+			operatorSound = ownSound = cabSound = null;
 			SignalCount = 2;
 			State = Phase.Running;
 			timer = 0.0;
@@ -132,7 +140,9 @@ namespace OpenBve.Graphics
 			pressTime = 0.0;
 			sinceRelease = -1.0;
 			postPending = false;
-			Presses = OperatorBuzzes = ReadySignals = WrongSignals = Departures = 0;
+			served[0] = served[1] = false;
+			servedAt = -1;
+			Presses = OperatorBuzzes = ReadySignals = WrongSignals = Departures = WrongSides = 0;
 			VrKey.Reset();
 		}
 
@@ -244,16 +254,30 @@ namespace OpenBve.Graphics
 			Vector3 min = VrCabKit.Vec(e, "min", Vector3.Zero), max = VrCabKit.Vec(e, "max", Vector3.Zero);
 			Vector3 face = Vector3.Normalize(VrCabKit.Vec(e, "face", new Vector3(1, 0, 0)));
 			double plate = VrCabKit.Num(e, "plate", double.MaxValue);
-			VrCabLift.Copied copy = VrCabLift.Copy(train, file, min, max, face, plate, car, onto, name, mirror);
+			Vector3 shift = VrCabKit.Vec(e, "shift", Vector3.Zero);
+			VrCabLift.Copied copy = VrCabLift.Copy(train, file, min, max, face, plate, car, onto, name, mirror, shift, e.GetAttribute("only"));
 			if (copy == null)
 			{
 				return null;
+			}
+			if (e.HasAttribute("clear"))
+			{
+				// the body's own panel, which the copy takes the place of
+				Vector3 lo = VrCabKit.Vec(e, "clearmin", min), hi = VrCabKit.Vec(e, "clearmax", max);
+				if (copy.Mirrored)
+				{
+					Vector3 l = lo;
+					lo = new Vector3(-hi.X, lo.Y, -hi.Z);
+					hi = new Vector3(-l.X, hi.Y, -l.Z);
+				}
+				VrCabLift.Remove(train, car, onto, lo, hi, e.GetAttribute("clear"), "car " + (car + 1) + "'s own " + name);
 			}
 			VrCabKit.AddTo(train, car, new System.Collections.Generic.List<AnimatedObject> { copy.Part });
 			VrCabKit.TwinPlace twin = new VrCabKit.TwinPlace
 			{
 				Car = car,
 				Mirror = copy.Mirrored,
+				Shift = shift,
 				From = copy.Part.StateFiles[0],
 				ControlOffset = controls,
 				Buzzer = buzzer,
@@ -261,7 +285,9 @@ namespace OpenBve.Graphics
 			};
 			twin.Keyhole = twin.Flip(VrCabKit.Vec(e, "keyhole", Vector3.Zero));
 			if (e.HasAttribute("middle")) twin.Middle = twin.Flip(VrCabKit.Vec(e, "middle", Vector3.Zero));
-			Post post = new Post { Name = name, File = file, Min = min, Max = max, Part = copy.Part, Twin = twin, Hole = twin.Keyhole, In = twin.Flip(face),
+			// keyin=: which way the key goes in, where that isn't the panel's own direction (the R211A's lock is a box turned
+			// 40 degrees round on it)
+			Post post = new Post { Name = name, File = file, Min = min, Max = max, Part = copy.Part, Twin = twin, Hole = twin.Keyhole, In = twin.Turn(Vector3.Normalize(VrCabKit.Vec(e, "keyin", face))), Face = twin.Turn(face),
 				PlateSize = VrCabKit.Num(e, "lockplate", VrKeySwitch.DefaultPlate), DiscRadius = VrCabKit.Num(e, "lockdisc", VrKeySwitch.DefaultDisc) };
 			if (replace >= 0) Panels[replace] = post;
 			else Panels.Add(post);
@@ -414,7 +440,7 @@ namespace OpenBve.Graphics
 
 		private static bool GoToPost(TrainBase train, CameraProperties camera, double playerScale)
 		{
-			if (!Keyhole(train, out Vector3 hole, out Vector3 inward, out _))
+			if (!Keyhole(train, out Vector3 hole, out _, out _) || !Facing(train, out Vector3 inward))
 			{
 				return false;
 			}
@@ -429,14 +455,78 @@ namespace OpenBve.Graphics
 			return true;
 		}
 
+		/// <summary>The way you look at the first panel, square to it (its lock can be turned round on it: the R211A's), in the
+		/// world.</summary>
+		internal static bool Facing(TrainBase train, out Vector3 into)
+		{
+			into = Vector3.Zero;
+			if (!Keyhole(train, out Vector3 hole, out _, out _)) return false;
+			ObjectState s = Panels[0].Part.internalObject;
+			into = Vector3.Normalize(VrCabTouch.ModelToWorld(s.Rotate * s.Translation, Panels[0].Hole + Panels[0].Face) - hole);
+			return true;
+		}
+
 		// ---- the signals ----
 
-		/// <summary>The AI must not leave yet: the doors are shut at a station but the T/O and conductor haven't signalled.</summary>
+		/// <summary>The AI must not leave yet: the doors are shut at a station but the T/O and conductor haven't signalled.
+		/// (Not when the game goes on without the headset: there's no conductor then, and the train stood there for ever;
+		/// DESIGN §17.44.)</summary>
 		internal static bool HoldsTrain(TrainBase train) =>
-			Active && LocalOperator && train == TrainManager.PlayerTrain && (State == Phase.DoorsOpen || State == Phase.Ready || State == Phase.Signalled || State == Phase.Answering);
+			TakesDoors(train) && LocalOperator && (State == Phase.DoorsOpen || State == Phase.Ready || State == Phase.Signalled || State == Phase.Answering);
 
 		/// <summary>The doors are the conductor's: the AI leaves them alone.</summary>
-		internal static bool TakesDoors(TrainBase train) => Active && train == TrainManager.PlayerTrain;
+		internal static bool TakesDoors(TrainBase train) => Active && !VrRenderer.Alone && train == TrainManager.PlayerTrain;
+
+		/// <summary>The T/O is told to go. A stop whose platform side was never opened (the conductor opened the wrong side, or
+		/// one side of two) isn't over for OpenBVE, whose AI would wait there for ever: end it. Nor is one with platforms on
+		/// both sides that were opened one after the other (OpenBVE wants both open at once): that is a stop like any other.
+		/// One short of the stop isn't that: the train moves up first.</summary>
+		private static void Clear(TrainBase train)
+		{
+			State = Phase.Clear;
+			if (!StillPending(train)) return;
+			RouteManager2.Stations.RouteStation s = Program.CurrentRoute.Stations[train.Station];
+			// (a terminal, a change of ends or a jump still has to happen)
+			if (s.Type != OpenBveApi.Runtime.StationType.Normal && s.Type != OpenBveApi.Runtime.StationType.RequestStop) return;
+			bool missed = PlatformSideShut(train);
+			train.StationState = TrainStopState.Completed;
+			if (!missed)
+			{
+				Log("both sides were opened at " + s.Name + ", one after the other: the stop is done.");
+				return;
+			}
+			WrongSides++;
+			Log("the platform side was never opened at " + s.Name + ": the T/O goes all the same.");
+			VrNotice.Show("The doors on the platform side weren't opened.\nThe train goes on.", 5.0);
+		}
+		/// <summary>Stops left with the platform side shut (the log, the self-test).</summary>
+		internal static int WrongSides;
+
+		/// <summary>At the stop, but a side the station opens hasn't been opened yet.</summary>
+		private static bool PlatformSideShut(TrainBase train)
+		{
+			if (!StillPending(train)) return false;
+			RouteManager2.Stations.RouteStation s = Program.CurrentRoute.Stations[train.Station];
+			return s.OpenLeftDoors && !served[0] || s.OpenRightDoors && !served[1];
+		}
+
+		/// <summary>One of the station's two platform sides has been opened, the other hasn't.</summary>
+		private static bool OneSideLeft(TrainBase train)
+		{
+			RouteManager2.Stations.RouteStation s = Program.CurrentRoute.Stations[train.Station];
+			return s.OpenLeftDoors && s.OpenRightDoors && served[0] != served[1];
+		}
+
+		/// <summary>At the stop, and for OpenBVE the doors haven't been opened there yet (the AI's own test, AI.SimpleHuman).</summary>
+		private static bool StillPending(TrainBase train)
+		{
+			int st = train.Station;
+			if (st < 0 || train.StationState != TrainStopState.Pending) return false;
+			RouteManager2.Stations.RouteStation s = Program.CurrentRoute.Stations[st];
+			if (!s.StopsHere(train) || !(s.OpenLeftDoors || s.OpenRightDoors)) return false;
+			int k = s.GetStopIndex(train);
+			return k >= 0 && train.StationDistanceToStopPoint < s.Stops[k].BackwardTolerance;
+		}
 
 		/// <summary>The panel's BUZZER (its twin in the conductor's cab), in or out. Only called with the key turned
 		/// (VrCabButtons holds a keyed button up while the panel is off).</summary>
@@ -465,6 +555,28 @@ namespace OpenBve.Graphics
 			}
 		}
 
+		/// <summary>The driver's cab's own BUZZER with no conductor to answer it: the train's buzzer, while it's held in. (Its
+		/// OpenBVE command, the second horn, is silent on most of these trains, "stand clear" on the R142As and a horn on the
+		/// R211A: DESIGN §17.44.)</summary>
+		internal static void CabBuzzer(TrainBase train, Vector3 at, bool down)
+		{
+			if (train == null || buzzStart == null) return;
+			CarBase cab = train.Cars[train.DriverCar];
+			if (down)
+			{
+				if (cabSound == null || !cabSound.IsPlaying()) cabSound = Program.Sounds.PlaySound(buzzStart, 1.0, 1.0, at, cab, false);
+				return;
+			}
+			if (cabSound != null && cabSound.IsPlaying())
+			{
+				Program.Sounds.StopSound(cabSound);
+				if (buzzEnd != null) Program.Sounds.PlaySound(buzzEnd, 1.0, 1.0, at, cab, false);
+			}
+			cabSound = null;
+		}
+		/// <summary>That buzzer's sound while the button is held in (self-test).</summary>
+		internal static SoundSource CabSound => cabSound;
+
 		/// <summary>The T/O buzzes the conductor `count` short buzzes: the AI's answer, or a remote T/O's (OBND multiplayer).</summary>
 		internal static void OperatorBuzz(int count)
 		{
@@ -479,9 +591,32 @@ namespace OpenBve.Graphics
 		{
 			bool stopped = Math.Abs(train.CurrentSpeed) < Standstill;
 			bool open = DoorsOpen(train);
+			if (train.Station != servedAt || train.VrJumps != servedJump || Math.Abs(train.CurrentSpeed) > UnderWay)
+			{
+				servedAt = train.Station;
+				servedJump = train.VrJumps;
+				served[0] = served[1] = false;
+			}
+			if (stopped && open)
+			{
+				for (int side = 0; side < 2; side++)
+				{
+					served[side] |= Array.Exists(train.Cars, c => c.Doors != null && c.Doors.Length > side && c.Doors[side].AnticipatedOpen);
+				}
+			}
 			if (pressing)
 			{
 				pressTime += dt;
+			}
+			if (Math.Abs(train.CurrentSpeed) > UnderWay && State != Phase.Running && State != Phase.Clear)
+			{
+				// it left all the same (without the headset the AI worked the doors, or somebody drove it by keyboard): the
+				// next stop starts afresh, or the AI would hold the brakes on
+				Log("the train is under way (" + State + ").");
+				if (operatorSound != null) Program.Sounds.StopSound(operatorSound);
+				operatorSound = null;
+				buzzOn = false;
+				State = Phase.Running;
 			}
 			// the conductor's buzzes: a signal ends 1.5 s after the last one let go
 			if (presses > 0 && !pressing && sinceRelease >= 0.0)
@@ -508,7 +643,13 @@ namespace OpenBve.Graphics
 					{
 						State = Phase.Ready;
 						shutFor = 0.0;
-						Log("doors shut: the T/O goes on the conductor's ready signal (" + SignalCount + " buzzes), or in " + AutoGo.ToString("0", CultureInfo.InvariantCulture) + " s.");
+						if (PlatformSideShut(train))
+						{
+							// time to take the key across to the other panel: the T/O doesn't go by itself
+							Log("doors shut, but the platform side hasn't been opened: the T/O goes only on the conductor's ready signal.");
+							VrNotice.Show(OneSideLeft(train) ? "This station has platforms on both sides:\nopen the other side too." : "That wasn't the platform side:\nopen the doors on the other side.", 5.0);
+						}
+						else Log("doors shut: the T/O goes on the conductor's ready signal (" + SignalCount + " buzzes), or in " + AutoGo.ToString("0", CultureInfo.InvariantCulture) + " s.");
 					}
 					break;
 				case Phase.Ready:
@@ -522,10 +663,10 @@ namespace OpenBve.Graphics
 						OperatorBuzz(SignalCount);
 						Log("the T/O answers with " + SignalCount + " short buzzes.");
 					}
-					else if (State == Phase.Ready && LocalOperator && (shutFor += dt) >= AutoGo)
+					else if (State == Phase.Ready && LocalOperator && !PlatformSideShut(train) && (shutFor += dt) >= AutoGo)
 					{
-						State = Phase.Clear;
 						Log("doors shut " + AutoGo.ToString("0", CultureInfo.InvariantCulture) + " s, no signal: the T/O goes.");
+						Clear(train);
 					}
 					break;
 				case Phase.Answering:
@@ -541,7 +682,8 @@ namespace OpenBve.Graphics
 						timer = BuzzGap;
 						if (buzzLeft <= 0)
 						{
-							State = LocalOperator ? Phase.Clear : Phase.Running;
+							if (LocalOperator) Clear(train);
+							else State = Phase.Running;
 						}
 					}
 					else

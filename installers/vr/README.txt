@@ -24,23 +24,26 @@ PLAY
 UPDATES
 - Setup.exe itself checks GitHub first: if a newer version is out than the one you downloaded, it downloads and
   installs that one instead (you can choose this download instead).
-- The OpenBVE VR shortcut checks GitHub for a newer version first and offers to install it (offline: it just starts).
+- The OpenBVE VR shortcut checks GitHub for a newer version first and offers to install it. With nobody at the PC to
+  answer, the game starts as it is after 25 seconds; offline it just starts.
 - Start menu > OpenBVE VR > Check for Updates checks on demand.
 
 LATER
 - Start menu > OpenBVE VR > Train and Route Folders: change where your trains and routes are.
-- Start menu > OpenBVE VR > Uninstall OpenBVE VR (or Windows Settings > Apps).
+- Start menu > OpenBVE VR > Uninstall OpenBVE VR (or Windows Settings > Apps): removes the program and its settings.
+  Anything else in its folder (trains, routes, packages you added) stays.
 
 Trains and routes are not included: they belong to their authors. Your train files are never changed.
 VR-ready trains (by exact folder name):
-  R142 Route System Update v1.0.1     (driver + conductor; the full set)
-  R142A (Pre-2020)                    (driver)
-  2025 Kawasaki R142A by Apex         (driver)
-  Kawasaki R211A 2025                 (driver)
-  1989-1994 R32 Phase II              (driver, two-handed)
-  1994-1996 R32 Phase II              (driver, two-handed)
-  2007-2010 R32 Phase I               (driver, two-handed)
-  1994 - 2001  R62a [Lenox Set]       (driver)
-Other trains with a 3D cab load too: you can look around and walk, but their controls aren't hooked up.
+  R142 Route System Update v1.0.1     (driver + conductor)
+  R142A (Pre-2020)                    (driver + conductor)
+  2025 Kawasaki R142A by Apex         (driver + conductor)
+  Kawasaki R211A 2025                 (driver + conductor)
+  1989-1994 R32 Phase II              (driver, two-handed + conductor)
+  1994-1996 R32 Phase II              (driver, two-handed + conductor)
+  2007-2010 R32 Phase I               (driver, two-handed + conductor)
+  1994 - 2001  R62a [Lenox Set]       (driver, two-handed + conductor)
+Other trains with a 3D cab load too: look around, walk, and usually drive them by hand; their buttons aren't hooked up.
+A train whose cab is only a flat picture ("flat panel" in the start menu) is driven with the keyboard.
 
 Controls, settings and troubleshooting: https://github.com/xorc7st/OpenBVE-VR/blob/main/INSTALL.md

@@ -92,6 +92,27 @@ namespace OpenBve
 		}
 
 
+		private int vrKeptPlugin = unchecked(Environment.TickCount - 60000);
+
+		/// <summary>OpenBVE VR: while paused, a word to the train's plugin every minute: the helper program a 32-bit one runs in
+		/// hangs up after ten minutes without any, and then the game stopped with an error as it went on (DESIGN §17.44).</summary>
+		private void KeepPlugin()
+		{
+			if (unchecked(Environment.TickCount - vrKeptPlugin) < 60000) return;
+			vrKeptPlugin = Environment.TickCount;
+			try
+			{
+				TrainManager.PlayerTrain?.Plugin?.KeepAlive();
+			}
+			catch (Exception ex)
+			{
+				Program.FileSystem.AppendToLogFile("The train's plugin doesn't answer: " + ex.Message);
+			}
+		}
+
+		/// <summary>OpenBVE VR: how much of the totals below the frames drawn while paused have had already.</summary>
+		private double vrPausedTime, vrPausedRealTime;
+
 		//This renders the frame
 		protected override void OnRenderFrame(FrameEventArgs e)
 		{
@@ -119,15 +140,21 @@ namespace OpenBve
 			Program.Renderer.RenderThreadJobWaiting = false;
 			double TimeElapsed = RenderTimeElapsed;
 			double RealTimeElapsed = RenderRealTimeElapsed;
+			// OpenBVE VR: this frame's own time. The totals run on while paused (the menu counts on that), and the whole pause was one frame's time when the game went on: a held stick moved the view metres.
+			double vrTime = Math.Max(0.0, TimeElapsed - vrPausedTime), vrRealTime = Math.Max(0.0, RealTimeElapsed - vrPausedRealTime);
 			
 			//Next, check if we're in paused/ in a menu
 			if(Program.Renderer.CurrentInterface != InterfaceType.Normal)
 			{
+				vrPausedTime = TimeElapsed;
+				vrPausedRealTime = RealTimeElapsed;
 				MainLoop.UpdateControlRepeats(0.0);
 				MainLoop.ProcessKeyboard();
 				MainLoop.ProcessControls(0.0);
+				if (VrRenderer.Requested || VrSelfTest.Requested) Program.Sounds.Hold(true); // OpenBVE VR
+				KeepPlugin();
 				// In VR the headset paces the frames, and it must keep getting them while paused.
-				if (!VrRenderer.TryRenderFrame(TimeElapsed, RealTimeElapsed))
+				if (!VrRenderer.TryRenderFrame(vrTime, vrRealTime))
 				{
 					if (Program.Renderer.CurrentInterface == InterfaceType.Pause)
 					{
@@ -136,6 +163,7 @@ namespace OpenBve
 					Program.Renderer.RenderScene(TimeElapsed, RealTimeElapsed);
 					SwapBuffers();
 				}
+				if (VrSelfTest.Requested && simulationSetup && VrSelfTest.PausedFrame()) Close(); // OpenBVE VR
 				if (MainLoop.Quit != QuitMode.ContinueGame)
 				{
 					Close();
@@ -147,7 +175,15 @@ namespace OpenBve
 				//If the menu state has not changed, don't update the rendered simulation
 				return;
 			}
+			Program.Sounds.Hold(false); // OpenBVE VR
 			
+			vrPausedTime = vrPausedRealTime = 0.0;
+			if (VrRenderer.Requested || VrSelfTest.Requested)
+			{
+				TimeElapsed = vrTime;
+				RealTimeElapsed = vrRealTime;
+			}
+
 			//Use the OpenTK framerate as this is much more accurate
 			//Also avoids running a calculation
 			if (TotalTimeElapsedForInfo >= 0.2)
@@ -251,6 +287,7 @@ namespace OpenBve
 			long vrTrainStart = VrRenderer.Ticks;
 			Program.TrainManager.UpdateTrainObjects(TimeElapsed, false);
 			VrRenderer.AddTrainTime(vrTrainStart);
+			VrTexArray.BakeTick(RealTimeElapsed); // OpenBVE VR: /vrbake
 			if (Program.Renderer.Camera.CurrentMode == CameraViewMode.Interior | Program.Renderer.Camera.CurrentMode == CameraViewMode.InteriorLookAhead | Program.Renderer.Camera.CurrentMode == CameraViewMode.Exterior)
 			{
 				int d = TrainManager.PlayerTrain.DriverCar;
@@ -512,9 +549,12 @@ namespace OpenBve
 				VrMenu.Pending = false;
 				if (!VrMenu.Run(this, ProcessEvents, out bool quitMenu) && quitMenu)
 				{
+					Loading.Complete = true; // (nothing is loading: OnClosing closes the window at the first go)
 					Exit();
 					return;
 				}
+				// no headset, and only one of the two on the command line: the desktop's menu asks for the other
+				if (string.IsNullOrEmpty(MainLoop.currentResult.TrainFolder)) MainLoop.currentResult.RouteFile = null;
 			}
 			if (string.IsNullOrEmpty(MainLoop.currentResult.RouteFile))
 			{
@@ -574,6 +614,9 @@ namespace OpenBve
 			// before actually closing the game-window.
 			if (Loading.Cancel)
 			{
+				// OpenBVE VR: after a load that failed nothing had let go of the headset yet, or shown the taskbar again
+				VrRenderer.Shutdown();
+				ShowTaskbar();
 				return;
 			}
 			if (!Loading.Complete)
@@ -598,6 +641,7 @@ namespace OpenBve
 					Program.TrainManager.Trains[i].UnloadPlugin();
 				}
 			}
+			VrTexArray.BakeTick(0.0, true); // OpenBVE VR: /vrbake, closed early
 			VrRenderer.Shutdown();
 			Program.Renderer.TextureManager.UnloadAllTextures(false);
 			Program.Renderer.VisibilityThreadShouldRun = false;
@@ -611,6 +655,12 @@ namespace OpenBve
 				Environment.Exit(0);
 			}
 
+			ShowTaskbar();
+			base.OnClosing(e);
+		}
+
+		private static void ShowTaskbar()
+		{
 			if (Program.CurrentHost.Platform == HostPlatform.MicrosoftWindows)
 			{
 				//Restore taskbar visibility if hidden
@@ -619,7 +669,6 @@ namespace OpenBve
 				int hstart = FindWindowEx(GetDesktopWindow(), 0, "button", 0);
 				ShowWindow(hstart,1);
 			}
-			base.OnClosing(e);
 		}
 
 		protected override void OnMouseMove(MouseMoveEventArgs e)
@@ -676,6 +725,7 @@ namespace OpenBve
 				Close();
 			}
 
+			VrMenu.Preparing(); // OpenBVE VR: the headset's loading page goes on through the steps below
 			lock (BaseRenderer.GdiPlusLock)
 			{
 				Timetable.CreateTimetable();
@@ -697,10 +747,15 @@ namespace OpenBve
 			Game.LogDateTime = DateTime.Now;
 
 			// OpenBVE VR: in the headset, loading a texture the first time it's seen stalls a frame, so load them all now.
-			if (Interface.CurrentOptions.LoadInAdvance || VrRenderer.Requested || Graphics.VrQuestBudget.Requested)
+			if (Interface.CurrentOptions.LoadInAdvance || VrRenderer.Requested || VrSelfTest.Requested || Graphics.VrQuestBudget.Requested)
 			{
 				Program.FileSystem.AppendToLogFile("Loading all textures in advance" + (VrRenderer.Requested ? " (VR)." : "."));
-				Program.Renderer.TextureManager.LoadAllTextures();
+				OpenBveApi.Textures.VrSoftMap.On = VrRenderer.DrawOnce && (VrRenderer.Requested || VrSelfTest.Requested);
+				VrPreload.LogMemory("route and trains loaded");
+				int pictures = VrPreload.Mark(); // (its loop only takes the marked ones, and nothing marked them)
+				Program.Renderer.TextureManager.LoadAllTextures(done => VrMenu.StillLoading(0.70 + 0.12 * done));
+				VrPreload.LogMemory(pictures + " pictures loaded");
+				if (VrRenderer.Requested) Program.FileSystem.AppendToLogFile("VR: " + VrPreload.OnTheCard() + ".");
 			}
 			else
 			{
@@ -712,7 +767,9 @@ namespace OpenBve
 				Graphics.VrStaticMerge.Run(Program.Renderer);
 			}
 			// camera
+			VrMenu.StillLoading(0.82);
 			Program.Renderer.InitializeVisibility();
+			if (VrRenderer.Requested) VrPreload.LogMemory("shapes on the graphics card");
 			// OpenBVE VR: /vrtexarray builds the texture-array copy of the static scenery (DESIGN §17.38); after the
 			// visibility set-up, which gives every face its place in its mesh's buffer
 			if (VrRenderer.Requested && !Graphics.VrSelfTest.Requested && !Graphics.VrSettings.TexArrayFromCommandLine)
@@ -725,9 +782,10 @@ namespace OpenBve
 					Graphics.VrTexArray.LayerSize = Graphics.VrSettings.FastDrawing;
 				}
 			}
-			if (Graphics.VrTexArray.Requested)
+			if (Graphics.VrTexArray.Requested && Graphics.VrTexArray.BakeFile == null)
 			{
 				Graphics.VrTexArray.Build(Program.Renderer, m => Program.FileSystem.AppendToLogFile(m));
+				VrPreload.LogMemory("Faster drawing's own copy made");
 			}
 			Program.Renderer.CameraTrackFollower.UpdateAbsolute(0.0, true, false);
 			Program.Renderer.CameraTrackFollower.UpdateAbsolute(-0.1, true, false);
@@ -1024,6 +1082,7 @@ namespace OpenBve
 				Game.MinimalisticSimulation = false;
 			}
 			// animated objects
+			VrMenu.StillLoading(0.92);
 			ObjectManager.UpdateAnimatedWorldObjects(0.0, true);
 			Program.TrainManager.UpdateTrainObjects(0.0, true);
 			//HACK: This function calls a single update on all objects attached to the player's train
@@ -1055,6 +1114,11 @@ namespace OpenBve
 				// first move that the doors are the conductor's, and the kit's set-up (lifting buttons, making the cab and the
 				// car body one) takes a few seconds that would otherwise be a freeze in the headset.
 				Graphics.VrCabKit.Ensure(TrainManager.PlayerTrain);
+			}
+			if (Graphics.VrTexArray.Requested && Graphics.VrTexArray.BakeFile != null)
+			{
+				// a pack for the Quest app: with the cab as the kit has made it (built before, its cut models were missing)
+				Graphics.VrTexArray.Build(Program.Renderer, m => Program.FileSystem.AppendToLogFile(m));
 			}
 			
 			// warnings / errors
@@ -1113,6 +1177,7 @@ namespace OpenBve
 			loadComplete = true;
 			RenderRealTimeElapsed = 0.0;
 			RenderTimeElapsed = 0.0;
+			vrPausedTime = vrPausedRealTime = 0.0; // OpenBVE VR: (counted in the desktop's start menu: the first frame's time was minus all of that)
 			World.InitializeCameraRestriction();
 			Loading.SimulationSetup = true;
 			Program.Renderer.CurrentInterface = InterfaceType.Normal;
@@ -1214,8 +1279,14 @@ namespace OpenBve
 			}
 
 			simulationSetup = true;
+			if (VrRenderer.Requested)
+			{
+				VrPreload.CleanUp();
+				if (VrTexArray.Trouble != null && VrNotice.Text == null) VrNotice.Show(VrTexArray.Trouble, 10.0);
+			}
 			Program.FileSystem.AppendToLogFile(@"--------------------", false);
 			Program.FileSystem.AppendToLogFile(@"Loading complete, starting simulation.");
+			Graphics.VrGuard.Loading = false; // OpenBVE VR
 			Program.FileSystem.AppendToLogFile("Texture stats @load: decodes " + Program.CurrentHost.TextureDecodeCalls + " calls / " + Program.CurrentHost.TextureDecodeMs + " ms | uploads " + LibRender2.Textures.TextureManager.UploadCount + " calls / " + LibRender2.Textures.TextureManager.UploadMs + " ms | GC gen0/1/2: " + GC.CollectionCount(0) + "/" + GC.CollectionCount(1) + "/" + GC.CollectionCount(2));
 			setupTickCount = Environment.TickCount;
 			Program.FileSystem.AppendToLogFile(@"--------------------", false);
@@ -1232,6 +1303,7 @@ namespace OpenBve
 			Program.Renderer.PushMatrix(MatrixMode.Modelview);
 			Program.Renderer.CurrentViewMatrix = Matrix4D.Identity;
 
+			bool routeBegun = false; // OpenBVE VR: until its loader has started, the route counts as done here
 			while (!Loading.Complete && !Loading.Cancel && !simulationSetup)
 			{
 				CPreciseTimer.GetElapsedTime();
@@ -1247,6 +1319,7 @@ namespace OpenBve
 					{
 						routeProgress = Program.CurrentHost.Plugins[i].Route.CurrentProgress;
 						trainProgress = 0.0;
+						routeBegun = true; // OpenBVE VR
 						break;
 					}
 
@@ -1271,7 +1344,8 @@ namespace OpenBve
 				Program.Renderer.Loading.DrawLoadingScreen(Program.Renderer.Fonts.SmallFont, routeProgress, finalTrainProgress);
 				SwapBuffers();
 				// OpenBVE VR: started from the headset's menu: the headset shows the loading too
-				VrMenu.LoadingFrame(this, routeProgress < 1.0 ? 0.75 * routeProgress : 0.75 + 0.25 * finalTrainProgress);
+				routeBegun |= Program.TrainManager.Trains.Count != 0;
+				VrMenu.LoadingFrame(this, VrMenu.LoadedShare * (!routeBegun ? 0.0 : routeProgress < 1.0 ? 0.75 * routeProgress : 0.75 + 0.25 * finalTrainProgress));
 				
 				if (Program.Renderer.RenderThreadJobWaiting)
 				{

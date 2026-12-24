@@ -215,10 +215,14 @@ namespace OpenBve.Graphics
 					Id = b.GetAttribute("id"), Label = b.GetAttribute("label"),
 					At = new Vector3(Num(b, "x", 0.0), Num(b, "y", 0.0), Num(b, "z", 0.0)),
 					Size = Math.Max(0.01, Num(b, "size", 0.04)),
-					Push = VrCabKit.Vec(b, "push", new Vector3(0, 0, 1)),
+					Push = VrCabKit.Vec(b, "push", Vector3.Zero),
 					Latching = Bool(b, "latching", false), Lamp = Bool(b, "lamp", false)
 				};
-				if (bd.Push.NormSquared() < 1e-9) bd.Push = new Vector3(0, 0, 1);
+				if (bd.Push.NormSquared() < 1e-9)
+				{
+					if (b.GetAttribute("push").Trim().Length > 0) Problem("button " + bd.Label + " of " + d.Name + ": push=\"" + b.GetAttribute("push") + "\" isn't a direction (three numbers with commas between); 0,0,1 is used.");
+					bd.Push = new Vector3(0, 0, 1);
+				}
 				bd.Push = Vector3.Normalize(bd.Push);
 				if (Colour(b.GetAttribute("colour"), out int r, out int g, out int bl)) { bd.R = r; bd.G = g; bd.B = bl; }
 				foreach (XmlNode an in b.ChildNodes)
@@ -251,8 +255,26 @@ namespace OpenBve.Graphics
 			foreach (PointsDef p in Points)
 			{
 				p.Switch = FindSwitch(p.Name, p);
-				if (p.Switch != Guid.Empty) PointsFound++;
-				else Problem("points " + p.Name + " (" + Metres(p.Position) + ", rail " + p.Rail + ") aren't a switch of this route.");
+				if (p.Switch == Guid.Empty)
+				{
+					Problem("points " + p.Name + " (" + Metres(p.Position) + ", rail " + p.Rail + ") aren't a switch of this route.");
+					continue;
+				}
+				PointsFound++;
+				// a branch the switch hasn't got: every press for "reverse" was refused, and nothing said why
+				Switch s = route.Switches[p.Switch];
+				if (p.Branch >= 0 && (p.Branch == s.ToeRail || Array.IndexOf(s.AvailableTracks ?? new int[0], p.Branch) < 0))
+				{
+					Problem("points " + p.Name + " don't lead to rail " + p.Branch + ": the switch's own branch is used.");
+					p.Branch = -1;
+				}
+			}
+			for (int i = 0; i < Points.Count; i++)
+			{
+				if (Points[i].Switch != Guid.Empty && Points.FindIndex(q => q.Switch != Guid.Empty && string.Equals(q.Name, Points[i].Name, StringComparison.OrdinalIgnoreCase)) < i)
+				{
+					Problem("two <Points> are called " + Points[i].Name + ": buttons set the first one listed.");
+				}
 			}
 			// every SetPoints names points the route has
 			foreach (InteractableDef i in Interactables)
@@ -272,8 +294,16 @@ namespace OpenBve.Graphics
 				// a board's place is its middle (route-vr-xml.md), which a model's own placement (its origin) isn't: the numbers
 				// say where; its model, when found, only says which way it faces
 				Place middle = new Place { Position = b.Position, Rail = b.Rail, X = b.X, Y = b.Y, Yaw = b.Yaw };
-				if (!PlaceOf(middle, out Vector3 o, out _, out _, out Vector3 z, out _)) continue;
-				if (b.Object.Length > 0 && PlaceOf(b, out _, out _, out _, out Vector3 modelZ, out bool onModel) && onModel) z = modelZ;
+				if (!PlaceOf(middle, out Vector3 o, out _, out _, out Vector3 z, out _))
+				{
+					if (double.IsNaN(b.Position)) Problem("a <ConductorBoard> without a position is left out.");
+					continue;
+				}
+				if (b.Object.Length > 0 && Find(b, out _, out _, out _, out _, out VrPlacedObject model) && model != null)
+				{
+					z = model.Z;
+					o.Y -= model.Height; // (one that stands on the ground is that much lower than its numbers say, as its model is)
+				}
 				int before = route.ConductorBoards.Count;
 				route.ConductorBoards.RemoveAll(c => (c.Position - o).Norm() < 2.0);
 				BoardsDropped += before - route.ConductorBoards.Count;
@@ -369,8 +399,16 @@ namespace OpenBve.Graphics
 		/// from the route's own placement of its model (the one with that file nearest the worked-out place, within 5 m).</summary>
 		internal static bool PlaceOf(Place p, out Vector3 o, out Vector3 x, out Vector3 y, out Vector3 z, out bool fromObject)
 		{
+			bool found = Find(p, out o, out x, out y, out z, out VrPlacedObject model);
+			fromObject = model != null;
+			return found;
+		}
+
+		/// <summary>As PlaceOf, with the route's own placement of its model (null: worked out from the numbers).</summary>
+		private static bool Find(Place p, out Vector3 o, out Vector3 x, out Vector3 y, out Vector3 z, out VrPlacedObject model)
+		{
 			o = x = y = z = Vector3.Zero;
-			fromObject = false;
+			model = null;
 			CurrentRoute route = Program.CurrentRoute;
 			if (route?.Tracks == null || double.IsNaN(p.Position)) return false;
 			int rail = p.Rail < 0 ? 0 : p.Rail;
@@ -409,13 +447,14 @@ namespace OpenBve.Graphics
 				foreach (VrPlacedObject v in route.VrPlacedObjects)
 				{
 					if (v.File != p.Object) continue;
-					double d = (v.Position - o).Norm();
+					// (one placed against the ground on a route with Track.Height is that much lower than its numbers say: DESIGN §17.44)
+					double d = Math.Min((v.Position - o).Norm(), (v.Position + new Vector3(0.0, v.Height, 0.0) - o).Norm());
 					if (d < bestD) { bestD = d; best = v; }
 				}
 				if (best != null)
 				{
 					o = best.Position; x = best.X; y = best.Y; z = best.Z;
-					fromObject = true;
+					model = best;
 				}
 			}
 			return true;
@@ -427,11 +466,23 @@ namespace OpenBve.Graphics
 			Object = VrPlacedObject.Key(e.GetAttribute("object"))
 		};
 
-		internal static double Num(XmlElement e, string name, double fallback) =>
-			e.HasAttribute(name) && double.TryParse(e.GetAttribute(name).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+		internal static double Num(XmlElement e, string name, double fallback)
+		{
+			string s = e.GetAttribute(name).Trim();
+			if (s.Length == 0) return fallback;
+			if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && !double.IsNaN(v) && !double.IsInfinity(v)) return v;
+			Problem("<" + e.Name + "> " + name + "=\"" + s + "\" isn't a number (numbers have a decimal point).");
+			return fallback;
+		}
 
-		private static bool Bool(XmlElement e, string name, bool fallback) =>
-			e.HasAttribute(name) ? string.Equals(e.GetAttribute(name).Trim(), "true", StringComparison.OrdinalIgnoreCase) : fallback;
+		private static bool Bool(XmlElement e, string name, bool fallback)
+		{
+			string s = e.GetAttribute(name).Trim();
+			if (s.Length == 0) return fallback;
+			bool yes = string.Equals(s, "true", StringComparison.OrdinalIgnoreCase);
+			if (!yes && !string.Equals(s, "false", StringComparison.OrdinalIgnoreCase)) Problem("<" + e.Name + "> " + name + "=\"" + s + "\" isn't true or false.");
+			return yes;
+		}
 
 		private static bool Colour(string s, out int r, out int g, out int b)
 		{

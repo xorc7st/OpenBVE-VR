@@ -491,6 +491,25 @@ namespace LibRender2.Shaders
 			}
 		}
 
+		private readonly int[] keepOut = { -2, -1, -1, -1 };
+
+		/// <summary>OpenBVE VR: nothing is drawn inside these boxes (at most 3), each a matrix from the eye's space to the box, -1 to 1.
+		/// With none, all is drawn as ever (DESIGN §17.44).</summary>
+		public void SetKeepOut(Matrix4D[] boxes, int count)
+		{
+			if (keepOut[0] == -2)
+			{
+				keepOut[0] = GL.GetUniformLocation(Handle, "uKeepOutCount");
+				for (int i = 0; i < 3; i++) keepOut[i + 1] = GL.GetUniformLocation(Handle, "uKeepOut[" + i + "]");
+			}
+			for (int i = 0; i < count; i++)
+			{
+				Matrix4 matrix = ConvertToMatrix4(boxes[i]);
+				GL.ProgramUniformMatrix4(Handle, keepOut[i + 1], false, ref matrix);
+			}
+			GL.ProgramUniform1(Handle, keepOut[0], count);
+		}
+
 		public override void SetAlphaToCoverage(bool enabled)
 		{
 			GL.ProgramUniform1(Handle, UniformLayout.AlphaToCoverage, enabled ? 1 : 0);

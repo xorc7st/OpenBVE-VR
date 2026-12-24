@@ -62,6 +62,8 @@ namespace OpenBve.Graphics
 		private static bool pressing;
 		private static double sinceRelease = -1.0;
 		private static int station = -1;
+		/// <summary>The train's jumps when last looked at: after one, even back to the same station, the stop is a new one.</summary>
+		private static int jumps;
 		private static bool offStopLogged;
 		private static bool leftOpen, rightOpen;
 		/// <summary>When the doors opened (seconds since midnight); the shortest stop with doors open (seconds).</summary>
@@ -106,10 +108,29 @@ namespace OpenBve.Graphics
 			       string.Equals(n, "SIGNAL", StringComparison.OrdinalIgnoreCase);
 		}
 
+		internal const string TheirDoors = "The conductor works the doors";
+		/// <summary>Stopped this near a station's stop (metres), you've come to it; further away you're only waiting on the way in.</summary>
+		private const double NearStop = 60.0;
+
+		/// <summary>The conductor has the doors: always, but where the route gives no stop for the track the train stands on (a
+		/// platform reached over a punch box's points). Nobody can tell there which side it is on, so you open them yourself,
+		/// and the conductor takes them from then on (DESIGN §17.44).</summary>
+		internal static bool HasDoors => Active && !NoStopHere(TrainManager.PlayerTrain);
+
+		private static bool NoStopHere(TrainBase train)
+		{
+			if (train == null || State != Phase.Running || Math.Abs(train.CurrentSpeed) >= Standstill || train.StationState != TrainStopState.Pending) return false;
+			int st = train.Station;
+			if (st < 0 || st >= Program.CurrentRoute.Stations.Length) return false;
+			RouteStation s = Program.CurrentRoute.Stations[st];
+			return s != null && !s.Dummy && s.StopsHere(train) && (s.OpenLeftDoors || s.OpenRightDoors) && s.GetStopIndex(train) < 0 &&
+			       train.StationDistanceToStopPoint < NearStop; // (not at a red signal on the way in; a platform further along is fine)
+		}
+
 		/// <summary>The doors are the conductor's: a driver's door button does nothing (logged once a press).</summary>
 		internal static bool BlocksDriverDoors(string what)
 		{
-			if (!Active) return false;
+			if (!HasDoors) return false;
 			Log(what + ": the doors are the conductor's (driver + AI conductor mode).");
 			return true;
 		}
@@ -156,12 +177,31 @@ namespace OpenBve.Graphics
 				sinceRelease = -1.0;
 			}
 
-			// jumped to another station (OpenBVE's menu): start afresh there
-			if (station >= 0 && train.Station >= 0 && train.Station != station && State != Phase.Running)
+			// jumped (OpenBVE's menu), to another station or back to this one: start afresh there. The doors still open, the train
+			// late, and jumped back to the same station, they stayed open for as long as it had been late (DESIGN §17.44)
+			bool jumped = train.VrJumps != jumps;
+			jumps = train.VrJumps;
+			if ((jumped || station >= 0 && train.Station >= 0 && train.Station != station) && State != Phase.Running)
 			{
 				StopBuzz(train);
 				State = Phase.Running;
 			}
+
+			// the doors told to open again after they were closed (OpenBVE's own "somebody in the way", or the keyboard): shut them
+			// once more, and signal again (they stayed open for good; DESIGN §17.44). Not while the chime of a CLOSE still goes:
+			// they're open until it has.
+			if (stopped && (State == Phase.Closing || State == Phase.Shut || State == Phase.Signalling || State == Phase.Waiting || State == Phase.Clear) &&
+			    !VrDoorPanel.Closing(0) && !VrDoorPanel.Closing(1) && Reopened(train))
+			{
+				StopBuzz(train);
+				leftOpen = SideOpen(train, 0);
+				rightOpen = SideOpen(train, 1);
+				openedAt = Program.CurrentRoute.SecondsSinceMidnight;
+				State = Phase.DoorsOpen;
+				Log("the doors are open again (" + Sides() + ").");
+			}
+
+			if (!stopped && State == Phase.Berthed) State = Phase.Running; // moved up before the doors opened: no departure
 
 			// moving off before the signal
 			if (!stopped && State != Phase.Running && State != Phase.Clear)
@@ -170,6 +210,13 @@ namespace OpenBve.Graphics
 				Log(open ? "the train moves with doors open (" + State + ")." : "the train leaves without the conductor's signal (" + State + ").");
 				StopBuzz(train);
 				State = Phase.Running;
+				if (open)
+				{
+					// nobody else can shut them: the driver's door buttons are off in this mode (DESIGN §17.44)
+					if (SideOpen(train, 0)) VrDoorPanel.Press(train, VrDoorPanel.Action.CloseLeft);
+					if (SideOpen(train, 1)) VrDoorPanel.Press(train, VrDoorPanel.Action.CloseRight);
+					VrNotice.Show("The doors are open!\nWait for the conductor's two buzzes.");
+				}
 			}
 
 			switch (State)
@@ -181,6 +228,15 @@ namespace OpenBve.Graphics
 						station = train.Station;
 						leftOpen = SideOpen(train, 0);
 						rightOpen = SideOpen(train, 1);
+						if (AtStop(train, out int here))
+						{
+							// the platform's side too, if only the other is open
+							RouteStation at = Program.CurrentRoute.Stations[here];
+							if (at.OpenLeftDoors && !leftOpen) VrDoorPanel.Press(train, VrDoorPanel.Action.OpenLeft);
+							if (at.OpenRightDoors && !rightOpen) VrDoorPanel.Press(train, VrDoorPanel.Action.OpenRight);
+							leftOpen |= at.OpenLeftDoors;
+							rightOpen |= at.OpenRightDoors;
+						}
 						State = Phase.DoorsOpen;
 						openedAt = Program.CurrentRoute.SecondsSinceMidnight;
 						TakenOver++;
@@ -304,6 +360,15 @@ namespace OpenBve.Graphics
 			return Math.Max(due, openedAt + MinDwell);
 		}
 
+		private static bool Reopened(TrainBase train)
+		{
+			foreach (CarBase c in train.Cars)
+			{
+				if (c.Doors != null && Array.Exists(c.Doors, d => d.AnticipatedOpen)) return true;
+			}
+			return false;
+		}
+
 		private static bool SideOpen(TrainBase train, int side)
 		{
 			foreach (CarBase c in train.Cars)
@@ -337,14 +402,25 @@ namespace OpenBve.Graphics
 			RouteStation s = Program.CurrentRoute.Stations[st];
 			if (s == null || s.Dummy || !s.StopsHere(train) || !(s.OpenLeftDoors || s.OpenRightDoors)) return false;
 			int k = s.GetStopIndex(train);
-			if (k < 0) return false;
-			double d = train.StationDistanceToStopPoint;
-			if (d < s.Stops[k].BackwardTolerance && -d < s.Stops[k].ForwardTolerance) return true;
-			if (!offStopLogged && Math.Abs(d) < 60.0)
+			if (k < 0)
+			{
+				// this track has no stop of this station (HasDoors): say so once
+				if (!offStopLogged && train.StationDistanceToStopPoint < NearStop)
+				{
+					offStopLogged = true;
+					Log("stopped at " + s.Name + " on rail " + train.FrontCarTrackIndex + ", which has no stop of this station (Track.RailStop): the doors are the driver's.");
+					VrNotice.Show("The route has no stop on this track:\nopen the doors yourself here.", 6.0);
+				}
+				return false;
+			}
+			double d = train.StationDistanceToStopPoint, back = s.Stops[k].BackwardTolerance, forward = s.Stops[k].ForwardTolerance;
+			if (d < back && -d < forward) return true;
+			if (!offStopLogged && Math.Abs(d) < NearStop)
 			{
 				offStopLogged = true;
 				Log(string.Format(CultureInfo.InvariantCulture, "stopped {0:0.0} m {1} the stop at {2}: the conductor won't open the doors; move up to the stop.",
 					Math.Abs(d), d > 0 ? "short of" : "past", s.Name));
+				VrNotice.Show(string.Format(CultureInfo.InvariantCulture, d > 0 ? "{0:0} m short of the stop: move up,\nthen the conductor opens the doors" : "{0:0} m past the stop:\nthe conductor keeps the doors shut", Math.Max(1.0, Math.Abs(d))), 6.0);
 			}
 			return false;
 		}

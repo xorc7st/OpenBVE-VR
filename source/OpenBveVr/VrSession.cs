@@ -23,6 +23,7 @@ namespace OpenBveVr
 			internal int Height;
 			internal uint[] Images;
 			internal uint CurrentImage;
+			internal bool Acquired, Waited; // the image is ours: asked for, and ready to draw in (until it's handed back)
 			/// <summary>The framebuffer that holds the swapchain image (and depth when there is no MSAA).</summary>
 			internal int TargetFbo;
 			internal int TargetDepth;
@@ -75,8 +76,12 @@ namespace OpenBveVr
 		public bool IsRunning { get; private set; }
 		/// <summary>True when the runtime has ended the session for good (quit from the headset menu, or the runtime went away).</summary>
 		public bool Ended { get; private set; }
+		/// <summary>It ended because the headset or its software went away (a cable, Quest Link, SteamVR closed), not because
+		/// the player quit: a new session can be started once it's back.</summary>
+		public bool Lost { get; private set; }
 		/// <summary>Set when the runtime says the user re-centred; the game clears it after re-centring.</summary>
 		public bool RecenterRequested;
+		private bool startedOnce;
 		/// <summary>The Touch controllers (never null after Create succeeds; check Input.Ready).</summary>
 		public VrInput Input { get; private set; }
 		/// <summary>MSAA samples per eye actually in use (0 = off).</summary>
@@ -143,6 +148,37 @@ namespace OpenBveVr
 			return false;
 		}
 
+		/// <summary>A session that gives nothing but errors for this long (seconds) is gone.</summary>
+		private const double GiveUpAfter = 2.0;
+		private double troubleSince = -1.0, troubleLogged = -10.0;
+		/// <summary>A frame has been waited for and not begun yet (its xrBeginFrame failed): begin that one, don't wait for
+		/// another, or the runtime never lets us go on.</summary>
+		private bool waited;
+
+		/// <summary>The result of a call made every frame. One failure costs that frame and a log line (not one a frame);
+		/// an error that says the session is gone, or only errors for GiveUpAfter, ends it (Lost).</summary>
+		private bool FrameCheck(int result, string what)
+		{
+			if (result >= 0)
+			{
+				return true;
+			}
+			double now = clock.Elapsed.TotalSeconds;
+			if (troubleSince < 0.0) troubleSince = now;
+			if (now - troubleLogged > 5.0)
+			{
+				troubleLogged = now;
+				log("VR: " + what + " failed: " + ResultName(result));
+			}
+			if (!Ended && (result == XrConst.ErrorSessionLost || result == XrConst.ErrorInstanceLost || now - troubleSince > GiveUpAfter))
+			{
+				log("VR: the headset's session is gone (" + what + ": " + ResultName(result) + ").");
+				IsRunning = false;
+				Ended = Lost = true;
+			}
+			return false;
+		}
+
 		private string ResultName(int result)
 		{
 			byte* buffer = stackalloc byte[64];
@@ -178,33 +214,17 @@ namespace OpenBveVr
 				}
 			}
 			bool hasOpenGl = available.Contains(XrConst.OpenGLExtension), hasD3D11 = available.Contains(XrConst.D3D11Extension);
-			bool useD3D;
-			if (graphics == "d3d11" || graphics == "direct3d" || graphics == "d3d")
+			if (!hasOpenGl && !hasD3D11)
 			{
-				useD3D = hasD3D11;
-				if (!hasD3D11)
-				{
-					log("VR: vr.cfg asks for Direct3D 11, but the OpenXR runtime doesn't take it.");
-					return false;
-				}
+				log("VR: the OpenXR runtime takes neither OpenGL nor Direct3D 11. Set SteamVR or your headset's own PC app as the OpenXR runtime.");
+				return false;
 			}
-			else if (graphics == "opengl" || graphics == "gl")
+			bool wantD3D = graphics == "d3d11" || graphics == "direct3d" || graphics == "d3d", wantOpenGl = graphics == "opengl" || graphics == "gl";
+			bool useD3D = hasD3D11 && (wantD3D || !hasOpenGl);
+			if (wantD3D && !useD3D || wantOpenGl && useD3D)
 			{
-				useD3D = false;
-				if (!hasOpenGl)
-				{
-					log("VR: vr.cfg asks for OpenGL, but the OpenXR runtime doesn't take it.");
-					return false;
-				}
-			}
-			else
-			{
-				useD3D = !hasOpenGl && hasD3D11;
-				if (!hasOpenGl && !hasD3D11)
-				{
-					log("VR: the OpenXR runtime takes neither OpenGL nor Direct3D 11. Set SteamVR or your headset's own PC app as the OpenXR runtime.");
-					return false;
-				}
+				// (the choice is made in the headset: refusing to start would leave no way to change it back)
+				log("VR: vr.cfg asks for " + (wantD3D ? "Direct3D 11" : "OpenGL") + ", which this OpenXR runtime doesn't take: using " + (useD3D ? "Direct3D 11" : "OpenGL") + ".");
 			}
 			GraphicsApi = useD3D ? "Direct3D 11" : "OpenGL";
 
@@ -291,7 +311,15 @@ namespace OpenBveVr
 				d3d = D3D11Bridge.Create(d3dRequirements.adapterLuid, d3dRequirements.minFeatureLevel, log);
 				if (d3d == null)
 				{
-					return false;
+					if (!hasOpenGl)
+					{
+						return false;
+					}
+					log("VR: trying OpenGL instead, which this OpenXR runtime takes too.");
+					Xr.xrDestroyInstance(instance);
+					instance = 0;
+					EnabledExtensions.Clear();
+					return Initialize(hdc, hglrc, msaa, "opengl");
 				}
 			}
 			else
@@ -553,8 +581,10 @@ namespace OpenBveVr
 			{
 				*(int*)eventBuffer = XrType.EventDataBuffer;
 				*(IntPtr*)(eventBuffer + 8) = IntPtr.Zero;
-				if (Xr.xrPollEvent(instance, eventBuffer) != 0)
+				int r = Xr.xrPollEvent(instance, eventBuffer);
+				if (r != 0)
 				{
+					FrameCheck(r, "reading the headset's messages");
 					return; // XR_EVENT_UNAVAILABLE or an error
 				}
 				switch (*(int*)eventBuffer)
@@ -566,10 +596,16 @@ namespace OpenBveVr
 					case XrType.EventDataInstanceLossPending:
 						log("VR: the OpenXR runtime is going away.");
 						IsRunning = false;
-						Ended = true;
+						Ended = Lost = true;
 						break;
 					case XrType.EventDataReferenceSpaceChangePending:
-						RecenterRequested = true;
+						// type(4) pad(4) next(8) session(8) space(4) pad(4) changeTime(8): the play space moves for the frames
+						// from changeTime on, so until then the head is still measured in the old one
+						if (*(int*)(eventBuffer + 24) == XrConst.ReferenceSpaceLocal)
+						{
+							recentring = true;
+							recentreAt = *(long*)(eventBuffer + 32);
+						}
 						break;
 					case XrType.EventDataInteractionProfileChanged:
 						Input?.LogProfiles();
@@ -589,7 +625,10 @@ namespace OpenBveVr
 					if (Check(Xr.xrBeginSession(session, ref begin), "starting the session"))
 					{
 						IsRunning = true;
-						RecenterRequested = true;
+						waited = false;
+						troubleSince = -1.0;
+						RecenterRequested |= !startedOnce; // (back from a break its play space is the same one: DESIGN §17.44)
+						startedOnce = true;
 					}
 					break;
 				case XrSessionState.Stopping:
@@ -600,6 +639,7 @@ namespace OpenBveVr
 				case XrSessionState.LossPending:
 					IsRunning = false;
 					Ended = true;
+					Lost = newState == XrSessionState.LossPending;
 					break;
 			}
 		}
@@ -613,27 +653,37 @@ namespace OpenBveVr
 			{
 				return false;
 			}
-			XrBaseInfo waitInfo = new XrBaseInfo { type = XrType.FrameWaitInfo };
-			frameState = new XrFrameState { type = XrType.FrameState };
-			double waitStart = clock.Elapsed.TotalMilliseconds;
-			if (!Check(Xr.xrWaitFrame(session, ref waitInfo, ref frameState), "waiting for the frame"))
+			if (!waited)
 			{
-				return false;
+				XrBaseInfo waitInfo = new XrBaseInfo { type = XrType.FrameWaitInfo };
+				frameState = new XrFrameState { type = XrType.FrameState };
+				double waitStart = clock.Elapsed.TotalMilliseconds;
+				if (!FrameCheck(Xr.xrWaitFrame(session, ref waitInfo, ref frameState), "waiting for the frame"))
+				{
+					return false;
+				}
+				waited = true;
+				double now = clock.Elapsed.TotalMilliseconds;
+				WaitMs = now - waitStart;
+				if (lastWaitReturn >= 0)
+				{
+					FrameIntervalMs = now - lastWaitReturn;
+				}
+				lastWaitReturn = now;
+				DisplayPeriodMs = frameState.predictedDisplayPeriod / 1000000.0;
 			}
-			double now = clock.Elapsed.TotalMilliseconds;
-			WaitMs = now - waitStart;
-			if (lastWaitReturn >= 0)
+			if (recentring && frameState.predictedDisplayTime >= recentreAt)
 			{
-				FrameIntervalMs = now - lastWaitReturn;
+				recentring = false;
+				RecenterRequested = true;
 			}
-			lastWaitReturn = now;
-			DisplayPeriodMs = frameState.predictedDisplayPeriod / 1000000.0;
 
 			XrBaseInfo beginInfo = new XrBaseInfo { type = XrType.FrameBeginInfo };
-			if (!Check(Xr.xrBeginFrame(session, ref beginInfo), "beginning the frame"))
+			if (!FrameCheck(Xr.xrBeginFrame(session, ref beginInfo), "beginning the frame"))
 			{
 				return false;
 			}
+			waited = false;
 			frameBegun = true;
 			Input?.Update(frameState.predictedDisplayTime, sessionState == XrSessionState.Focused);
 			if (frameState.shouldRender == 0)
@@ -653,13 +703,35 @@ namespace OpenBveVr
 			{
 				v[0].type = XrType.View;
 				v[1].type = XrType.View;
-				if (Xr.xrLocateViews(session, ref locateInfo, ref viewState, 2, out uint count, v) < 0 || count != 2)
+				if (!FrameCheck(Xr.xrLocateViews(session, ref locateInfo, ref viewState, 2, out uint count, v), "finding the eyes") || count != 2)
 				{
 					return false;
 				}
 			}
-			return (viewState.viewStateFlags & XrConst.ViewStateOrientationValid) != 0;
+			if ((viewState.viewStateFlags & XrConst.ViewStateOrientationValid) == 0 || !IsTurn(views[0].pose.orientation) || !IsTurn(views[1].pose.orientation))
+			{
+				return false;
+			}
+			// only the way the head is turned is known (tracking lost in the dark): it stays where it was last seen
+			bool placed = (viewState.viewStateFlags & XrConst.ViewStatePositionValid) != 0;
+			for (int eye = 0; eye < 2; eye++)
+			{
+				if (placed) lastPosition[eye] = views[eye].pose.position;
+				else if (everPlaced) views[eye].pose.position = lastPosition[eye];
+			}
+			everPlaced |= placed;
+			return true;
 		}
+
+		/// <summary>A real orientation (a runtime may leave zeros, or worse, in one it has no idea of).</summary>
+		private static bool IsTurn(XrQuaternionf q) => Math.Abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1f) < 0.1f;
+
+		// the headset's own re-centre button was held: its play space moves at this time
+		private bool recentring;
+		private long recentreAt;
+
+		private readonly XrVector3f[] lastPosition = new XrVector3f[2];
+		private bool everPlaced;
 
 		/// <summary>Gets an eye's pose in the play space: position in metres (x right, y up, z back) and orientation.</summary>
 		public void GetEyePose(int eye, out double px, out double py, out double pz, out double qx, out double qy, out double qz, out double qw)
@@ -691,12 +763,16 @@ namespace OpenBveVr
 				gpuQueryPending[i] = false;
 			}
 			GL.BeginQuery(QueryTarget.TimeElapsed, gpuQueries[i]);
+			gpuTiming = true;
 		}
+
+		private bool gpuTiming;
 
 		/// <summary>Stops timing the GPU work of this frame's eyes.</summary>
 		public void EndGpuTimer()
 		{
 			GL.EndQuery(QueryTarget.TimeElapsed);
+			gpuTiming = false;
 			gpuQueryPending[gpuQueryIndex] = true;
 			gpuQueryIndex = (gpuQueryIndex + 1) % gpuQueries.Length;
 			// Read the oldest finished query early if it is ready, so the number stays fresh.
@@ -713,16 +789,54 @@ namespace OpenBveVr
 			}
 		}
 
+		/// <summary>Takes the eye's next image from the runtime. False: it wouldn't give one, so this eye can't be drawn now.</summary>
+		private bool TakeImage(Eye eye)
+		{
+			if (eye.Waited && !GiveImage(eye))
+			{
+				return false; // one that couldn't be handed back last time
+			}
+			if (!eye.Acquired)
+			{
+				XrBaseInfo acquire = new XrBaseInfo { type = XrType.SwapchainImageAcquireInfo };
+				if (!FrameCheck(Xr.xrAcquireSwapchainImage(eye.Swapchain, ref acquire, out uint image), "getting a picture to draw in"))
+				{
+					return false;
+				}
+				eye.CurrentImage = image;
+				eye.Acquired = true;
+			}
+			XrSwapchainImageWaitInfo wait = new XrSwapchainImageWaitInfo { type = XrType.SwapchainImageWaitInfo, timeout = XrConst.InfiniteDuration };
+			int r = Xr.xrWaitSwapchainImage(eye.Swapchain, ref wait);
+			if (!FrameCheck(r, "waiting for the picture to draw in") || r == XrConst.TimeoutExpired)
+			{
+				return false; // still ours: waited for again next frame
+			}
+			eye.Waited = true;
+			return true;
+		}
+
+		/// <summary>Hands the eye's image back to the runtime.</summary>
+		private bool GiveImage(Eye eye)
+		{
+			XrBaseInfo release = new XrBaseInfo { type = XrType.SwapchainImageReleaseInfo };
+			if (!FrameCheck(Xr.xrReleaseSwapchainImage(eye.Swapchain, ref release), "handing a picture over"))
+			{
+				return false;
+			}
+			eye.Acquired = eye.Waited = false;
+			return true;
+		}
+
 		/// <summary>Gets the eye's next swapchain image and binds the framebuffer to draw it into.</summary>
-		/// <returns>The OpenGL framebuffer now bound.</returns>
+		/// <returns>The OpenGL framebuffer now bound, or -1 when the runtime gave no image: end the frame with nothing drawn.</returns>
 		public int BindEye(int index)
 		{
 			Eye eye = eyes[index];
-			XrBaseInfo acquire = new XrBaseInfo { type = XrType.SwapchainImageAcquireInfo };
-			Xr.xrAcquireSwapchainImage(eye.Swapchain, ref acquire, out eye.CurrentImage);
-			XrSwapchainImageWaitInfo wait = new XrSwapchainImageWaitInfo { type = XrType.SwapchainImageWaitInfo, timeout = XrConst.InfiniteDuration };
-			Xr.xrWaitSwapchainImage(eye.Swapchain, ref wait);
-
+			if (!TakeImage(eye))
+			{
+				return -1;
+			}
 			if (eye.Images != null)
 			{
 				GL.BindFramebuffer(FramebufferTarget.Framebuffer, eye.TargetFbo);
@@ -771,8 +885,17 @@ namespace OpenBveVr
 				d3d.Present(eye.Shared, eye.TargetFbo, eye.Width, eye.Height, eye.D3DImages[eye.CurrentImage]);
 			}
 			GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-			XrBaseInfo release = new XrBaseInfo { type = XrType.SwapchainImageReleaseInfo };
-			Xr.xrReleaseSwapchainImage(eye.Swapchain, ref release);
+			GiveImage(eye);
+		}
+
+		/// <summary>Gives up on a frame part-way (drawing it went wrong): what was taken is handed back and the frame ends empty.</summary>
+		public void DropFrame()
+		{
+			if (gpuTiming)
+			{
+				EndGpuTimer();
+			}
+			EndFrame(false);
 		}
 
 		/// <summary>Ends the frame started by BeginFrame.</summary>
@@ -784,6 +907,11 @@ namespace OpenBveVr
 				return;
 			}
 			frameBegun = false;
+			foreach (Eye eye in eyes)
+			{
+				if (eye.Waited) GiveImage(eye); // one the runtime wouldn't take back a moment ago
+				rendered &= !eye.Acquired;      // still ours: it can't be shown
+			}
 			if (rendered)
 			{
 				for (int i = 0; i < 2; i++)
@@ -817,7 +945,10 @@ namespace OpenBveVr
 				layerCount = rendered ? 1u : 0u,
 				layers = (IntPtr)layerList
 			};
-			Check(Xr.xrEndFrame(session, ref endInfo), "ending the frame");
+			if (FrameCheck(Xr.xrEndFrame(session, ref endInfo), "ending the frame"))
+			{
+				troubleSince = -1.0; // a whole frame went through
+			}
 		}
 
 		/// <summary>Shuts VR down. Call on the render thread while the OpenGL context is current.</summary>
@@ -851,10 +982,7 @@ namespace OpenBveVr
 			if (localSpace != 0) { Xr.xrDestroySpace(localSpace); localSpace = 0; }
 			if (session != 0)
 			{
-				if (IsRunning)
-				{
-					Xr.xrEndSession(session);
-				}
+				// (a running session may be destroyed as it is; xrEndSession is only for one the runtime is stopping)
 				Xr.xrDestroySession(session);
 				session = 0;
 			}

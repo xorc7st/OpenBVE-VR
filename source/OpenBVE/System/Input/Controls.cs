@@ -32,6 +32,11 @@ namespace OpenBve
 					// don't save a control with no command set, just stores up problems for later
 					continue;
 				}
+				if (controlsToSave[i].Method == ControlMethod.Touch)
+				{
+					// OpenBVE VR: a train's touch panel (or its VR controls), made as it loaded: not the player's, and read back as rows that do nothing
+					continue;
+				}
 				Translations.CommandInfo Info = Translations.CommandInfos.TryGetInfo(controlsToSave[i].Command);
 				Builder.Append(Info.Name + ", " + controlsToSave[i]);
 				

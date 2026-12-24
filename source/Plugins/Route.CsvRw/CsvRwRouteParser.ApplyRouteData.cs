@@ -1085,15 +1085,23 @@ namespace CsvRwRouteParser
 					if (k >= 0 && k < Data.Blocks.Count)
 					{
 						double d = p - (k + Data.FirstUsedBlock) * Data.BlockInterval;
-						if (CurrentRoute.Tracks[0].Direction == TrackDirection.Reverse)
+						// OpenBVE VR: on every track, as the other end's event is (a train that went round the station on a branch kept it as its station, and the AI stopped for it out on the line)
+						for (int t = 0; t < CurrentRoute.Tracks.Count; t++)
 						{
-							CurrentRoute.Tracks[0].Elements[k].Events.Add(new StationStartEvent(CurrentRoute, d, i));
+							int railKey = CurrentRoute.Tracks.ElementAt(t).Key;
+							if (railKey == -1 || (PreviewOnly && railKey != 0))
+							{
+								continue;
+							}
+							if (CurrentRoute.Tracks[0].Direction == TrackDirection.Reverse)
+							{
+								CurrentRoute.Tracks[railKey].Elements[k].Events.Add(new StationStartEvent(CurrentRoute, d, i));
+							}
+							else
+							{
+								CurrentRoute.Tracks[railKey].Elements[k].Events.Add(new StationEndEvent(Plugin.CurrentHost, CurrentRoute, d, i));
+							}
 						}
-						else
-						{
-							CurrentRoute.Tracks[0].Elements[k].Events.Add(new StationEndEvent(Plugin.CurrentHost, CurrentRoute, d, i));
-						}
-						
 					}
 				}
 			}

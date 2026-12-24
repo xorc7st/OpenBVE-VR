@@ -17,6 +17,8 @@ namespace RouteManager2
 		public Vector3 X, Y, Z;
 		/// <summary>The track position it was placed at (metres).</summary>
 		public double TrackPosition;
+		/// <summary>Placed against the ground (Track.FreeObj -1): how far the route's track is above it there (Track.Height).</summary>
+		public double Height;
 
 		/// <summary>A file name as the VR file and the parser compare them: lower case, backslashes, no leading slash.</summary>
 		public static string Key(string path)

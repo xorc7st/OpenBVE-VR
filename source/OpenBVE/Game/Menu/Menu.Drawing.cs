@@ -166,6 +166,11 @@ namespace OpenBve
 
 					OpenGlFont versionFont = Program.Renderer.Fonts.NextSmallestFont(MenuFont);
 					Program.Renderer.OpenGlString.Draw(versionFont, currentVersion, new Vector2(Program.Renderer.Screen.Width - Program.Renderer.Screen.Width / 4.0, Program.Renderer.Screen.Height - versionFont.FontSize * 2), TextAlignment.TopLeft, Color128.Black);
+					// OpenBVE VR: VR was asked for and there's no headset: say so, and what to do
+					for (int l = 0; l < Graphics.VrRenderer.NoHeadset.Length; l++)
+					{
+						Program.Renderer.OpenGlString.Draw(MenuFont, Graphics.VrRenderer.NoHeadset[l], new Vector2(MenuFont.FontSize, MenuFont.FontSize * (1.0 + 1.5 * l)), TextAlignment.TopLeft, Color128.White, true);
+					}
 					break;
 				case MenuType.RouteList:
 				case MenuType.TrainList:

@@ -693,7 +693,7 @@ connected, the game runs exactly as before.
 
 | Fix | Effect |
 |---|---|
-| Load all textures at start in VR (same as OpenBVE's *Load in advance* option) | No texture loading while driving (was the first suspect) |
+| Load all textures at start in VR (same as OpenBVE's *Load in advance* option) | No texture loading while driving (was the first suspect). (It loaded nothing, as it turned out: fixed in §17.44) |
 | Second eye reuses the first eye's visible-face lists and alpha sort (eyes are 6 cm apart) | Right eye about 0.7 ms cheaper than the left |
 | Desktop mirror refreshed every 3rd frame (`/vrmirror=N`, 0 = off) | Mirror plus swap went from 2–3 ms to 0.9 ms average |
 | `GCSettings.LatencyMode = SustainedLowLatency` while the headset runs | Guards against long blocking GCs |
@@ -2219,7 +2219,8 @@ The owner: "Start S0". Results in [standalone-study.md §7.1](standalone-study.m
 - **Numbers** (Lexington, R142): today 412 median / 556 most draw calls both eyes. Projected with texture arrays:
   226 / 318; plus cut-outs in the solid pass: 92 / 204; plus scenery to 250 m: 82 / 172 (PASS). Most of the route's
   see-through faces are cut-outs (68 of 72 at Woodlawn). Memory estimate 3.49 GiB with ASTC textures (gate 3.5),
-  dominated by 2.7 GiB of live managed data; not decoded pixels, which are released after upload.
+  dominated by 2.7 GiB of live managed data; not decoded pixels, which are released after upload (wrong: they weren't,
+  and were most of it, §17.38; since §17.44 they are).
 - **Next (S0b)**: build texture arrays and the cut-out pass for real and rerun; profile the managed heap by type.
 
 
@@ -2375,3 +2376,277 @@ still there and function." ("These": the list of what the program still needs.)
   three R32s; conductor on the R142, R62a and R211A; the AI conductor on the R142: all passed. The 4-car R32 Phase II as
   conductor passes on the Franklin shuttle; on the A it finds no board at its window, as before (it doesn't belong there).
   The conductor runs' reach-board picture had no train in it: the test's own view, fixed (`View` shows the train).
+
+### 17.42 After the second headset run of the day: door columns, the R32's end cars, the board out, two walls (2026-12-23)
+
+The owner, after driving and conducting the R211A and looking at the R32 and the R62a, with three pictures: "opening
+doors on the train still doesnt corralate to the side its on, if i press the left doors button it opens the right, vise
+versa. on the r32 the 1st car doors dont open. i dont like the yellow board model, i dont want to include it into the
+latest build. there are also some issues with the door panel on the r211, there is also an invisible wall in the cab of
+the r211, aswell as the r62 has a wall in the middle of the train."
+
+- **Each column works the cars on its side of you** (conductor mode). §17.22 fixed the left column to cars 1–5 on either
+  wall. That's your left on the train's right wall, but on the left wall the front of the train is to your right, so
+  there the left buttons opened the doors on your right (the run's log: "right OPEN" opened cars 6–10, on the left wall).
+  `TwinPlace.Doors` now turns the columns round with the wall: from the R142's or R211A's car 5, left is cars 1–5 on the
+  right wall and cars 6–10 on the left wall. Zone lights and PARTIAL CLOSE follow.
+- **The conductor's own car goes with the part its doors are in** (`VrDoorPanel.Front`). A reversed car has its cab at its
+  back end (cars 1–5 and 6–10, as before); the R62a's car 6 and the R32s' middle cars have it at their front end, so
+  their own doors are behind you: 1–5 and 6–10 on the R62a (was 1–6 and 7–10), 1–2 and 3–4 on a 4-car R32 (was 1–3 and 4).
+- **The R32 Phase II's first and last cars' doors open** (`VrCarDoors.cs`). Both sets' end cars ("D", "L") list the four
+  door leaves without the line that moves them. In memory, a car none of whose doors move takes the movement from
+  another car of the train with the same leaf, facing the same way. The train's files stay as they are.
+- **The yellow reach board is out**: `VrReachBoard.cs`, the kit's `<ReachBoard>` and its tests. A punch box has to be
+  within an arm of the cab window (0.75 m) now.
+- **One door panel in the R211A's conductor's cab.** Car 5's body has an older cab model than the driver's: on its right
+  wall the panel is 18 cm further forward, 10% narrower and only a photo. The working copy went where the driver's cab
+  has it, so two panels stood side by side with a grey side plate between them, the copy over the edge of the window.
+  `<Conductor shift only clear clearmin clearmax>`: the copy goes on the body's own panel's place (matched by the photo's
+  corners), plate and all, and the body's own is taken out. The self-test had passed all along: its pictures showed the
+  two panels and nobody had looked closely enough; it now checks that what's cleared is gone.
+- **No invisible wall in the R211A's cab.** The car's listed length (15.54 m) stops 1.4 m short of its body, and §17.41
+  made up for that only where there's a next car: the whole front cab lay outside the walk map. Stood up in it you could
+  walk out, but not back in. An end with no next car is now as long as the car's other one (`VrWalk.End`).
+- **The R211A's car 5 floor is 1.06 m, not 0.90 m**: the conductor stood 16 cm too low. The walk map took the biggest flat
+  level for the floor; car 5 alone has no shadow layer drawn on its floor, and the shell's underside came out bigger. It
+  takes the highest of the big levels now.
+- **No wall in the R62a.** The driver's cab model has a flat picture of the car's own inside (`Interior.png`), 1.5 m long,
+  in the aisle behind the driver: made for the seated desktop view. `<Remove part texture>` takes it out in memory. Faces
+  folded away don't count in the walk map any more either (`VrWalk.AddFace`).
+- **No trap in a closed cab** (found by the new walking check, not reported). The R32's cab is a closed booth, and in front
+  of the driver there was a sliver of "free" floor a few centimetres wide: from a blocked spot (the seat) you may walk
+  anywhere until you're clear, so stepping on the sliver held you in the booth. The walk map now blocks a closed-off bit
+  too small to stand in, and gives a closed cab big enough to stand in a doorway through its thinnest wall
+  (`VrWalk.CloseOrOpen`): the R32's empty cab at a car's other end. The booth with the seat, on the R32 and the R62a, has
+  no clear floor left round the seat: you walk out of it, and holding the left stick takes you back. The same step
+  opens the way from the R211A's car 5 to its car 6, through two cab ends that bulge.
+- **The green round the window in the owner's picture is the station.** Ditmars Blvd's canopy beams and columns are plain
+  green; the same view with the window open shows them (R211A, conductor, N line).
+- **The R62a's first car's floor is 1.10 m, not 0.94 m**: the same mix-up as the R211A's car 5.
+- **Poles don't hold you any more** (found by the self-test's walk on the R32). Going round a pole, each sidestep still
+  leaned at least 7 degrees forward, so a short step (a gentle push on the stick, or a high frame rate) could stop dead
+  at the edge of the pole; on the R32 about a third of the replayed walks did. `VrWalk.Around` steps straight sideways
+  when that opens the way within 24 cm. Pushing into a flat wall still leaves you where you are.
+- **A car's floor is read where the car is now** (`VrWalk.Place`; found by the AI conductor's run, after it jumps to the
+  next station). Cars you're not near aren't moved every frame, or without their seats and small parts, to save time;
+  the walk maps read their models all the same. Standing up once the train had moved, a far car's walls and seats could
+  be in the wrong place, or missing: more invisible walls. All of a car's models are put in place just before.
+- **Your own settings don't fail the self-test**: the platform monitors were off in the owner's `vr.cfg`, and two checks
+  failed on every driver run. The test turns them on for itself and puts the setting back.
+- **Self-tests** (one train at a time, faster drawing on as in the owner's settings, off for the R142 driver), all on the
+  last build: driver on the R142, R142A, Apex R142A, R211A, R62a and the three R32s; conductor on the R142, R62a, R211A
+  (A line) and the 4-car R32 (Franklin shuttle); the AI conductor on the R142: all passed. An earlier build as conductor
+  on the R211A on the N had one failure that's the route's: Ditmars Blvd has no conductor's board (the first is at 30th
+  Avenue). New checks: every door button on both
+  walls against the cars it opens; every car's doors move on their own side; what a kit removes is gone; one floor
+  height through the train; no closed-off floor; round the poles at any speed; from both cabs down the car and back; every car's walls and seats on its map.
+  Not tried in the headset yet.
+
+### 17.43 The PA into your own microphone, and the reverser arrow (2026-12-23)
+
+The owner: "is it possible to add an intercom feature into the game where you press the intercom button in the cab and
+speak into the mic and the sound is projected across the train"; "there should be some type of panel that has a way to
+communicate with passengers on every train. i also want to add the interactive reverser on the ntt trains. the reverser
+looks like an arrow usually around the master controller".
+
+**The PA** (`VrIntercom.cs`)
+- `action="Intercom:PA"` or `Intercom:IC` on a kit's `<Button>`: while it's held in, the microphone is open and the voice
+  comes out of the train. PA: two ceiling speakers in every car, the nearest six playing (a car of sound either side of
+  you is all you can hear). IC: the crew's cabs only, your own quietly.
+- The microphone is OpenAL's own capture (no new library), 40 ms of buffer; bits are dropped if it ever falls 200 ms
+  behind. It is opened by the button and shut on release, by the pause panel, and on leaving; nothing is stored or sent.
+- It sounds like a PA: 300 to 3400 Hz, a soft and a loud voice brought to the same level, a little overdrive, and the
+  quiet of the room (or the speakers' own echo) held down.
+- Which microphone: the headset's own if Windows lists one, else Windows' default; `microphone=` and `paVolume=` in
+  `vr.cfg`, both on the settings page (now 16 rows). No microphone, or one Windows won't open: an orange message says so.
+- Where: each train's own panel, driver's and conductor's cab, no door key needed (`ButtonDef.Talk` is never `Keyed`).
+  R142, both R142As, R211A: the communications panel's PA and ICS, which light green while held, and the desk's PTT.
+  R62a: PA and IC on the door panel. R32s: the PA button over the door panel.
+- New on `<Button>`: `shape="square"`, `color=` with `lamp=` (the cap itself lights), `conductor=` and `conductorat=` (the
+  twin is cut from another part of the conductor's car).
+
+**The reverser arrow** (`VrReverser.cs`, `VrCabLift.MakeArrow`)
+- On all four newer trains the arrow is only part of the console's photo (the R142 adds a flat strip of it standing up,
+  taken out by the kit). `<Reverser>` makes one that stands 13 mm up, its top the photo's own arrow, turning about the
+  photo's pivot with the train's reverser; the painted one is covered with a clean piece of the same console, and the
+  labels' dots it hid are put back (`mark`).
+- The photos are taken at an angle and stretched, so an arrow cut out along its painted edge came out skewed and
+  pointed off its labels. The kit gives its true shape in millimetres (`shape`) next to the painted corners (`arrow`).
+- By hand: fingertips at the arrow, index trigger, then twist the wrist (about 17 degrees a position) or slide the hand
+  round (20 mm). It stays where you let go. The grip still takes the master controller, whose handling is unchanged; a
+  fist closed on the handle, trigger first or grip first, takes the handle.
+
+**Found on the way**
+- The R142's model draws its communications panel twice, 3.9 mm apart, and the lit PA cap stood exactly behind the front
+  one: the check on its lamp passed, the picture showed nothing. A painted button now stands on the frontmost copy
+  (`PaintedLayers`), and the check reads the lit colour out of the picture. Its photo is dark too, so a lit cap adds an
+  even light of its own instead of its picture's.
+- **You could stand 16 cm too low in an R62a car, now and then.** Its floor lies on the edge between two of the 2 cm steps
+  the walk map sorts heights into; rounding shared its area out between them, and once in a while neither half was big
+  enough to beat the car's underside. Steps next to each other count as one level now, at its average height
+  (`VrWalk.FloorOf`).
+
+**Self-tests** use a made-up 1 kHz voice, never the real microphone. New checks: every kit has a PA in both cabs; held,
+the right line is open, every speaker plays, inside the right cars, in step, at a sensible level; let go, all shut; the
+lit cap is seen; the narrow band and the levelling; the choice of microphone; the real one opens (it isn't started) and the
+game's own sound goes on; both settings saved; a floor is found at any height; the arrow points at its labels in each
+position, both hands pinch, twist, slide and let go, a fist takes the handle.
+
+**Results**, one train at a time, all on the last build (248): driver on the R142, R142A, Apex R142A, R211A, R62a and the
+three R32s; the AI conductor on the R142; conductor on the R142, R142A, Apex R142A, R211A, R62a and both R32 Phase IIs:
+all passed. Conductor on the R32 Phase I on the A line: one failure that's the route's (its board stands 15 m from an
+8-car train's conductor). One run (R32 Phase II, 1994-1996, conductor) froze and was closed by the NVIDIA driver ("unable
+to communicate with the display driver"); it passed twice when repeated, and Windows' records have this card timing out
+several times since December 2025.
+Not tried in the headset, nor with a real voice: how loud it is, whether it echoes from the headset's open speakers, and
+whether the pinch is easy to find next to the handle are for the headset try.
+
+### 17.44 Review, stress test and bug fixes (2026-12-23 and 24)
+
+Asked for: agents go through the whole program and grade it 1-10, a stress test that finds its breaking point, and the
+bugs found fixed. Not tried in a real headset. The reviewers' full findings, the second round's verdicts and a patch of
+the state before this work are in `OpenBVE VR/review-2026-12-23/` (outside the repository).
+
+**How it was done.** Reviewers read one part each and graded it; others tried to disprove what they found (of 54 findings
+double-checked 50 were real, 4 partly, none wrong); the rest was checked against the code before it was changed. After the
+fixes fresh reviewers went over every fix and looked for new trouble: 44 more, fixed too apart from the few listed at the
+end; a third reading of all that had changed since brought three small ones in the game and eleven in Setup (two serious, both rare). What the reviewers can't see came from the game itself: the self-test (which now watches itself and has a check for
+nearly every bug below) and the stress test, played on a pretend headset.
+
+**The reviewers' grades** (1 to 10, from reading only; the second column before their last 44 findings were fixed):
+
+| Part | before | after |
+|---|---|---|
+| Setup and updates | 5 | 7.8 |
+| Start menu, loading, settings | 6 | 8 |
+| Hands and handles; walking and the view | 6.5 | 8 |
+| Doors, conductor, PA | 7 | 8 |
+| Kits; trains without one | 7; 4.5 | 8 |
+| Drawing, speed, long sessions | 6.5 | 7.5 |
+| Route files, points, monitors | 6 | 7.5 |
+| Changes to OpenBVE itself, packs, Quest app | 6 | 7 |
+| The tests | 5.5 | 6.5 |
+
+**Overall, with the stress and self-tests counted: 6 before, 8 now.** What a 9 or 10 needs: a try in a real headset, the
+Quest app run on a Quest, pictures compressed on the card (memory), kits on routes that run the train backwards, Setup on a
+clean PC.
+
+**The breaking point.** On the PC it is built on (RTX 3060 Ti with 8 GB, Ryzen 5 3600, 16 GB of RAM), on the pretend headset
+at a Quest 2's own size (2080 x 2096 for each eye, 4x anti-aliasing, 72 Hz). Quest Link's own share of the card is not in it.
+
+| Pushed | Holds 72 a second | What gives way |
+|---|---|---|
+| Picture size | up to the biggest tried, 3376 x 3400 for each eye (2.6 times a Quest 2's) | nothing: flat out the card makes 180 to 190 pictures a second with the R142 and 200 to 207 with the R211A, at every size |
+| Scenery | to 1,000 m, at every station tried | nothing |
+| The heaviest view, your head out of the window along ten cars | yes as the conductor, both ways, on the R142 and the R211A; as the R142's driver looking ahead | the R142's driver looking back along all ten cars: 64. Flat out the R211A's conductor gets 108 to 117 (82 before parts were drawn once, see below) |
+| Platform monitors on (the whole train drawn at a station) | yes at every station from the seat (the processor 3 ms, 11 to 13 when a camera's picture is drawn) | |
+| Other trains on the line | 16 | the load: 4.5 minutes instead of 1 (OpenBVE runs each to its place first) |
+| Processor | one core of the six | two cores with the monitors on: 56 to 60 |
+| Memory of the card | with 4 GB of the 8 taken by another program: 69 to 72 | with 5 GB taken: 66 to 69, and frames of a tenth of a second |
+| **Memory** | the R142, one of the two heaviest, loads and plays with 7.5 GB to have | with 7 GB **the load** stops, and the start menu says why. Before, it took up to 10.3 GB, and ended without a word |
+| Hours and distance | the R142 at the Lexington line's 28 stations twice and at a third of them again, with the pause panel opened, sitting down, getting up and the session started anew in between: 6.8 GB after each round, and the same number of pictures, shapes and threads. Whole trips as the conductor, at 20 times the speed: the R142 down the Lexington line (28 stops, 159 minutes of the timetable, 6.2 GB at the end) and the R211A along the whole A line (32 stops, 155 minutes, 46 km, 8.3 GB): 72 a second, 9 of 66,973 pictures late | nothing: nothing piles up |
+| The headset itself (off, asleep, cable out, runtime gone, calls that fail) | comes back by itself every time | |
+
+**What was fixed** (the bugs a player could meet; every one has its reason in a code comment that names this section)
+
+*Start, menu, loading.* Closing the desktop window or Quit in the headset left OpenBve.exe running; one folder the game may
+not read, a quoted path in vrmenu.cfg, a missing train folder or a route without stations ended the game at the start; a
+load that failed, or a crash, dropped you at the desktop: the game now starts itself again at the start menu, which says
+why. The loading page stood still for about 26 s at the end (longest now 0.1 to 4 s), and its bar began at half and fell back. Choosing a graphics interface the
+headset's software doesn't take locked you out of VR. One-run switches were saved in vr.cfg; a failed save wasn't shown; a
+number too big in it ended the game at that setting's arrow. Started without a headset, the desktop menu didn't say so.
+Memory that ran out while loading, or a crash inside the graphics driver, ended the game without a word: `VrGuard` watches
+from its own thread, stops such a load before it's too late, and brings the start menu back with the reason.
+The pause panel couldn't be opened on an Index (now: a hard press on the left trackpad). Resume did nothing after a pause made at the desk.
+
+*The headset coming and going.* One failed `xrBeginFrame` or a dropped Link lost the headset for good: it is looked for
+again and picked up. Taken off for 3 s, the game pauses, and lets go of whatever was held (the horn, a door command, the
+PA's microphone). The first picture after it was found again still had the desktop's eye point, 10 cm ahead of the neck: it left a conductor, who
+stands turned to the side, 14 cm off the post each time. Pausing is silent now: every sound, a held horn too, went on. Nothing gets the length of a pause as one
+frame any more (the T/O left at once, doors shut, the view jumped).
+
+*Hands and handles.* A held handle was thrown by turning the view, walking, sitting down or a curve: it is measured in the
+cab now, and a hand kept still changes no notch however the train or the view turns (the notches, the spring back and which
+way is power are as they were). One lost frame of tracking dropped the handle, the key flew back to the belt; a second hand
+took it away. On the R32 Phase II and R62a the reverser hand could set power by itself. The hand on a key was a mirror
+image. Held cords and window sashes crept on grades. One rule (`VrGrip`) for what a closing hand takes.
+
+*Walking and the view.* The stick took you out through a wall or a closed door; re-centring while standing moved your eyes
+by 45 cm; what you hear didn't turn with your head; on canted headsets straight ahead was off by a display's angle; the fog
+of BVE5 routes and the driver's cab during a pause were missing; the stats and notices showed double. A JPEG that starts
+with its colour profile was refused by OpenBVE's picture loader: the back wall, the ceiling and the electric panel of the
+R142's conductor's cab stayed white. The car body was cut away under the cab in steps (`VrOneBody`), which left slivers of
+daylight in the rubber of the R142's front window: it's cut along the cab's own edge now, and a check looks for holes. In a
+tunnel the first second after loading or a jump showed blue sky. On the Franklin shuttle it rained inside the car: such a
+route hangs see-through sheets of rain across the track and the train runs through them. What the route draws see-through is
+left out inside your car and the next ones now (`VrCarCut`, `uKeepOut` in default.frag; `/vrcarcut=0` to compare).
+
+*Doors, conductor, PA.* The side away from the platform opened and shut left the train standing for good; a waiting CLOSE,
+half-open doors and the last stop's sides were carried over a jump; with the AI conductor a jump or an early start left the
+doors open for ever; X and A opened doors at speed and without the key; a refusal said nothing in the headset
+(`VrNotice` now does). The PA was silent after the first stop and off pitch on the move, a push on PA slid to ICS; the
+microphone stayed open when the headset went away. The R211A had no horn, the BUZZER was silent or wrong on five trains.
+
+*Route.* After a punch box the game crashed at the next station it passed; a jump on a branch did nothing and lost every
+station after it, or put the train on the wrong track, split it, or left the sky and fog standing still; jumped back between two
+stations closer together than the train is long, it was at none (half-shut doors stayed so); monitors stood only
+at the first track; a platform camera's narrow view made things at the sides of your eyes blink 12 times a second; button
+caps and boards on raised track hung too high; a wrong number in a route or kit file was silent or took everything away.
+
+*Speed and memory.* All pictures go to the graphics card before the start (OpenBVE's "load in advance" loaded nothing) and
+their decoded copies are let go. OpenBVE sent each shape to the card once for every place it stands on the route (29,886
+places for 1,779 shapes on the A): once each now. What the loading leaves behind goes back to Windows after every step and
+not only at the end (`VrPreload.Thin`): the most it takes for a moment is 7.4 GB instead of 10.3 with the R142 and 10.1 instead of 13.4 with the R211A, and both load about 5 s sooner. In play the R142 on Lexington takes 6.5 to 6.9 GB (10.8 before), the R211A on the A 8.5 to 9.5 (15.2), the R62a 4 (6.3), an R32 on the shuttle 2.3. Other trains near you cost 2 to 3 ms a frame instead
+of about 15. With your head out of the window nearly all of the ten cars was drawn twice for each eye: OpenBVE takes a part
+for see-through when its picture has one half-clear dot anywhere, and draws those twice. What a part really shows of its
+picture is looked up now (`VrSoftMap`, made as the picture goes to the card): only solid places, or on a train a plain
+cut-out, and it's drawn once, with the solid parts. Pictures taken both ways differ in less than half a percent of their
+dots (`/vronce=0` to compare). Faster drawing: glass stays glass, changing pictures change, flat panels and small writing are readable, and
+running out of card memory falls back. A TOD tap froze the view for half a second (now under 10 ms). The first time you
+stood up, the floors of ten cars were read one a frame, up to 72 ms each on the R142: now before the first picture. The
+headset's log lines no longer hold up frames.
+
+*Other trains.* The eight without a kit, only a flat picture of a cab (`VrFlatCab`): the picture now hangs still in the cab
+at the right place and size instead of turning with you, the moved seats and standing up work, the Jerome set's cab door
+opens, headlight beams don't count as body. A second train no longer starts inside yours; scripted trains appear and vanish
+when they should. P with the R142 ended the game. A 32-bit train plugin was lost after a 10-minute pause.
+
+*Setup.* Uninstalling deleted everything in its folder, your own trains too: it now removes its own files only
+(`files.txt`). A stopped update left a mix: the new version is laid out whole next to the old one, then swapped, and put
+back or finished if anything goes wrong; a file the new version no longer has goes too (a plugin left behind would still be
+loaded). Names outside the PC's code page, quoted and slash-ended folders, two starts at once, an old copy found again, a
+skipped version, a dead network, a Setup copied to another folder. Its own test: 60 checks, plus 20 in `test-setup.py`.
+
+*The Quest app and packs* got the same care by reading and building only: no Quest was there to run it.
+
+**Self-tests** on the last build, 13 runs, one train at a time: 3,108 checks, all passed, and their 651 pictures looked at.
+
+| Train | Role | Route | Checks |
+|---|---|---|---|
+| R142 | driver | Lexington (the 4) | 393 |
+| R142 | conductor | the 4 to New Lots | 142 |
+| R142 | driver + AI conductor | the 4 to New Lots | 101 |
+| R142A by Apex | driver | Lexington (the 4) | 386 |
+| R142A (Pre-2020) | driver + AI conductor | punch-box test route | 111 |
+| R211A | driver, "Faster drawing" on | the A | 386 |
+| R211A | conductor | the A | 145 |
+| R62a | driver | the 6 | 301 |
+| R62a | conductor | the 4 to New Lots | 127 |
+| R32 Phase II 1989-94 | driver | the A | 292 |
+| R32 Phase II 1989-94 | conductor | Franklin shuttle | 125 |
+| R32 Phase II 1994-96 | driver | punch-box test route | 307 |
+| R32 Phase I | driver | the A | 292 |
+
+The other trains' conductors and the R142 with "Faster drawing" ran on the builds before it, with one known failure: on the A
+the boards hang for one length of train, 2.7 m from the 8-car R32's conductor. A power cut in the middle of the last runs did
+no harm: every changed file was checked for it.
+
+**Left as it is**
+- Trains with only a flat cab picture can't be driven by hand from the headset (nothing to grip). The owner's word: flat
+  cabs aren't a priority in a 3D world. What was fixed for them stays; nothing more is tested or done for them.
+- A kit is left out on a route that runs the train the other way round; two-handle trains with a hold brake have no way to
+  set it; a lever modelled upside down would be gripped at the wrong end (no known train has either).
+- OpenBVE's own shadows are drawn on the desktop only.
+- Loading the R142's TOD takes 13 s; pictures aren't compressed on the card (that would save the most memory).
+- An installed 1.3.0 or 1.4.0 applies the next update with its own old Setup: the new care starts with the one after.
+- The self-test looks at a TOD zone with the zone's own numbers, not at where the screen's picture shows the button.

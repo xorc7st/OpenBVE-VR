@@ -37,6 +37,8 @@ namespace OpenBveVr.Quest
 			{
 				if (!cabByMesh.TryGetValue(pack.Cab[i].Mesh, out List<int> l)) cabByMesh.Add(pack.Cab[i].Mesh, l = new List<int>());
 				l.Add(i);
+				int[] kinds = pack.Meshes[pack.Cab[i].Mesh].RunKind;
+				cabHasGlass |= kinds != null && Array.IndexOf(kinds, 1) >= 0;
 			}
 			int n = pack.Objects.Count;
 			cx = new double[n]; cy = new double[n]; cz = new double[n]; cr = new double[n];
@@ -65,6 +67,7 @@ namespace OpenBveVr.Quest
 			int count = (total + per - 1) / per;
 			arrays = new uint[count];
 			int levels = 1 + (int)Math.Floor(Math.Log(size, 2));
+			bool slant = Gl.String(Gl.Extensions).Contains("GL_EXT_texture_filter_anisotropic");
 			Gl.glActiveTexture(Gl.Texture0);
 			for (int a = 0; a < count; a++)
 			{
@@ -80,6 +83,7 @@ namespace OpenBveVr.Quest
 				Gl.glGenerateMipmap(Gl.Texture2DArray);
 				Gl.glTexParameteri(Gl.Texture2DArray, Gl.TextureMinFilter, Gl.LinearMipmapLinear);
 				Gl.glTexParameteri(Gl.Texture2DArray, Gl.TextureMagFilter, Gl.Linear);
+				if (slant) Gl.glTexParameteri(Gl.Texture2DArray, Gl.TextureMaxAnisotropy, 4); // the track ahead, seen at a slant, was a blur
 				Gl.glTexParameteri(Gl.Texture2DArray, Gl.TextureWrapS, Gl.Repeat);
 				Gl.glTexParameteri(Gl.Texture2DArray, Gl.TextureWrapT, Gl.Repeat);
 			}
@@ -185,7 +189,9 @@ namespace OpenBveVr.Quest
 			Gl.glUniform1i(uBlend, 0);
 			foreach (KeyValuePair<int, List<int>> b in byMesh) DrawRuns(b.Key, b.Value, 0, pack.Objects, w2l);
 			// the cab: already in the headset's space
+			CabLight(true);
 			foreach (KeyValuePair<int, List<int>> b in cabByMesh) DrawRuns(b.Key, b.Value, 0, pack.Cab, Identity);
+			CabLight(false);
 			blendOrder.Clear();
 			foreach (KeyValuePair<int, List<int>> b in byMesh)
 			{
@@ -194,7 +200,7 @@ namespace OpenBveVr.Quest
 				b.Value.Sort((x, y) => Distance2(y, ride).CompareTo(Distance2(x, ride)));
 				blendOrder.Add(new KeyValuePair<double, int>(Distance2(b.Value[0], ride), b.Key));
 			}
-			if (blendOrder.Count > 0)
+			if (blendOrder.Count > 0 || cabHasGlass)
 			{
 				blendOrder.Sort((x, y) => y.Key.CompareTo(x.Key));
 				Gl.glEnable(Gl.Blend);
@@ -202,11 +208,24 @@ namespace OpenBveVr.Quest
 				Gl.glDepthMask(false);
 				Gl.glUniform1i(uBlend, 1);
 				foreach (var e in blendOrder) DrawRuns(e.Value, byMesh[e.Value], 1, pack.Objects, w2l);
+				CabLight(true);
 				foreach (KeyValuePair<int, List<int>> b in cabByMesh) DrawRuns(b.Key, b.Value, 1, pack.Cab, Identity);
 				Gl.glDepthMask(true);
 				Gl.glDisable(Gl.Blend);
 			}
 			Gl.glBindVertexArray(0);
+		}
+
+		/// <summary>A window or a shield in the cab: drawn also when no see-through scenery is in view.</summary>
+		private readonly bool cabHasGlass;
+
+		/// <summary>The cab has a light of its own and no fog, as in the game: on a route with a dark light its panel was black.</summary>
+		private void CabLight(bool on)
+		{
+			const float grey = 178f / 255f; // OpenBVE's light grey
+			Gl.glUniform3f(uAmbient, on ? grey : pack.Ambient[0], on ? grey : pack.Ambient[1], on ? grey : pack.Ambient[2]);
+			Gl.glUniform3f(uDiffuse, on ? grey : pack.Diffuse[0], on ? grey : pack.Diffuse[1], on ? grey : pack.Diffuse[2]);
+			Gl.glUniform1i(uIsFog, !on && pack.FogEnabled ? 1 : 0);
 		}
 
 		private double[] w2l;
@@ -404,7 +423,7 @@ void main()
 	}
 	else
 	{
-		if (c.a < 0.5) discard;
+		if (c.a < (flags >= 256 ? 0.99 : 0.5)) discard; // (256: glass, whose rest is blended afterwards)
 		c.a = 1.0;
 	}
 	if (plain) c.rgb *= uBrightness * oLight.rgb;

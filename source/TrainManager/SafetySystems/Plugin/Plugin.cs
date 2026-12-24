@@ -64,6 +64,21 @@ namespace TrainManager.SafetySystems
 		/// <summary>Whether this plugin can disable time acceleration.</summary>
 		public bool DisableTimeAcceleration;
 
+		/// <summary>OpenBVE VR: what the plugin has failed at so far (each is written to the log once).</summary>
+		private readonly HashSet<string> refused = new HashSet<string>();
+
+		/// <summary>OpenBVE VR: an error in the train's plugin over a key, a touch or the horn doesn't end the trip: the log
+		/// says what it was, and the game goes on. (The R142's plugin fails at "raise pantograph", the P key.)</summary>
+		/// <param name="what">What the plugin was told.</param>
+		/// <param name="ex">The plugin's error.</param>
+		protected void Refused(string what, Exception ex)
+		{
+			if (refused.Add(what))
+			{
+				TrainManagerBase.FileSystem?.AppendToLogFile("The train plugin " + PluginTitle + " failed at " + what + "; the game goes on: " + ex);
+			}
+		}
+
 		private List<Station> currentRouteStations;
 
 		private bool StationsLoaded;

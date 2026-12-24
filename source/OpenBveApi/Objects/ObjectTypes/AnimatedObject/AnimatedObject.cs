@@ -230,6 +230,8 @@ namespace OpenBveApi.Objects
 			}
 			
 			CurrentState = StateIndex;
+			internalObject.VrTrainPart = IsPartOfTrain; // OpenBVE VR
+			internalObject.VrSlides = TextureShiftXFunction != null || TextureShiftYFunction != null; // OpenBVE VR
 			if (Show && StateIndex != -1)
 			{
 				currentHost.ShowObject(internalObject, Type);
@@ -250,6 +252,13 @@ namespace OpenBveApi.Objects
 		/// <param name="EnableDamping">Whether damping is to be applied for this call</param>
 		/// <param name="IsTouch">Whether Animated Object belonging to TouchElement class.</param>
 		/// <param name="Camera"></param>
+		/// <summary>OpenBVE VR: in the headset a flat cab's picture stands still in the car, 1 m ahead of the driver's eye: at this
+		/// place, facing this way (CarBase.VrPlaceFlat). On the desktop it's always square to the view and slides sideways as
+		/// that turns: with a snap turn it swung about, and turned right round you had it in front of you again (DESIGN §17.44).</summary>
+		public static bool VrFixedOverlay;
+		/// <summary>OpenBVE VR: the driver's eye point, and the picture's own axes (world).</summary>
+		public static Vector3 VrOverlayAt, VrOverlayDirection, VrOverlayUp, VrOverlaySide;
+
 		/// <summary>OpenBVE VR: a small part inside a car body (1), furniture (3), or neither (2), or not yet known (0);
 		/// and left out (hidden) now. See CarBase.VrDetailReach.</summary>
 		public byte VrDetail;
@@ -258,6 +267,7 @@ namespace OpenBveApi.Objects
 		public void Update(AbstractTrain Train, int CarIndex, double TrackPosition, Vector3 Position, Vector3 Direction, Vector3 Up, Vector3 Side, bool UpdateFunctions, bool Show, double TimeElapsed, bool EnableDamping, bool IsTouch = false, dynamic Camera = null)
 		{
 			VrDetailHidden = false; // updated: shown again (VR)
+			bool overlay = (object)Camera != null; // OpenBVE VR: asked of the dynamic itself it makes an object, each time
 			// state change
 			if (StateFunction != null & UpdateFunctions)
 			{
@@ -267,7 +277,7 @@ namespace OpenBveApi.Objects
 				if (CurrentState != si)
 				{
 					ObjectType type = ObjectType.Dynamic;
-					if (Camera != null)
+					if (overlay)
 					{
 						type = ObjectType.Overlay;
 					}
@@ -718,7 +728,15 @@ namespace OpenBveApi.Objects
 				internalObject.Scale = scaleM;
 			}
 
-			if (Camera != null && Camera.CurrentRestriction != CameraRestrictionMode.NotAvailable && Camera.CurrentRestriction != CameraRestrictionMode.Restricted3D)
+			if (overlay && VrFixedOverlay && Camera.CurrentRestriction != CameraRestrictionMode.NotAvailable && Camera.CurrentRestriction != CameraRestrictionMode.Restricted3D)
+			{
+				// OpenBVE VR: fixed to the car
+				internalObject.Rotate *= States[CurrentState].Translation * Matrix4D.CreateTranslation(-Position.X, -Position.Y, Position.Z);
+				internalObject.Rotate *= Transformation.ToMatrix(VrOverlayDirection, VrOverlayUp, VrOverlaySide);
+				internalObject.Translation = Matrix4D.CreateTranslation(VrOverlayAt.X, VrOverlayAt.Y, -VrOverlayAt.Z);
+				internalObject.WorldPosition = VrOverlayAt;
+			}
+			else if (overlay && Camera.CurrentRestriction != CameraRestrictionMode.NotAvailable && Camera.CurrentRestriction != CameraRestrictionMode.Restricted3D)
 			{
 				internalObject.Rotate *= States[CurrentState].Translation * Matrix4D.CreateTranslation(-Position.X, -Position.Y, Position.Z);
 				internalObject.Rotate *= (Matrix4D)new Transformation((Vector3)Camera.AbsoluteDirection, (Vector3)Camera.AbsoluteUp, (Vector3)Camera.AbsoluteSide);
@@ -734,7 +752,7 @@ namespace OpenBveApi.Objects
 			else
 			{
 				internalObject.Rotate *= States[CurrentState].Translation;
-				internalObject.Rotate *= (Matrix4D)new Transformation(Direction, Up, Side);
+				internalObject.Rotate *= Transformation.ToMatrix(Direction, Up, Side);
 
 				// translate
 				internalObject.Translation = Matrix4D.CreateTranslation(Position.X, Position.Y, -Position.Z);
@@ -756,7 +774,7 @@ namespace OpenBveApi.Objects
 			{
 				if (Show)
 				{
-					currentHost.ShowObject(internalObject, Camera != null ? ObjectType.Overlay : ObjectType.Dynamic);
+					currentHost.ShowObject(internalObject, overlay ? ObjectType.Overlay : ObjectType.Dynamic);
 				}
 				else
 				{

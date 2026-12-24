@@ -18,6 +18,9 @@
 // from the pause page) and Pause: in the train, the left controller's menu button pauses the game and shows the panel
 // over the dimmed cab, with Resume, Settings, Back to the start menu (to pick another train or route: the game starts
 // itself again at this menu and quits) and Quit. The menu button again, or Resume, goes back to the train.
+//
+// When a route or train doesn't load, or a run stops with an error, the game comes back to this menu, in the headset, and
+// the start page says why (/vrproblem, DESIGN §17.44); it used to drop you at the desktop's menu, under the headset.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -47,7 +50,7 @@ namespace OpenBve.Graphics
 		private sealed class Entry
 		{
 			internal string Name, Path;
-			internal bool Kit, Conductor;
+			internal bool Kit, Conductor, Flat;
 		}
 
 		private static readonly List<Entry> trains = new List<Entry>(), routes = new List<Entry>();
@@ -69,7 +72,7 @@ namespace OpenBve.Graphics
 		private static readonly Rectangle SettingsButton = new Rectangle(1400, 660, 360, 80);
 		// the settings page: a row per setting, with a step down and a step up
 		// two columns
-		private const int SetTop = 130, SetRow = 100, SetRows = 7, SetWide = 850;
+		private const int SetTop = 116, SetRow = 94, SetRows = 8, SetWide = 850;
 		private static readonly Rectangle DoneButton = new Rectangle(1400, 880, 360, 90);
 		// the pause page
 		private static readonly Rectangle ResumeButton = new Rectangle(550, 250, 700, 130);
@@ -108,7 +111,17 @@ namespace OpenBve.Graphics
 		private static Hit hover = Hit.None;
 		private static int hoverIndex = -1;
 		private static double scrollWait;
-		private static string loadingText = "";
+		private static string loadingText = "", loadingNote = "";
+		private static double loadingAt;
+		private static readonly Stopwatch loadingClock = new Stopwatch();
+		private static int thread;
+		/// <summary>A page's first moments: another pull in the same place does nothing yet. (A double pull on Done landed on
+		/// Quit, which lies under it on the start page.)</summary>
+		private static readonly Stopwatch pageClock = new Stopwatch();
+		private const double PageSettles = 0.5;
+
+		/// <summary>What went wrong before this menu came up, or with what the command line asked for: the start page says it.</summary>
+		internal static string Problem = "";
 
 		private static string SettingsPath => Path.Combine(Program.FileSystem.SettingsFolder, "vrmenu.cfg");
 
@@ -128,17 +141,26 @@ namespace OpenBve.Graphics
 			if (session == null)
 			{
 				Log("no headset: the desktop menu instead.");
+				if (Problem.Length > 0) Program.ShowMessageBox(Problem, "OpenBVE VR");
 				return false;
 			}
+			bool Closed()
+			{
+				pumpEvents();
+				if (VrStress.What == "menu") VrStress.Frame(); // the stress test's hands on this menu
+				// (the window's X only says so in Loading.Cancel while nothing has loaded yet: GameWindow.OnClosing)
+				return window.IsExiting || !window.Exists || Loading.Cancel || MainLoop.Quit != QuitMode.ContinueGame;
+			}
 			Used = true;
+			thread = Thread.CurrentThread.ManagedThreadId;
 			window.VSync = OpenTK.VSyncMode.Off;
 			Log(trains.Count + " train(s) in " + trainFolder + ", " + routes.Count + " route(s) in " + routeFolder + ".");
+			if (Problem.Length > 0) Log("it says: " + Problem);
 			bool start = false;
 			int frame = 0;
 			while (true)
 			{
-				pumpEvents();
-				if (window.IsExiting)
+				if (Closed())
 				{
 					quit = true;
 					break;
@@ -146,8 +168,16 @@ namespace OpenBve.Graphics
 				session.PollEvents();
 				if (session.Ended)
 				{
-					quit = true;
-					break;
+					// gone by itself (a cable, Quest Link): it's looked for until it's back or the window is closed
+					session = session.Lost ? VrRenderer.FindAgain(Closed) : null;
+					if (session == null)
+					{
+						quit = true;
+						break;
+					}
+					placed = false;
+					dirty = true;
+					continue;
 				}
 				if (!session.IsRunning)
 				{
@@ -168,8 +198,7 @@ namespace OpenBve.Graphics
 				{
 					quit = true;
 				}
-				Draw(window, ++frame % 3 == 0, -1.0);
-				session.EndFrame(true);
+				session.EndFrame(Draw(window, ++frame % 3 == 0, -1.0));
 				if (start || quit) break;
 			}
 			if (!start)
@@ -189,6 +218,8 @@ namespace OpenBve.Graphics
 			MainLoop.currentResult.AIDriver = asConductor;
 			Game.InitialAIDriver = asConductor;
 			loadingText = t.Name + "  on  " + r.Name;
+			loadingNote = unsaved.Length > 0 ? "The menu can't keep these choices for next time: " + unsaved : "The cab appears when it's ready.";
+			Problem = "";
 			dirty = true;
 			Log("start: " + t.Name + " on " + r.Name + ", " + (asConductor ? "conductor" : VrAiConductor.Requested ? "driver + AI conductor" : "driver") + ".");
 			return true;
@@ -198,6 +229,10 @@ namespace OpenBve.Graphics
 		internal static void LoadingFrame(GameWindow window, double progress)
 		{
 			if (!Used || session == null) return;
+			if (loadingClock.IsRunning) MostBack = Math.Max(MostBack, loadingAt - progress);
+			loadingAt = progress;
+			if (loadingClock.IsRunning) LongestStill = Math.Max(LongestStill, loadingClock.Elapsed.TotalSeconds);
+			loadingClock.Restart();
 			session.PollEvents();
 			if (session.Ended || !session.IsRunning) return;
 			if (!session.BeginFrame())
@@ -205,8 +240,33 @@ namespace OpenBve.Graphics
 				session.EndFrame(false);
 				return;
 			}
-			Draw(window, false, Math.Max(0.0, Math.Min(1.0, progress)));
-			session.EndFrame(true);
+			session.EndFrame(Draw(window, false, Math.Max(0.0, Math.Min(1.0, progress))));
+		}
+
+		/// <summary>The route and the train are read; what's left is done in the game's own thread, a step at a time.</summary>
+		internal static void Preparing()
+		{
+			loadingNote = "Almost there: getting the cab ready.";
+			dirty = true;
+			StillLoading(LoadedShare);
+		}
+
+		/// <summary>The longest the loading page has stood still in one go (seconds).</summary>
+		internal static double LongestStill;
+		/// <summary>The most its bar has gone back in one step (of 1).</summary>
+		internal static double MostBack;
+		/// <summary>How far along the bar is when the route and the train have been read.</summary>
+		internal const double LoadedShare = 0.7;
+
+		/// <summary>A picture for the headset now and then from inside a long step of the loading: the last steps took 26 s,
+		/// and it stood still all that time (DESIGN §17.44). At most ten a second. `done`: where the bar is now (below 0: where
+		/// it was).</summary>
+		internal static void StillLoading(double done = -1.0)
+		{
+			if (done >= 0.0) loadingAt = done;
+			VrPreload.Thin();
+			if (!Used || session == null || loadingClock.Elapsed.TotalSeconds < 0.1 || Thread.CurrentThread.ManagedThreadId != thread) return;
+			LoadingFrame(Program.Renderer.GameWindow, loadingAt);
 		}
 
 		/// <summary>The game's first frame in the headset: let the menu's GL things go.</summary>
@@ -221,6 +281,12 @@ namespace OpenBve.Graphics
 			picture?.Dispose();
 			picture = null;
 			Used = false;
+			if (loadingClock.IsRunning)
+			{
+				Log(string.Format(CultureInfo.InvariantCulture, "loaded; the loading page never stood still for more than {0:0.0} s{1}.", Math.Max(LongestStill, loadingClock.Elapsed.TotalSeconds),
+					MostBack > 0.01 ? string.Format(CultureInfo.InvariantCulture, "; WRONG: its bar went back by {0:0} %", 100.0 * MostBack) : ""));
+				loadingClock.Reset();
+			}
 			loadingText = ""; // or the pause panel would draw the loading page (§17.41)
 		}
 
@@ -246,9 +312,21 @@ namespace OpenBve.Graphics
 			placed = false;
 			dirty = true;
 			for (int h = 0; h < 2; h++) armed[h] = false; // a trigger already held doesn't click
-			pausedByUs = Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Normal;
-			if (pausedByUs) Program.Renderer.CurrentInterface = LibRender2.Screens.InterfaceType.Pause;
+			VrCabControls.HandsOff(TrainManager.PlayerTrain); // before the game stops: a horn held in would sound right through it
+			// (paused from the keyboard already, or by the desktop's own menu: Resume ends that too)
+			LibRender2.Screens.InterfaceType now = Program.Renderer.CurrentInterface;
+			pausedByUs = now == LibRender2.Screens.InterfaceType.Normal || Stopped(now);
+			if (now == LibRender2.Screens.InterfaceType.Normal) Program.Renderer.CurrentInterface = LibRender2.Screens.InterfaceType.Pause;
 			Log("paused.");
+		}
+
+		/// <summary>The headset came back while the panel was up: it shows in the new session, in front of you.</summary>
+		internal static void NewSession(VrSession back)
+		{
+			session = back;
+			placed = false;
+			dirty = true;
+			for (int h = 0; h < 2; h++) armed[h] = false;
 		}
 
 		/// <summary>Back to the train: the game goes on.</summary>
@@ -258,13 +336,20 @@ namespace OpenBve.Graphics
 			InGameOpen = false;
 			Shown = Page.Start;
 			confirming = Hit.None;
-			if (pausedByUs && Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Pause)
+			if (pausedByUs && Stopped(Program.Renderer.CurrentInterface))
 			{
+				if (Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.SwitchChangeMap) Game.SwitchChangeDialog.Close(null, null); // (may lead back to the menu)
+				if (Program.Renderer.CurrentInterface == LibRender2.Screens.InterfaceType.Menu) Game.Menu.Reset();
 				Program.Renderer.CurrentInterface = LibRender2.Screens.InterfaceType.Normal;
 			}
 			pausedByUs = false;
 			Log("resumed.");
 		}
+
+		/// <summary>The game stands still at the desktop: its Pause key, its Esc menu or its map of the switches (which showed
+		/// nothing in the headset, and Resume didn't end them; DESIGN §17.44).</summary>
+		internal static bool Stopped(LibRender2.Screens.InterfaceType now) => now == LibRender2.Screens.InterfaceType.Pause ||
+			now == LibRender2.Screens.InterfaceType.Menu || now == LibRender2.Screens.InterfaceType.SwitchChangeMap;
 
 		/// <summary>One headset frame with the pause panel up: the controllers point and choose.</summary>
 		internal static void InGameUpdate()
@@ -301,6 +386,7 @@ namespace OpenBve.Graphics
 					{
 						confirming = clicked;
 						confirmClock.Restart();
+						pageClock.Restart(); // (a double pull isn't a yes)
 						dirty = true;
 						break;
 					}
@@ -329,14 +415,59 @@ namespace OpenBve.Graphics
 		internal static string RestartArguments()
 		{
 			List<string> args = new List<string> { "/vr=1", "/vrmenu=1", "/vrwaitpid=" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) };
-			string[] keep = { "/vrgraphics", "/vrmsaa", "/vrmirror", "/vrstats", "/fullscreen", "/width", "/height" };
+			List<string> keep = new List<string> { "/filesystem", "/vrgraphics", "/fullscreen", "/width", "/height" };
+			// (not one that was changed on the settings page since: the new value is in vr.cfg)
+			if (VrSettings.MsaaFromCommandLine) keep.Add("/vrmsaa");
+			if (VrSettings.MirrorFromCommandLine) keep.Add("/vrmirror");
+			if (VrSettings.StatsFromCommandLine) keep.Add("/vrstats");
 			string[] all = Environment.GetCommandLineArgs();
 			for (int i = 1; i < all.Length; i++)
 			{
 				int eq = all[i].IndexOf('=');
-				if (eq > 0 && Array.IndexOf(keep, all[i].Substring(0, eq).Trim().ToLowerInvariant()) >= 0) args.Add("\"" + all[i] + "\"");
+				if (eq > 0 && keep.Contains(all[i].Substring(0, eq).Trim().ToLowerInvariant())) args.Add("\"" + all[i] + "\"");
 			}
 			return string.Join(" ", args);
+		}
+
+		/// <summary>OpenBVE says some errors in a message box on the desktop. In the headset nobody sees one, and it holds the
+		/// game up under it (the start menu says it instead: RestartAfter); a self-test would wait for ever.</summary>
+		internal static bool NoBoxes => VrRenderer.Requested || VrSelfTest.Requested;
+
+		/// <summary>After a load or a run that went wrong: the arguments the game starts itself again with. In the headset
+		/// that's the start menu, which says what went wrong; else what OpenBVE does (`desktop`).</summary>
+		internal static string RestartAfter(string problem, string desktop)
+		{
+			if (VrSelfTest.Requested || VrStress.What != null && VrStress.What != "menu" && VrStress.What != "crash") return null; // a test ends here
+			if (!VrRenderer.Requested) return desktop;
+			// (all its lines, as one: "The selected route is corrupt:" says nothing without the next)
+			string said = string.Join(" ", (problem ?? "").Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Replace("\"", "'").TrimEnd('\\');
+			if (said.Length > 260) said = said.Substring(0, 260) + "...";
+			Log("back to the start menu: " + said);
+			return RestartArguments() + " \"/vrproblem=" + said + "\"";
+		}
+
+		/// <summary>An error nobody caught ends the game (CrashHandler): in the headset, back to the start menu, which says so;
+		/// the box on the desktop held a dead game up under it. A test just ends. On the desktop this comes back.</summary>
+		internal static void Crashed(string message)
+		{
+			if (!NoBoxes) return;
+			try
+			{
+				// (not out of the start menu itself: that would go round and round)
+				string args = Loading.CurrentRouteFile == null ? null : RestartAfter("The game stopped with an error: " + message + ". A report is in " + Program.FileSystem.SettingsFolder, null);
+				if (args != null && VrGuard.MayStartAgain()) StartAgain(args);
+			}
+			catch (Exception ex)
+			{
+				Log("could not start the game again: " + ex.Message);
+			}
+			Process.GetCurrentProcess().Kill(); // (closing down the usual way can wait for ever on the thread that broke)
+		}
+
+		internal static void StartAgain(string args)
+		{
+			string exe = Process.GetCurrentProcess().MainModule.FileName;
+			Process.Start(new ProcessStartInfo(exe, (Program.FileSystem.RestartArguments + " " + args).Trim()) { WorkingDirectory = Path.GetDirectoryName(exe) ?? "", UseShellExecute = false });
 		}
 
 		/// <summary>Back to the start menu: start the game again at the menu (it waits for this one to close its headset
@@ -349,8 +480,7 @@ namespace OpenBve.Graphics
 			if (DryRun) return;
 			try
 			{
-				string exe = Process.GetCurrentProcess().MainModule.FileName;
-				Process.Start(new ProcessStartInfo(exe, args) { WorkingDirectory = Path.GetDirectoryName(exe) ?? "", UseShellExecute = false });
+				StartAgain(args);
 				MainLoop.Quit = QuitMode.QuitProgram;
 			}
 			catch (Exception ex)
@@ -444,7 +574,7 @@ namespace OpenBve.Graphics
 					{
 						int eq = line.IndexOf('=');
 						if (eq <= 0 || line.TrimStart().StartsWith(";")) continue;
-						string key = line.Substring(0, eq).Trim().ToLowerInvariant(), value = line.Substring(eq + 1).Trim();
+						string key = line.Substring(0, eq).Trim().ToLowerInvariant(), value = line.Substring(eq + 1).Trim().Trim('"');
 						switch (key)
 						{
 							case "trainfolder": trainFolder = value; break;
@@ -460,6 +590,25 @@ namespace OpenBve.Graphics
 			{
 				Log("could not read vrmenu.cfg: " + ex.Message);
 			}
+			if (givenTrain.Length > 0)
+			{
+				lastTrain = givenTrain;
+				trainFolder = Path.GetDirectoryName(givenTrain.TrimEnd('\\', '/')) ?? "";
+			}
+			if (givenRoute.Length > 0)
+			{
+				lastRoute = givenRoute;
+				routeFolder = FolderOfRoute(givenRoute);
+			}
+			if (VrConductor.Requested) role = "conductor";
+			else if (VrAiConductor.Requested) role = "aiconductor";
+			// (kept as you wrote them: a folder on a drive that isn't plugged in today is still yours tomorrow)
+			savedTrainFolder = trainFolder;
+			savedRouteFolder = routeFolder;
+			gone = "";
+			if (trainFolder.Length > 0 && !Directory.Exists(trainFolder)) gone = "Your train folder isn't there: " + trainFolder + ".  ";
+			if (routeFolder.Length > 0 && !Directory.Exists(routeFolder)) gone += "Your route folder isn't there: " + routeFolder + ".";
+			if (gone.Length > 0) Log(gone + " (" + SettingsPath + ")");
 			// folders not set: the ones of the last /train and /route, or OpenBVE's own
 			if (string.IsNullOrEmpty(trainFolder) || !Directory.Exists(trainFolder))
 			{
@@ -476,6 +625,16 @@ namespace OpenBve.Graphics
 		}
 
 		private static string chosenTrain = "", chosenRoute = "";
+		private static string savedTrainFolder = "", savedRouteFolder = "", gone = "", givenTrain = "", givenRoute = "";
+
+		/// <summary>A train or a route on the command line without the other one (none given, or it isn't there): the menu
+		/// opens with it picked, and says what's missing.</summary>
+		internal static void Given(string trainPath, string routePath, string missing)
+		{
+			givenTrain = trainPath ?? "";
+			givenRoute = routePath ?? "";
+			if (missing.Length > 0) Problem = missing;
+		}
 
 		/// <summary>Remembers a game started from the command line (/train, /route, /vrrole: driver, conductor or aiconductor), for the menu next time.</summary>
 		internal static void RememberCommandLine(string trainPath, string routePath, string role)
@@ -484,8 +643,8 @@ namespace OpenBve.Graphics
 			try
 			{
 				LoadChoices();
-				trainFolder = Path.GetDirectoryName(trainPath.TrimEnd('\\', '/'));
-				routeFolder = FolderOfRoute(routePath);
+				savedTrainFolder = trainFolder = Path.GetDirectoryName(trainPath.TrimEnd('\\', '/')) ?? "";
+				savedRouteFolder = routeFolder = FolderOfRoute(routePath);
 				chosenTrain = trainPath;
 				chosenRoute = routePath;
 				conductor = role == "conductor";
@@ -505,7 +664,7 @@ namespace OpenBve.Graphics
 			string folder = Path.GetDirectoryName(routePath);
 			string parent = Path.GetDirectoryName(folder ?? "");
 			if (!string.IsNullOrEmpty(parent) && string.Equals(Path.GetFileName(parent), "Route", StringComparison.OrdinalIgnoreCase)) return parent;
-			return folder;
+			return folder ?? "";
 		}
 
 		private static void SaveChoices()
@@ -515,18 +674,36 @@ namespace OpenBve.Graphics
 			Write();
 		}
 
+		private static string unsaved = ""; // why the last choices couldn't be written
 		private static void Write()
 		{
+			unsaved = "";
 			try
 			{
 				File.WriteAllText(SettingsPath,
 					"; OpenBVE VR start menu: where the lists come from, and the last choices\r\n" +
-					"trainFolder=" + trainFolder + "\r\nrouteFolder=" + routeFolder + "\r\ntrain=" + chosenTrain + "\r\nroute=" + chosenRoute +
+					"trainFolder=" + (savedTrainFolder.Length > 0 ? savedTrainFolder : trainFolder) + "\r\nrouteFolder=" + (savedRouteFolder.Length > 0 ? savedRouteFolder : routeFolder) + "\r\ntrain=" + chosenTrain + "\r\nroute=" + chosenRoute +
 					"\r\nrole=" + (conductor ? "conductor" : aiConductor ? "aiconductor" : "driver") + "\r\n");
 			}
 			catch (Exception ex)
 			{
+				unsaved = ex.Message;
 				Log("could not save vrmenu.cfg: " + ex.Message);
+			}
+		}
+
+		/// <summary>What's in a folder, or nothing if Windows won't say (a folder that isn't yours: one of those stopped the
+		/// game before the menu came up, every time).</summary>
+		private static string[] Listed(Func<string, string[]> list, string folder)
+		{
+			try
+			{
+				return list(folder);
+			}
+			catch (Exception ex)
+			{
+				Log("left out " + folder + ": " + ex.Message);
+				return new string[0];
 			}
 		}
 
@@ -535,7 +712,7 @@ namespace OpenBve.Graphics
 			trains.Clear();
 			if (string.IsNullOrEmpty(trainFolder) || !Directory.Exists(trainFolder)) return;
 			string kits = Path.Combine(Program.FileSystem.DataFolder, "VrKit");
-			foreach (string dir in Directory.GetDirectories(trainFolder))
+			foreach (string dir in Listed(Directory.GetDirectories, trainFolder))
 			{
 				if (!File.Exists(Path.Combine(dir, "train.dat")) && !File.Exists(Path.Combine(dir, "train.xml"))) continue;
 				string name = Path.GetFileName(dir);
@@ -551,7 +728,7 @@ namespace OpenBve.Graphics
 				{
 					// leave it off
 				}
-				trains.Add(new Entry { Name = name, Path = dir, Kit = hasKit, Conductor = hasConductor });
+				trains.Add(new Entry { Name = name, Path = dir, Kit = hasKit, Conductor = hasConductor, Flat = !hasKit && FlatCab(dir) });
 			}
 			// trains made for VR first, then by name
 			trains.Sort((a, b) => a.Kit != b.Kit ? (a.Kit ? -1 : 1) : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
@@ -560,12 +737,22 @@ namespace OpenBve.Graphics
 			trainTop = Math.Max(0, Math.Min(train - Rows / 2, trains.Count - Rows));
 		}
 
+		/// <summary>A cab that's only a flat picture (panel2.cfg, panel.cfg)? There are no handles in it to take.</summary>
+		private static bool FlatCab(string dir)
+		{
+			foreach (string file in new[] { "train.xml", "panel.xml", "panel.animated", "panel.animated.xml" })
+			{
+				if (File.Exists(Path.Combine(dir, file))) return false;
+			}
+			return true;
+		}
+
 		private static void ListRoutes()
 		{
 			routes.Clear();
 			if (string.IsNullOrEmpty(routeFolder) || !Directory.Exists(routeFolder)) return;
 			AddRoutes(routeFolder, "");
-			foreach (string dir in Directory.GetDirectories(routeFolder))
+			foreach (string dir in Listed(Directory.GetDirectories, routeFolder))
 			{
 				AddRoutes(dir, Path.GetFileName(dir) + " / ");
 			}
@@ -577,7 +764,7 @@ namespace OpenBve.Graphics
 
 		private static void AddRoutes(string folder, string prefix)
 		{
-			foreach (string file in Directory.GetFiles(folder))
+			foreach (string file in Listed(Directory.GetFiles, folder))
 			{
 				string ext = Path.GetExtension(file).ToLowerInvariant();
 				if (ext != ".csv" && ext != ".rw") continue;
@@ -585,9 +772,18 @@ namespace OpenBve.Graphics
 			}
 		}
 
-		private static bool SamePath(string a, string b) =>
-			!string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) &&
-			string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+		private static bool SamePath(string a, string b)
+		{
+			try
+			{
+				return !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) &&
+				       string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+			}
+			catch (Exception)
+			{
+				return false; // not a path at all (vrmenu.cfg can be written by hand)
+			}
+		}
 
 		// ---- pointing and choosing ----
 
@@ -597,8 +793,9 @@ namespace OpenBve.Graphics
 		{
 			index = -1;
 			VrInput input = session.Input;
-			session.GetEyePose(0, out double lx, out double ly, out double lz, out double qx, out double qy, out double qz, out double qw);
-			session.GetEyePose(1, out double rx, out double ry, out double rz, out _, out _, out _, out _);
+			session.GetEyePose(0, out double lx, out double ly, out double lz, out double ax, out double ay, out double az, out double aw);
+			session.GetEyePose(1, out double rx, out double ry, out double rz, out double bx, out double by, out double bz, out double bw);
+			VrRenderer.HalfWay(ax, ay, az, aw, bx, by, bz, bw, out double qx, out double qy, out double qz, out double qw); // (some headsets' displays point outward)
 			double[] head = { 0.5 * (lx + rx), 0.5 * (ly + ry), 0.5 * (lz + rz) };
 			if (!placed)
 			{
@@ -633,6 +830,7 @@ namespace OpenBve.Graphics
 				if (s.Trigger > 0.75 && armed[h])
 				{
 					armed[h] = false;
+					if (pageClock.IsRunning && pageClock.Elapsed.TotalSeconds < PageSettles) continue;
 					clicked = at;
 					index = i;
 					input.Vibrate(h, 0.5f, 0.02);
@@ -690,10 +888,12 @@ namespace OpenBve.Graphics
 				case Hit.Settings:
 					settingsFrom = Shown;
 					Shown = Page.Settings;
+					pageClock.Restart();
 					Log("settings.");
 					break;
 				case Hit.Done:
 					Shown = settingsFrom;
+					pageClock.Restart();
 					break;
 				case Hit.Less:
 				case Hit.More:
@@ -785,11 +985,127 @@ namespace OpenBve.Graphics
 				case Hit.ToMenu: r = ToMenuButton; break;
 				case Hit.QuitGame: r = QuitGameButton; break;
 				case Hit.Start: r = StartButton; break;
+				case Hit.Quit: r = QuitButton; break;
+				case Hit.Driver: r = DriverButton; break;
+				case Hit.Conductor: r = ConductorButton; break;
+				case Hit.AiConductor: r = AiConductorButton; break;
+				case Hit.TrainUp: r = UpArrow(TrainList); break;
+				case Hit.TrainDown: r = DownArrow(TrainList); break;
+				case Hit.RouteUp: r = UpArrow(RouteList); break;
+				case Hit.RouteDown: r = DownArrow(RouteList); break;
+				case Hit.Train when index >= trainTop && index < Math.Min(trains.Count, trainTop + Rows): r = new Rectangle(TrainList.Left, TrainList.Top + (index - trainTop) * RowHeight, TrainList.Width, RowHeight); break;
+				case Hit.Route when index >= routeTop && index < Math.Min(routes.Count, routeTop + Rows): r = new Rectangle(RouteList.Left, RouteList.Top + (index - routeTop) * RowHeight, RouteList.Width, RowHeight); break;
 				default: px = py = -1; return false;
 			}
 			px = r.Left + r.Width / 2.0;
 			py = r.Top + r.Height / 2.0;
 			return true;
+		}
+
+		/// <summary>The self-test: the lists and the last choices, from folders made for it (one of them may not be read), with
+		/// paths in quotes and with nonsense; and each button is where a click on it is taken (DESIGN §17.44).</summary>
+		internal static void SelfTest(Action<bool, string> check)
+		{
+			var keep = (trainFolder, routeFolder, savedTrainFolder, savedRouteFolder, chosenTrain, chosenRoute);
+			var keep2 = (gone, givenTrain, givenRoute, conductor, aiConductor, Shown);
+			string root = Path.Combine(Path.GetTempPath(), "openbve-vr-menu-" + Process.GetCurrentProcess().Id);
+			string trainsAt = Path.Combine(root, "Train"), routesAt = Path.Combine(root, "Route"), shut = Path.Combine(routesAt, "Not yours");
+			string was = File.Exists(SettingsPath) ? File.ReadAllText(SettingsPath) : null;
+			var rule = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+			void Shut(bool on)
+			{
+				var rights = Directory.GetAccessControl(shut);
+				if (on) rights.AddAccessRule(rule); else rights.RemoveAccessRule(rule);
+				Directory.SetAccessControl(shut, rights);
+			}
+			try
+			{
+				givenTrain = givenRoute = "";
+				string a = Path.Combine(trainsAt, "A train"), second = Path.Combine(Path.Combine(routesAt, "Sub"), "Second.csv");
+				foreach (string d in new[] { a, Path.Combine(trainsAt, "Not a train"), Path.GetDirectoryName(second), shut }) Directory.CreateDirectory(d);
+				File.WriteAllText(Path.Combine(a, "train.dat"), "OPENBVE");
+				File.WriteAllText(Path.Combine(routesAt, "First.csv"), "");
+				File.WriteAllText(second, "");
+				Shut(true);
+				string wrong = "";
+				void Try(string what, string text, Func<bool> right)
+				{
+					try
+					{
+						File.WriteAllText(SettingsPath, text);
+						trainFolder = routeFolder = "";
+						LoadChoices();
+						ListTrains();
+						ListRoutes();
+						if (!right()) wrong += " " + what + " (" + trains.Count + " trains, " + routes.Count + " routes, " + train + ", " + route + ");";
+					}
+					catch (Exception ex)
+					{
+						wrong += " " + what + ": " + ex.GetType().Name + ";";
+					}
+				}
+				string folders = "trainFolder=\"" + trainsAt + "\"\r\nrouteFolder=" + routesAt + "\r\n";
+				Try("quotes and a folder that may not be read", folders + "train=\"" + a + "\\\"\r\nroute=\"" + second.ToUpperInvariant() + "\"\r\n", () => trains.Count == 1 && train == 0 && routes.Count == 2 && route == 1);
+				Try("nonsense for a path", folders + "train=C:\\a|b<c>\"d?\r\nroute=::::*\r\n=\r\n\0\0\0", () => trains.Count == 1 && train == 0 && routes.Count == 2 && route == 0);
+				Try("folders that aren't there", "trainFolder=Q:\\nowhere\r\nrouteFolder=C:\\nowhere|at all\r\ntrain=" + a + "\r\nroute=" + second, () => trains.Count == 1 && train == 0 && routes.Count == 1 && route == 0);
+				check(wrong.Length == 0, "the start menu's lists and last choices take a folder that may not be read, quotes, nonsense and folders that are gone" + (wrong.Length > 0 ? ":" + wrong : "") + ".");
+				int n = 0;
+				string off = "";
+				foreach (Page page in new[] { Page.Start, Page.Settings, Page.Pause })
+				{
+					Shown = page;
+					foreach (Hit h in Enum.GetValues(typeof(Hit)))
+					{
+						bool own = page == Page.Start ? h != Hit.None && h < Hit.Less : page == Page.Settings ? h == Hit.Less || h == Hit.More || h == Hit.Done : h >= Hit.Resume || h == Hit.Settings;
+						if (!own) continue;
+						for (int i = 0; i < (h == Hit.Less || h == Hit.More ? VrSettings.All.Count : 1); i++)
+						{
+							if (!Centre(h, i, out double px, out double py)) { if (h != Hit.Train && h != Hit.Route) off += " " + h; continue; }
+							n++;
+							if (HitTest(px, py, out _) != h || px < 0 || py < 0 || px >= W || py >= H) off += " " + h + (h == Hit.Less || h == Hit.More ? " " + VrSettings.All[i].Name : "");
+						}
+					}
+				}
+				check(off.Length == 0, "each of the panel's " + n + " buttons is where a click on it is taken" + (off.Length > 0 ? ", but not" + off : "") + ".");
+				string problem = Problem;
+				Shown = Page.Start;
+				gone = Problem = "";
+				bool Red()
+				{
+					Color c = Picture().GetPixel(42, 962);
+					return c.R > 60 && c.G < 50;
+				}
+				bool quiet = !Red();
+				Problem = "The route could not be loaded.";
+				check(quiet && Red(), "back at the start menu, what went wrong is on the panel, in red.");
+				Problem = problem;
+			}
+			finally
+			{
+				try { Shut(false); Directory.Delete(root, true); } catch (Exception ex) { Log("could not take away " + root + ": " + ex.Message); }
+				if (was != null) File.WriteAllText(SettingsPath, was); else File.Delete(SettingsPath);
+				(trainFolder, routeFolder, savedTrainFolder, savedRouteFolder, chosenTrain, chosenRoute) = keep;
+				(gone, givenTrain, givenRoute, conductor, aiConductor, Shown) = keep2;
+				trains.Clear();
+				routes.Clear();
+				train = route = -1;
+				trainTop = routeTop = 0;
+			}
+		}
+
+		/// <summary>Where a point of the panel's picture is in the play space (the stress test points at it).</summary>
+		internal static void PanelPoint(double px, double py, out OpenBveApi.Math.Vector3 point)
+		{
+			double u = (px / W - 0.5) * PanelWidth, v = (0.5 - py / H) * PanelHeight;
+			point = new OpenBveApi.Math.Vector3(centre[0] + right[0] * u, centre[1] + v, centre[2] + right[2] * u);
+		}
+
+		/// <summary>Where this hand's laser meets the panel now (picture pixels), if it does: for the stress test.</summary>
+		internal static bool PointedAt(int h, out double px, out double py)
+		{
+			px = py = -1;
+			VrInput input = session?.Input;
+			return input != null && input.Ready && Ray(input.Hand(h), out _, out _, out px, out py);
 		}
 
 		/// <summary>The rectangle (picture pixels) of what's pointed at, for the highlight.</summary>
@@ -868,7 +1184,7 @@ namespace OpenBve.Graphics
 
 		private static readonly Color Back = Color.FromArgb(255, 24, 28, 36), Panel = Color.FromArgb(255, 36, 42, 54), Line = Color.FromArgb(255, 70, 80, 98);
 		private static readonly Color Text = Color.FromArgb(255, 232, 236, 242), Dim = Color.FromArgb(255, 140, 150, 166), Accent = Color.FromArgb(255, 70, 150, 255);
-		private static readonly Color Go = Color.FromArgb(255, 40, 160, 90), Stop = Color.FromArgb(255, 150, 60, 60);
+		private static readonly Color Go = Color.FromArgb(255, 40, 160, 90), Stop = Color.FromArgb(255, 150, 60, 60), Warn = Color.FromArgb(255, 255, 130, 110);
 
 		private static void Redraw()
 		{
@@ -888,7 +1204,7 @@ namespace OpenBve.Graphics
 					{
 						Centred(g, "Loading", title, Dim, new Rectangle(0, 330, W, 60));
 						Centred(g, loadingText, head, Text, new Rectangle(60, 400, W - 120, 60));
-						Centred(g, "The cab appears when it's ready.", small, Dim, new Rectangle(0, 600, W, 40));
+						Centred(g, loadingNote, small, Dim, new Rectangle(0, 600, W, 40));
 						return;
 					}
 					if (Shown == Page.Settings)
@@ -910,6 +1226,14 @@ namespace OpenBve.Graphics
 					DrawList(g, routes, RouteList, routeTop, route, row, small, false);
 					Folder(g, trainFolder, TrainList, small);
 					Folder(g, routeFolder, RouteList, small);
+					string wrong = (Problem + "  " + gone).Trim();
+					if (wrong.Length > 0)
+					{
+						// what went wrong last time, or a folder that isn't there
+						Rectangle box = new Rectangle(34, 934, 1326, 58);
+						Fill(g, box, Color.FromArgb(255, 78, 32, 32), 8);
+						g.DrawString(wrong, small, Brush(Color.White), new RectangleF(box.Left + 12, box.Top + 4, box.Width - 24, box.Height - 4), new StringFormat { Trimming = StringTrimming.EllipsisCharacter });
+					}
 
 					bool canConductor = train >= 0 && trains[train].Conductor;
 					Button(g, DriverButton, "Driver", head, !conductor && !aiConductor, true);
@@ -921,7 +1245,8 @@ namespace OpenBve.Graphics
 							? "You drive. The AI conductor works the doors and buzzes you twice when ready: buzz back twice on the cab's BUZZER, then go."
 							: "You drive from the cab: the handle, the doors, the horn.";
 					if (!canConductor && train >= 0) about += "\r\n\r\nThe conductor modes: this train has no conductor's panel yet.";
-					if (train >= 0 && !trains[train].Kit) about += "\r\n\r\nThis train has no VR kit: its cab's buttons won't work by hand.";
+					if (train >= 0 && trains[train].Flat) about = "This train's cab is only a flat picture: you need the keyboard to drive it.\r\n\r\nTo drive by hand, pick a train marked VR.";
+					else if (train >= 0 && !trains[train].Kit) about += "\r\n\r\nThis train has no VR kit: its handles should work by hand, its cab's buttons won't.";
 					g.DrawString(about, small, Brush(Dim), new RectangleF(DriverButton.Left, 460, DriverButton.Width, 190));
 					Button(g, SettingsButton, "Settings", head, false, true);
 
@@ -954,8 +1279,9 @@ namespace OpenBve.Graphics
 				Fill(g, value, Back, 10);
 				Centred(g, st.Value(), head, Color.White, value);
 			}
-			g.DrawString("Saved in UserData\\Settings\\vr.cfg. Faster drawing, anti-aliasing and headset graphics take effect the next time the game starts.", small, Brush(Dim),
-				new RectangleF(40, DoneButton.Top + 10, 1300, 70));
+			g.DrawString((VrSettings.SaveFailed.Length > 0 ? "Not saved, so gone the next time: " + VrSettings.VrCfg + ": " + VrSettings.SaveFailed : "Saved in " + VrSettings.VrCfg + ".") +
+			             "\r\nFaster drawing, anti-aliasing and headset graphics take effect the next time the game starts.", small, Brush(VrSettings.SaveFailed.Length > 0 ? Warn : Dim),
+				new RectangleF(40, DoneButton.Top + 6, 1330, 84));
 			Fill(g, DoneButton, Accent, 14);
 			Centred(g, "Done", head, Color.White, DoneButton);
 		}
@@ -987,7 +1313,7 @@ namespace OpenBve.Graphics
 			Fill(g, new Rectangle(box.Left - 6, box.Top - 6, box.Width + 12, box.Height + 12), Panel, 10);
 			if (list.Count == 0)
 			{
-				g.DrawString("(nothing found: set the folder in UserData\\Settings\\vrmenu.cfg)", small, Brush(Dim), new RectangleF(box.Left + 10, box.Top + 10, box.Width - 20, 200));
+				g.DrawString("(nothing found: set the folder in " + SettingsPath + ")", small, Brush(Dim), new RectangleF(box.Left + 10, box.Top + 10, box.Width - 20, 200));
 			}
 			StringFormat clip = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
 			for (int r = 0; r < Rows && top + r < list.Count; r++)
@@ -996,9 +1322,9 @@ namespace OpenBve.Graphics
 				Rectangle cell = new Rectangle(box.Left, box.Top + r * RowHeight, box.Width, RowHeight);
 				if (top + r == chosen) Fill(g, Rectangle.Inflate(cell, -2, -3), Accent, 8);
 				int tagWidth = 0;
-				if (tags && (e.Kit || e.Conductor))
+				if (tags && (e.Kit || e.Conductor || e.Flat))
 				{
-					string tag = e.Conductor ? "VR + conductor" : "VR";
+					string tag = e.Conductor ? "VR + conductor" : e.Kit ? "VR" : "flat panel";
 					SizeF sz = g.MeasureString(tag, small);
 					tagWidth = (int)sz.Width + 16;
 					Rectangle t = new Rectangle(cell.Right - tagWidth - 6, cell.Top + 12, tagWidth, RowHeight - 24);
@@ -1100,8 +1426,10 @@ namespace OpenBve.Graphics
 
 		// ---- drawing in the headset ----
 
-		private static void Draw(GameWindow window, bool mirror, double loading)
+		/// <summary>Both eyes of the panel. False: the headset's software gave no picture to draw in.</summary>
+		private static bool Draw(GameWindow window, bool mirror, double loading)
 		{
+			bool drawn = true;
 			// what the game's renderer may have bound, to put back
 			int oldProgram = GL.GetInteger(GetPName.CurrentProgram);
 			int oldTexture = GL.GetInteger(GetPName.TextureBinding2D);
@@ -1129,7 +1457,11 @@ namespace OpenBve.Graphics
 				VrInput input = session.Input;
 				for (int eye = 0; eye < 2; eye++)
 				{
-					session.BindEye(eye);
+					if (session.BindEye(eye) < 0)
+					{
+						drawn = false;
+						break;
+					}
 					GL.ClearColor(0.05f, 0.06f, 0.08f, 1f);
 					GL.ClearDepth(1.0);
 					GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
@@ -1155,6 +1487,7 @@ namespace OpenBve.Graphics
 				GL.Viewport(0, 0, window.Width, window.Height);
 			}
 			if (mirror) window.SwapBuffers();
+			return drawn;
 		}
 
 		/// <summary>The panel, what's pointed at and the lasers, in the eye being drawn (the menu's GL things bound).</summary>

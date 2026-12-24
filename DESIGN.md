@@ -5,7 +5,7 @@ project is, how it's put together, what's done, what's next, and the tricks lear
 step-by-step working log, with every decision and measurement, is [docs/DESIGN-LOG.md](docs/DESIGN-LOG.md). The code
 refers to its sections as `DESIGN §n`.
 
-Last updated 2026-12-20.
+Last updated 2026-12-24.
 
 ---
 
@@ -75,17 +75,33 @@ source/OpenBVE/Graphics/   the game side
   VrPlatformMonitor.cs     OPTO: platform CCTV monitors at every station, live pictures from platform cameras
   VrRouteFile.cs           a route's own VR file, <route>.vr.xml (docs/route-vr-xml.md): points, boards, stations
   VrRouteButtons.cs        punch boxes by the line: caps pushed by a fingertip, setting the points; signs; lamps
-  VrReachBoard.cs          the yellow reach board in every cab, for the punch boxes an arm can't reach
+  VrCarDoors.cs            cars whose doors the train's files leave standing still borrow the movement of its others
   VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
   VrCord.cs                pull-cord horn (R32)
+  VrGrip.cs                one rule for a hand closing on the key, a cord or a sash: one squeeze, one thing
+  VrNotice.cs              a line of text in the headset for a few seconds: why what you did didn't work
+  VrFlatCab.cs             trains whose cab is only a flat picture: it hangs still, in the cab, at the right place
+  VrPreload.cs             every picture on the graphics card before the game starts; the memory that gives back
+  VrGuard.cs               memory running out while loading, and crashes inside a driver: back to the start menu, with why
+  VrTexArray.cs            "Faster drawing": the scenery from texture arrays (log §17.38, §17.40, §17.44)
+  ../../OpenBveApi/Textures/VrSoftMap.cs
+                           where a picture is really see-through: what shows only solid places of it is drawn once
+  VrCarCut.cs              the route's rain and beams of light stay out of the car you're in (default.frag, uKeepOut)
+  VrIntercom.cs            the PA and crew intercom: your microphone out of the train's speakers while a button is held
+  VrReverser.cs            the newer trains' reverser arrow, made from the console's photo; turned by VrCabHandle
   VrMenu.cs                the start menu in the headset; its Settings page; the pause panel in the train (≡ button)
   VrComfort.cs             left-handed sticks, seat height, the vignette
   VrSettings.cs            every headset setting: vr.cfg (and update.cfg) read and written, the settings page's rows
-  VrSelfTest.cs            desktop self-test with fake hands (see §5)
+  VrSelfTest.cs, VrSelfTestMore.cs, VrSelfTestFixes.cs
+                           desktop self-test with fake hands (see §5)
+  VrStress.cs, VrStressBasics.cs
+                           the stress test, played on the pretend headset (see §5)
 
 assets/VrKit/              per-train kits (vr.xml), shared parts (key, buttons, click sounds)
 assets/VrHands/            hand model (MIT)
-vr-dev/tools/              Blender/Python tools: the key, click sounds, panel_from_photo
+vr-dev/tools/              the self-test, stress and Setup test scripts; Blender/Python tools: the key, click sounds,
+                           panel_from_photo
+vr-dev/pretend-headset/    a stand-in for the headset's software (its own openxr_loader.dll), for the stress test only
 .claude/skills/            agent skill: make a clickable 3D panel from a picture
 ```
 
@@ -105,6 +121,8 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 
 ## 4. Status
 
+Latest release: **1.5.0** (2026-12-24, log §17.45): everything below.
+
 | Area | State |
 |---|---|
 | Stereo, 72 fps, hands, handles (NTT + SMEE), TOD touch, buttons, door panels, walking/sitting | built and tested in the headset |
@@ -120,10 +138,13 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 | The car you're in is drawn in full however you got there, and end doors show in every car (log §17.29: the R142 conductor run, nothing in car 5 worked) | fixed; **tried in the headset** (2026-12-18): walked between cars 4 and 5, the conductor's OPEN, PARTIAL CLOSE and CLOSE work |
 | Settings page and pause panel (log §17.31): ≡ (left controller) in the train pauses: Resume, Settings (every vr.cfg setting, also on the start menu), Back to the start menu (the game starts itself again at the menu), Quit | built and self-tested (the panel's clicks, settings saved); **not tried in the headset** (the panel drawn over the cab, the menu button, the restart) |
 | Comfort settings, "Faster drawing", window sashes on the R32s, R62a and R211A, the R211A's walk-back, the pause panel no longer showing the loading page (log §17.41) | built and self-tested, **not tried in the headset** |
+| Fixes from the 2026-12-23 headset runs (log §17.42): each door column works the cars on your own side of the panel, the R32 Phase II's end cars' doors, one door panel in the R211A's conductor's cab, no invisible wall in the R211A's cab or closed-in spot in the R32's, no picture wall in the R62a, the yellow reach board gone | built and self-tested, **not tried in the headset** |
+| The PA on every train, driver's and conductor's cab, spoken into your own microphone; the newer trains' reverser arrow stands up and turns by hand (log §17.43) | built and self-tested with a made-up voice and made-up hands, **not tried in the headset or with a real microphone** |
 | Setup picks the newest (log §17.31): a downloaded Setup checks GitHub and installs the newest release instead (it downloads it and hands over to its Setup); new wizard look | built; the hand-over tested silently (1.2.9 → a test 1.3.0 feed); the window looked at; works from the first release that has it |
-| Route VR files and punch boxes (log §17.33): `<route>.vr.xml` read with the route (points by name, conductor's boards, stations without monitors, punch boxes); route buttons pushed by a fingertip set the points (refused with a train over them); the yellow reach board in every cab presses them from further away | built and self-tested on a test route (`vr-dev/routes/punchbox-test`), **not tried in the headset** |
+| Route VR files and punch boxes (log §17.33): `<route>.vr.xml` read with the route (points by name, conductor's boards, stations without monitors, punch boxes); route buttons pushed by a fingertip set the points (refused with a train over them). The yellow reach board is gone (log §17.42) | built and self-tested on a test route (`vr-dev/routes/punchbox-test`), **not tried in the headset** |
 | Driver + AI conductor (log §17.34): you drive, the AI conductor opens the doors at the stop, closes them at the departure time with the train's announcement, buzzes the ready signal; you answer on the cab's BUZZER; the driver's door buttons, X/A and the key are off; leaving early is logged only | built and self-tested (R142, R32 Phase I); **not tried in the headset** |
-| Latest batch (log §17.22): fixed door groups (left column cars 1–5, right column 6–10), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
+| Review, stress test and bug fixes (log §17.44): over 200 faults found by reviewers and by the tests, fixed in the start menu and loading, the headset going away and coming back, hands and handles, walking, doors and both conductor modes, the PA, route VR files, other trains, Faster drawing, memory and Setup | built, self-tested on every kit train and role, stress-tested on a pretend headset; **not tried in the headset** |
+| Older batch (log §17.22): door groups (which column works which cars: now log §17.42), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
 2025 Kawasaki R142A by Apex, Kawasaki R211A 2025, R32 Phase I/II (three folders), and the R62a Lenox set. Kits are
@@ -139,6 +160,19 @@ with zebra boards at the conductor's window, named `… VR.csv`. Routes aren't i
 - The R32s' and the R62a's cabs have no left-hand window (a blank wall there), so nothing to pull down on that side.
 - The R32's door panel isn't labelled in its photo: its buttons are read as the R62a's labelled panel (above the key
   CLOSE, below it OPEN, bottom row SIGNAL and a spare). Needs the owner's check.
+- **Trains with only a flat cab picture** (8 of the 16 on the dev machine) can be looked at, walked through and, with the
+  buttons on the controllers, have their doors and reverser worked, but not driven by hand: there is nothing to grip.
+  **They aren't a priority** (the owner's word, 2026-12-24): test and improve the trains with a modelled cab.
+- **On a route that runs the train the other way round** (`Options.ReverseDirection`) the train's kit is left out, with a
+  line in the log: the kits' places are measured for a train that faces forward.
+- **Two-handle trains with a hold brake** (none of the kit trains) have no way to set it from the headset.
+- **A lever modelled upside down** (its grip under the pivot) would be gripped at the wrong end; no known train has one.
+- **The conductor's post** is straight in front of the panel's keyhole, 0.6 m off, whatever stands there: on the R142
+  that's in the middle of the driver's desk, with the communication panel 12 cm from your left eye (R211A 27 cm). Half a
+  step back towards the window would be better; it needs a try in the headset first (`VrConductor.GoToPost`). The R142's
+  driver sits as close to it: the train's own eye point is 5 cm from the panel's stalk.
+- **Memory** is what runs out first (log §17.44): in play the R32s take 2 to 3 GB, the R62a 4, the R142 7 (7.5 to load), the
+  R211A 9. With too little the load stops and the start menu says so. Compressed pictures would save the most.
 - Zebra boards sit for one train's post: on the A copy the 8-car R32 stops with the board 2.7 m back, and the 4-car
   Phase II sets find none (they belong on the shuttle).
 
@@ -162,7 +196,26 @@ It quits by itself (a few minutes). It writes:
 - pictures to `VrSelfTest/` in the same folder.
 
 `vr-dev/tools/selftest.sh` wraps this. Run **one train at a time**. After any change, run at least the R142 in both
-roles, plus one SMEE train (an R32).
+roles, plus one SMEE train (an R32). `vr-dev/tools/selftest-all.sh "<Train folder>" "<route.csv>"` runs every kit train
+in every role (about 1.5 hours) and ends with a table. The test's last line names what the train and route left out.
+`/vrselftest=2` runs only the last part, the checks that need no waiting (`VrSelfTestFixes.cs`): half a minute to a minute.
+
+**Stress test without a headset** (log §17.44):
+```
+vr-dev/tools/stress.sh NAME hands:60:1 "<route.csv>" "<train folder>" [/vrrole=conductor]
+```
+It copies `bin_release` to the temp folder, puts the pretend headset in the copy, and lets made-up hands play. `basics`
+does what a player does first and measures each thing; `hands` grabs, presses, turns, walks and pauses at random;
+`headset` loses the headset in every way it can be lost; `menu` works the start menu; `load` raises the eye size and the
+scenery until the frames are late; `long` and `trip` play on and watch what piles up; `crash` crashes as a driver would, to
+see the start menu come back. The same seed does the same things.
+`VR stress:` lines in the log say what went wrong (`PROBLEM`). `PRETEND_SHOTS="folder;3"` before the command saves what
+both eyes got every 3 s; `PRETEND_HZ=0` with `load` lets the card run flat out: at 72 a second it slows its clock down, so
+the milliseconds say nothing about what it could still take. **Never put the pretend headset's `openxr_loader.dll` in
+`bin_release`:** the real headset would no longer be found.
+
+**Setup's own test:** `python vr-dev/tools/test-setup.py <empty folder>` compiles `Setup.cs`, makes two small made-up
+releases and installs, updates (with files in use, five at once, after a power cut) and uninstalls them. No internet used.
 
 **Other switches:**
 - `/vr=1`: use the headset.
@@ -177,15 +230,21 @@ roles, plus one SMEE train (an R32).
   breakdown of what's drawn, the memory and a verdict (`VR quest budget:` lines, and `vrquestbudget.txt`), then quits.
   `vr-dev/tools/questbudget.sh` wraps it. With it: `/vrviewdist=N` (scenery drawn to N m) and `/vrmerge=1` (the
   per-block merge; worse than none, kept for the record, log §17.37), `/vrheap=1` (a heap snapshot by type at the end).
-- `/vrtexarray=1` (or `=N`, layer size in px, default 256): the static scenery is drawn from texture arrays, one call
-  per mesh, with cut-outs in the solid pass (`VrTexArray.cs`, headset view only, log §17.38). Halves the draw calls
-  and the CPU time on Lexington; textures are softer at 256 px. Off by default until tested in the headset. The
-  budget run saves each sampled view with it on and off (`VrSelfTest/qb-NN-arrays.png` / `-plain.png`).
+- `/vrtexarray=N` (layer size in px, 256 is the usual; `=0` turns it off): "Faster drawing" of the settings page for one
+  run. The static scenery is drawn from texture arrays, one call per mesh, with cut-outs in the solid pass
+  (`VrTexArray.cs`, headset view only, log §17.38). Halves the draw calls and the CPU time on Lexington; textures are
+  softer at 256 px. Off by default until tested in the headset. The budget run saves each sampled view with it on and
+  off (`VrSelfTest/qb-NN-arrays.png` / `-plain.png`).
   Since log §17.40 it also takes see-through faces (a second, blended pass; `/vrseethrough=0` leaves them out), the
   player's train (`/vrarraytrain=0` leaves it out), the cab pass, and emissive and unlit materials.
+- `/vrcarcut=0`: lets a route's rain fall inside the car, as it did, to compare.
+- `/vronce=0`: draws every part that has a see-through picture twice, as OpenBVE does, to compare (see *Frame rate* below).
 - `/vrbake=FILE.obvrpack`: writes the route pack for the standalone headset (texture layers, meshes, placed objects,
   Rail 0, stations, light and fog, the cab from the driver's seat; `source/VrPack/Pack.cs`, log §17.40). Uses the
   texture-array path; the pack is saved a few seconds in, once the cab has been seen.
+- `/vrstress=what[:seconds[:seed]]`: the stress test (above).
+- `/vrproblem=TEXT`: the start menu opens with this in red (the game starts itself again with it after a crash or a load
+  that failed).
 - `/vrpack=FILE.obvrpack`: draws the static scenery from a pack with the pack's own visibility, and the cab pass from
   the pack's cab, as the Quest app does; for checking a pack on the PC (with `/vrquestbudget=1` it is pictured).
 
@@ -198,7 +257,8 @@ log. At 72 Hz the budget is 13.9 ms.
 
 **Making a release.** First set the new version in `installers/vr/Setup.cs` (`const string Version`) and commit it:
 the game's own version label (start screen, About, crash logs) is read from there at build time (log §17.39). Build
-Release from a clean clone (so nothing local slips in), then run
+Release from a clean clone (so nothing local slips in) with `-p:DebugType=none -p:DebugSymbols=false` (else every program
+file carries the path it was built in, with your Windows user name; the script refuses those), then run
 `installers/vr/make-release.sh VERSION <clone>/bin_release`. It packs `OpenBVE-VR-VERSION.zip` in `installers/vr/out/`:
 `Setup.exe` (compiled from `installers/vr/Setup.cs` with the .NET Framework's `csc`, no extra tools), `README.txt` and
 the game in `OpenBVE VR/`, without `.pdb`s, `UserData` or the R142's `LeftDoorPanel.png` (the installer copies that
@@ -206,14 +266,17 @@ from the user's own R142). The other kits' `LeftDoorPanel.png` photos (R32s, R62
 /noshortcuts`, then `/vrselftest=1` from the installed folder. The installer writes OpenBVE's own `filesystem.cfg`
 into the install's `UserData/Settings` (and makes `1.5.0/` there, or OpenBVE won't use that folder and falls back to
 `%APPDATA%`), plus `vrmenu.cfg`, and removes the downloaded-file mark from every file it copies. Publish with
-`gh release create vVERSION <zip> --latest`: installed copies update from it. **Updates:** the shortcuts run
+`gh release create vVERSION <zip> --latest`: installed copies update from it. The zip's `files.txt` (written by the script)
+lists the release's own files: an update removes what the last one had and this one hasn't, and uninstalling removes those
+and nothing else. Run `vr-dev/tools/test-setup.py` before a release. **Updates:** the shortcuts run
 `OpenBVE VR Setup.exe /launch`, which reads `api.github.com/repos/xorc7st/OpenBVE-VR/releases/latest` (4 s limit),
 compares its tag with the install's `version.txt`, and if newer downloads the release's `OpenBVE-VR-*.zip` asset,
-copies the game over the install (UserData kept), moves its own running exe aside to `*.old` (deleted next run) and
-puts the new `Setup.exe` in its place. So every release must keep that zip name and layout, and a tag that reads as a
+lays the new game out whole next to the old one and swaps them file by file (UserData and files that aren't ours kept; one
+that's stopped half-way is put back or finished at the next start), moves its own running exe aside to `*.old` (deleted next
+run) and puts the new `Setup.exe` in its place. So every release must keep that zip name and layout, and a tag that reads as a
 higher version. Test with `/update /yes` on an install whose `version.txt` says an older version. **A fresh download
 of an older Setup** asks the same address when its window opens (8 s); if the newest is newer than itself it offers
-that one (chosen by default), downloads and unpacks it to `%TEMP%\OpenBVE-VR-update`, and starts its `Setup.exe
+that one (chosen by default), downloads and unpacks it to `%TEMP%\OpenBVE-VR-update-<process>`, and starts its `Setup.exe
 /handoff "/dir=…" "/trains=…" "/routes=…" /desktop= /start=`, which installs straight away. `/silent … /latest` does the
 same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like GitHub's releases/latest>` whose
 `browser_download_url` is a local zip.
@@ -238,6 +301,9 @@ same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like Git
   far car's position must force an update.** Conductor mode does this until you reach the post
   (`VrConductor.PostPending`); without it you were never moved to car 5.
 - Hiding many objects: use the batched hide in `ObjectLibrary` (one pass a frame), not one list scan per object.
+- OpenBVE takes a part for see-through when its picture has one half-clear dot *anywhere*, and draws it twice: nearly all of
+  a train, whose pictures are cut-out photos. `VrSoftMap` (made as a picture goes to the card) says what a part really
+  shows of it, and only glass, shadows and glows stay among the see-through ones (log §17.44).
 
 **Cabs and kits**
 - **Lifted parts are found by name.** A button cap lifted out of a cab model becomes the part
@@ -279,12 +345,18 @@ same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like Git
 
 ## 7. What's next
 
+**First: a headset try of 1.5.0** (log §17.41 to §17.44; it was released without one). What only a headset can tell: a handle held while you turn the view, walk or the train takes a curve stays put and still feels right (its
+notches and spring back are unchanged); the hand on a key looks like a hand; sounds come from where they are when you turn
+round; the headset off for 3 s pauses, on again shows the pause panel; the R211A's horn buttons; the PA after the first stop
+and on the move; the small notices that say why something was refused; the Franklin shuttle's rain stays outside. `VR stats`
+in the log for the frame rate, with "Faster drawing" on and off.
+
 In rough order (log §17.1 has the full step table):
 1. **Headset retest of the §17.22 batch**: door groups by column, the buzzer, full screen in the menu, frame rate
    looking down the El.
 2. **Other headsets**: any headset a tester has besides the Quest 2 (log §17.23).
-3. **Frame rate, if still short**: draw both eyes in one call (instanced stereo), or merge the route's static objects
-   by texture within a block (log §17.22).
+3. **Memory, then frame rate** (log §17.44): compress the pictures on the graphics card (BC1/BC3): memory is what gives way
+   first. If the frame rate is still short: draw both eyes in one call (instanced stereo).
 4. **Headset try of §17.34** (driver + AI conductor): the conductor's buzzes heard in the cab, answering on the BUZZER,
    the doors at each stop; the owner's word on what's guessed (no key for the driver, leaving early only logged).
 5. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
@@ -296,10 +368,14 @@ In rough order (log §17.1 has the full step table):
    over Link (frame rate and how soft the textures look), and the new window sashes on the R32s, the R62a and the R211A.
 9. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
    log's `platform monitors: n picture(s) in 10 s, x ms each` gives their cost) and the owner's word on the procedure.
-10. **Headset try of §17.33**: push a punch box's caps from the cab window, take the reach board off its hook and
-   press a far box with it; does the board sit right in the hand (it points along the grip's -z), and is the window
-   reach right. Then RouteBuilder Studio's routes with their own `.vr.xml`.
-11. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest. The study is in
+10. **Headset try of §17.33**: push a punch box's caps from the cab window; is the window reach right. Then
+   RouteBuilder Studio's routes with their own `.vr.xml`.
+11. **Headset retest of §17.42**: the door buttons on both walls of the conductor's cab, the R32's first car, walking out
+   of and back into the R211A's cab, the R62a's aisle.
+12. **Headset try of §17.43**: the PA on each train with a real microphone (is it loud enough, does it echo from the
+   headset's speakers), and the reverser arrow: is the trigger pinch easy to find next to the handle, is 20 degrees of
+   wrist right for a position.
+13. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest. The study is in
    [docs/standalone-study.md](docs/standalone-study.md) (log §17.36): possible, Quest 3 / 3S first, the engine ported to
    Android plus a PC-side route bake. S0 (the PC test, log §17.37) passed on paper. S0b (log §17.38) built texture
    arrays and cut-outs in the solid pass (`/vrtexarray=1`) and measured them: median 412 → 178 draw calls both eyes,

@@ -30,6 +30,8 @@ namespace OpenBve.Graphics
 			internal Vector3 Handle;
 			internal Translations.Command Command;
 			internal int Holder = -1;
+			/// <summary>Where the hand was when it took hold, in the car's frame: it rides with the train, so a hill or a curve
+			/// doesn't pull (DESIGN §17.44).</summary>
 			internal Vector3 GrabAt;
 			internal double GrabPull;
 			/// <summary>The command is held down (pulled past half way; it lets up below a third).</summary>
@@ -43,20 +45,21 @@ namespace OpenBve.Graphics
 		internal static VrKey.FakeHand? Fake;
 
 		private const double GrabReach = 0.08, LetGoReach = 0.2, SpringBack = 0.6;
-		private const double GripOn = 0.6, GripOff = 0.35;
-		private static readonly bool[] gripping = new bool[2];
+		private static readonly VrGrip[] grips = { new VrGrip(), new VrGrip() };
 
 		internal static void Reset()
 		{
 			ReleaseAll();
 			Cords.Clear();
-			gripping[0] = gripping[1] = false;
+			grips[0].Clear();
+			grips[1].Clear();
 		}
 
 		internal static void Configure(TrainBase train, XmlElement e)
 		{
 			string name = e.HasAttribute("name") ? e.GetAttribute("name") : "cord";
 			int control = (int)VrCabKit.Num(e, "control", 40);
+			if (!VrCabKit.InRange(e, control)) return;
 			Translations.Command command = Translations.Command.None;
 			string action = e.GetAttribute("action");
 			if (action.StartsWith("Command:", StringComparison.OrdinalIgnoreCase))
@@ -113,6 +116,7 @@ namespace OpenBve.Graphics
 		{
 			TrainBase train = TrainManager.PlayerTrain;
 			if (Cords.Count == 0 || train == null) return;
+			global::TrainManager.Car.CarBase car = train.Cars[train.DriverCar];
 			bool[] valid = new bool[2], rising = new bool[2];
 			Vector3[] hold = new Vector3[2];
 			for (int h = 0; h < 2; h++)
@@ -121,21 +125,20 @@ namespace OpenBve.Graphics
 				if (Fake != null)
 				{
 					if (h == 0) continue;
-					hold[h] = VrWalk.FromCar(train.Cars[train.DriverCar], Fake.Value.Position - Fake.Value.Z * VrKey.HandReach);
+					hold[h] = VrWalk.FromCar(car, Fake.Value.Position - Fake.Value.Z * VrKey.HandReach);
 					grip = Fake.Value.Grip;
 				}
 				else
 				{
 					VrHandState s = input != null && input.Ready ? input.Hand(h) : default(VrHandState);
-					if (!s.PoseValid || gripToWorld == null || VrCabHandle.Holds(h)) { gripping[h] = false; continue; }
+					if (!s.PoseValid || gripToWorld == null) { grips[h].Clear(); continue; }
 					gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out hold[h], out _, out _, out Vector3 gz);
 					hold[h] -= gz * VrKey.HandReach;
 					grip = s.Grip;
 				}
 				valid[h] = true;
-				bool was = gripping[h];
-				gripping[h] = was ? grip > GripOff : grip > GripOn;
-				rising[h] = gripping[h] && !was;
+				grips[h].Update(grip, Fake != null ? 1.0 : dt);
+				rising[h] = grips[h].Rising;
 			}
 			foreach (Cord c in Cords)
 			{
@@ -143,16 +146,16 @@ namespace OpenBve.Graphics
 				int h = c.Holder;
 				if (h >= 0)
 				{
-					double want = c.GrabPull + Vector3.Dot(hold[h] - c.GrabAt, down);
+					double want = c.GrabPull + Vector3.Dot(hold[h] - VrWalk.FromCar(car, c.GrabAt), down);
 					double pull = Math.Max(0.0, Math.Min(c.Travel, want));
 					Vector3 off = hold[h] - handle;
 					Vector3 across = off - down * Vector3.Dot(off, down);
-					if (!valid[h] || !gripping[h] || across.Norm() > LetGoReach || want - pull > LetGoReach)
+					if (!valid[h] || !grips[h].Closed || across.Norm() > LetGoReach || want - pull > LetGoReach)
 					{
 						c.Holder = -1;
 						Log(c.Name + " let go.");
 					}
-					else
+					else if (!grips[h].Opening) // (the fingers are letting go: no farther)
 					{
 						if ((pull >= c.Travel) != (c.Pull >= c.Travel) && pull >= c.Travel) input?.Vibrate(h, 0.6f, 0.02);
 						c.Pull = pull;
@@ -165,9 +168,9 @@ namespace OpenBve.Graphics
 					for (int g = 0; g < 2; g++)
 					{
 						if (!valid[g] || !rising[g] || (hold[g] - handle).Norm() > GrabReach) continue;
-						if (Cords.Exists(o => o.Holder == g) || VrWindow.Windows.Exists(o => o.Holder == g)) continue;
+						if (VrGrip.Busy(g)) continue;
 						c.Holder = g;
-						c.GrabAt = hold[g];
+						c.GrabAt = VrWalk.ToCar(car, hold[g]);
 						c.GrabPull = c.Pull;
 						input?.Vibrate(g, 0.4f, 0.015);
 						Log((g == 0 ? "left" : "right") + " hand takes hold of the " + c.Name + ".");

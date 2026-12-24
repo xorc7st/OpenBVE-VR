@@ -24,6 +24,8 @@ namespace OpenBveApi.Objects
 		public int MatrixBufferIndex;
 		/// <summary>Whether shadow casting is disabled for this object</summary>
 		public bool DisableShadowCasting;
+		/// <summary>OpenBVE VR: a part of a train; and one whose picture slides over it, so that it shows other places of it by and by</summary>
+		public bool VrTrainPart, VrSlides;
 		/// <summary>The translation matrix to be applied</summary>
 		public Matrix4D Translation
 		{

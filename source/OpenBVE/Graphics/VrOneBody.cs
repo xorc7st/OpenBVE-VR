@@ -33,6 +33,9 @@ namespace OpenBve.Graphics
 
 		/// <summary>Results of the last Apply, for the self-test and the log.</summary>
 		internal static double RemovedArea, RemovedTriangles, PartsEmptied;
+		/// <summary>Self-test: what of the body went where the cab isn't (m²), and where most of it.</summary>
+		internal static double HoleArea;
+		internal static string HoleWhere = "";
 		/// <summary>Of those: the body's own copies of the cab's moving controls, and the operator figure (m²).</summary>
 		internal static double ControlCopyArea, OperatorArea;
 
@@ -90,7 +93,7 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>Elements of a section in Gather's order (the always-shown group, then the additional group on show).</summary>
-		private static List<AnimatedObject> Elements(CarSection section)
+		internal static List<AnimatedObject> Elements(CarSection section)
 		{
 			List<AnimatedObject> elements = new List<AnimatedObject>();
 			int add = section.CurrentAdditionalGroup + 1;
@@ -163,7 +166,7 @@ namespace OpenBve.Graphics
 			List<string> names = new List<string>();
 			List<Tri> cabTris = Gather(car, interior, names, true);
 			Bounds(cabTris, out Vector3 min, out Vector3 max);
-			var controls = MovingControls(car, interior);
+			var controls = VrFlatCab.Flat ? new List<KeyValuePair<Vector3, double>>() : MovingControls(car, interior);
 			List<AnimatedObject> elements = Elements(exterior);
 			double left = 0;
 			Dictionary<string, double> by = new Dictionary<string, double>();
@@ -171,7 +174,7 @@ namespace OpenBve.Graphics
 			HashSet<(int, int)> copies = ControlCopies(body, controls);
 			foreach (Tri t in body)
 			{
-				bool figure = IsOperator(elements[t.Element]) && InBox(min, max, t);
+				bool figure = IsOperator(elements[t.Element]) && (InBox(min, max, t) || AtDriver(car, t));
 				if (!figure && !copies.Contains((t.Element, t.State))) continue;
 				left += t.Area;
 				by.TryGetValue(names[t.Part], out double a);
@@ -180,6 +183,10 @@ namespace OpenBve.Graphics
 			what = string.Join("; ", by.OrderByDescending(k => k.Value).Take(3).Select(k => k.Key + " " + k.Value.ToString("0.0000", CultureInfo.InvariantCulture) + " m²"));
 			return left;
 		}
+
+		/// <summary>Round the driver's eye point? (A flat picture for a cab has next to no box: the R46's figure stood round your
+		/// head, and took 42 % of the view behind you.)</summary>
+		private static bool AtDriver(CarBase car, Tri t) => ((t.A + t.B + t.C) / 3.0 - car.Driver).NormSquared() < 2.2 * 2.2;
 
 		private static void Bounds(List<Tri> tris, out Vector3 min, out Vector3 max)
 		{
@@ -340,12 +347,43 @@ namespace OpenBve.Graphics
 			private readonly List<Tri> tris;
 			private readonly Dictionary<long, List<int>> grid;
 			private readonly double gap;
+			private readonly int[] seen;
+			private int look;
 
-			internal Surface(List<Tri> tris, double gap)
+			internal Surface(List<Tri> all, double gap)
 			{
-				this.tris = tris;
+				// once each: every state of a sign or a lamp lies in the same place (the R142's cab has thousands of them)
+				tris = new List<Tri>();
+				HashSet<Place> had = new HashSet<Place>();
+				foreach (Tri t in all)
+				{
+					if (had.Add(new Place(t))) tris.Add(t);
+				}
 				this.gap = gap;
 				grid = Grid(tris, gap);
+				seen = new int[tris.Count];
+			}
+
+			/// <summary>Does this point of a surface facing that way lie on it?</summary>
+			internal bool On(Vector3 x, Vector3 normal, bool twoSided)
+			{
+				if (!grid.TryGetValue(Key((int)Math.Floor(x.X / Cell), (int)Math.Floor(x.Y / Cell), (int)Math.Floor(x.Z / Cell)), out List<int> list)) return false;
+				foreach (int j in list)
+				{
+					Tri o = tris[j];
+					if (!Along(o, normal, twoSided)) continue;
+					double off = Vector3.Dot(o.N, x) - o.D;
+					if (Math.Abs(off) > gap) continue;
+					if (Inside(o, x - o.N * off)) return true;
+				}
+				return false;
+			}
+
+			/// <summary>Parallel, and seen from the same side (or one of the two from both)?</summary>
+			private static bool Along(Tri o, Vector3 normal, bool twoSided)
+			{
+				double facing = Vector3.Dot(o.N, normal);
+				return facing > 0.995 || (twoSided || o.TwoSided) && facing < -0.995;
 			}
 
 			internal double Cover(Vector3 a, Vector3 b, Vector3 c, Vector3 normal, bool twoSided)
@@ -360,47 +398,380 @@ namespace OpenBve.Graphics
 					if (fp + fq > 1) continue;
 					Vector3 x = a + (b - a) * fp + (c - a) * fq;
 					samples++;
-					if (!grid.TryGetValue(Key((int)Math.Floor(x.X / Cell), (int)Math.Floor(x.Y / Cell), (int)Math.Floor(x.Z / Cell)), out List<int> list)) continue;
-					foreach (int j in list)
-					{
-						Tri o = tris[j];
-						double facing = Vector3.Dot(o.N, normal);
-						if (!(facing > 0.995 || (twoSided || o.TwoSided) && facing < -0.995)) continue;
-						double off = Vector3.Dot(o.N, x) - o.D;
-						if (Math.Abs(off) > gap) continue;
-						if (!Inside(o, x - o.N * off)) continue;
-						hits++;
-						break;
-					}
+					if (On(x, normal, twoSided)) hits++;
 				}
 				return samples == 0 ? 0 : (double)hits / samples;
 			}
+
+			/// <summary>The triangles of the surface that may cover some of this one.</summary>
+			private List<Tri> Under(Tri t)
+			{
+				List<Tri> found = new List<Tri>();
+				look++;
+				double x0 = Math.Min(t.A.X, Math.Min(t.B.X, t.C.X)) - gap, x1 = Math.Max(t.A.X, Math.Max(t.B.X, t.C.X)) + gap;
+				double y0 = Math.Min(t.A.Y, Math.Min(t.B.Y, t.C.Y)) - gap, y1 = Math.Max(t.A.Y, Math.Max(t.B.Y, t.C.Y)) + gap;
+				double z0 = Math.Min(t.A.Z, Math.Min(t.B.Z, t.C.Z)) - gap, z1 = Math.Max(t.A.Z, Math.Max(t.B.Z, t.C.Z)) + gap;
+				void Look(List<int> list)
+				{
+					foreach (int j in list)
+					{
+						if (seen[j] == look) continue;
+						seen[j] = look;
+						Tri o = tris[j];
+						if (!Along(o, t.N, t.TwoSided)) continue;
+						if (Math.Max(o.A.X, Math.Max(o.B.X, o.C.X)) < x0 || Math.Min(o.A.X, Math.Min(o.B.X, o.C.X)) > x1 ||
+						    Math.Max(o.A.Y, Math.Max(o.B.Y, o.C.Y)) < y0 || Math.Min(o.A.Y, Math.Min(o.B.Y, o.C.Y)) > y1 ||
+						    Math.Max(o.A.Z, Math.Max(o.B.Z, o.C.Z)) < z0 || Math.Min(o.A.Z, Math.Min(o.B.Z, o.C.Z)) > z1)
+						{
+							continue;
+						}
+						found.Add(o);
+					}
+				}
+				int cx0 = (int)Math.Floor(x0 / Cell), cx1 = (int)Math.Floor(x1 / Cell), cy0 = (int)Math.Floor(y0 / Cell), cy1 = (int)Math.Floor(y1 / Cell);
+				int cz0 = (int)Math.Floor(z0 / Cell), cz1 = (int)Math.Floor(z1 / Cell);
+				if ((double)(cx1 - cx0 + 1) * (cy1 - cy0 + 1) * (cz1 - cz0 + 1) > grid.Count)
+				{
+					foreach (List<int> list in grid.Values) Look(list); // a big slanted one: fewer cells with something in them than it spans
+					return found;
+				}
+				for (int x = cx0; x <= cx1; x++)
+				for (int y = cy0; y <= cy1; y++)
+				for (int z = cz0; z <= cz1; z++)
+				{
+					if (grid.TryGetValue(Key(x, y, z), out List<int> list)) Look(list);
+				}
+				return found;
+			}
+
+			/// <summary>What is left of a triangle when all of it that lies on the surface is cut away, along the surface's own edges
+			/// (DESIGN §17.44; it was halved into ever smaller triangles, which left stair-step holes along the cab's edge). Null when
+			/// nothing of it lies on the surface. left = the share of the triangle that stays.</summary>
+			internal List<Corner[]> Cut(Tri t, out double left)
+			{
+				List<Vector3[]> under = new List<Vector3[]>();
+				foreach (Tri o in Under(t))
+				{
+					// what lies on this one is bounded by five planes: its three sides, and the gap on both sides of it
+					Vector3 off = new Vector3(Vector3.Dot(o.N, t.A) - o.D, Vector3.Dot(o.N, t.B) - o.D, Vector3.Dot(o.N, t.C) - o.D);
+					under.Add(new[]
+					{
+						Side(o.A, o.B, o.C, o.N, t), Side(o.B, o.C, o.A, o.N, t), Side(o.C, o.A, o.B, o.N, t),
+						new Vector3(gap - off.X, gap - off.Y, gap - off.Z), new Vector3(gap + off.X, gap + off.Y, gap + off.Z)
+					});
+				}
+				List<List<Vector3>> pieces = new List<List<Vector3>>();
+				bool cut = Cut(t, new List<Vector3> { new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1) }, under, pieces);
+				left = cut ? 0 : 1;
+				if (!cut) return null;
+				List<Corner[]> result = new List<Corner[]>();
+				Vector3 At(Vector3 w) => t.A * w.X + t.B * w.Y + t.C * w.Z;
+				List<KeyValuePair<Vector3, Vector3>> corners = new List<KeyValuePair<Vector3, Vector3>>();
+				foreach (List<Vector3> piece in pieces)
+				{
+					foreach (Vector3 w in piece) corners.Add(new KeyValuePair<Vector3, Vector3>(w, At(w)));
+				}
+				bool join = pieces.Count <= 2000;
+				List<KeyValuePair<double, Vector3>> between = new List<KeyValuePair<double, Vector3>>();
+				foreach (List<Vector3> piece in pieces)
+				{
+					left += Share(piece);
+					// a corner of another piece on this one's side is a corner of this one too: else dots show through between the two
+					List<Vector3> round = new List<Vector3>();
+					Vector3 middle = Vector3.Zero;
+					for (int i = 0; i < piece.Count; i++)
+					{
+						Vector3 a = piece[i], b = piece[(i + 1) % piece.Count];
+						round.Add(a);
+						middle += a;
+						if (!join || pieces.Count == 1) continue;
+						Vector3 pa = At(a), way = At(b) - pa;
+						double length = way.Norm();
+						if (length < 1e-4) continue;
+						way /= length;
+						between.Clear();
+						foreach (KeyValuePair<Vector3, Vector3> c in corners)
+						{
+							Vector3 q = c.Value - pa;
+							double s = Vector3.Dot(q, way);
+							if (s < 2e-5 || s > length - 2e-5 || (q - way * s).NormSquared() > 1e-10) continue;
+							between.Add(new KeyValuePair<double, Vector3>(s, a + (b - a) * (s / length)));
+						}
+						between.Sort((p, q) => p.Key.CompareTo(q.Key));
+						double last = 0;
+						foreach (KeyValuePair<double, Vector3> c in between)
+						{
+							if (c.Key - last < 2e-5) continue;
+							round.Add(c.Value);
+							last = c.Key;
+						}
+					}
+					middle /= piece.Count;
+					if (round.Count == 3)
+					{
+						result.Add(new[] { new Corner(round[0]), new Corner(round[1]), new Corner(round[2]) });
+					}
+					else
+					{
+						for (int i = 0; i < round.Count; i++)
+						{
+							result.Add(new[] { new Corner(middle), new Corner(round[i]), new Corner(round[(i + 1) % round.Count]) });
+						}
+					}
+					// tucked in behind the surface where it goes on from there
+					Vector3 centre = At(middle);
+					for (int i = 0; i < round.Count; i++)
+					{
+						Vector3 a = round[i], b = round[(i + 1) % round.Count];
+						Vector3 pa = At(a), pb = At(b), way = pb - pa;
+						double length = way.Norm();
+						if (length < 1e-4) continue;
+						Vector3 half = 0.5 * (pa + pb), away = Vector3.Cross(way / length, t.N);
+						if (Vector3.Dot(away, centre - half) > 0) away = -away;
+						if (!On(half + away * (0.5 * Tuck), t.N, t.TwoSided)) continue;
+						Vector3 tucked = away * Tuck - t.N * Tuck;
+						result.Add(new[] { new Corner(b), new Corner(a), new Corner(a, tucked) });
+						result.Add(new[] { new Corner(b), new Corner(a, tucked), new Corner(b, tucked) });
+					}
+				}
+				return result;
+			}
+
+			/// <summary>Cuts what lies on the surface out of one three-cornered piece: along every side of the surface's triangles
+			/// under it, or, with many of those, its quarters first (cut by them all in turn, a big piece went into hundreds of
+			/// thousands). False when nothing of it lies there; what is left goes into left.</summary>
+			private static bool Cut(Tri t, List<Vector3> whole, List<Vector3[]> under, List<List<Vector3>> left)
+			{
+				List<Vector3[]> near = new List<Vector3[]>();
+				foreach (Vector3[] planes in under)
+				{
+					bool apart = false, covers = true;
+					foreach (Vector3 plane in planes)
+					{
+						double most = double.MinValue, least = double.MaxValue;
+						foreach (Vector3 w in whole)
+						{
+							double d = Vector3.Dot(plane, w);
+							most = Math.Max(most, d);
+							least = Math.Min(least, d);
+						}
+						if (most <= Line) { apart = true; break; }
+						if (least < -Line) covers = false;
+					}
+					if (apart) continue;
+					if (covers) return true; // all of it is gone
+					near.Add(planes);
+				}
+				if (near.Count == 0)
+				{
+					left.Add(whole);
+					return false;
+				}
+				if (near.Count > 6 && Longest(whole, t) > 0.02)
+				{
+					Vector3 a = whole[0], b = whole[1], c = whole[2], ab = 0.5 * (a + b), bc = 0.5 * (b + c), ca = 0.5 * (c + a);
+					int before = left.Count;
+					bool any = Cut(t, new List<Vector3> { a, ab, ca }, near, left);
+					any |= Cut(t, new List<Vector3> { ab, b, bc }, near, left);
+					any |= Cut(t, new List<Vector3> { ca, bc, c }, near, left);
+					any |= Cut(t, new List<Vector3> { ab, bc, ca }, near, left);
+					if (any) return true;
+					left.RemoveRange(before, left.Count - before);
+					left.Add(whole);
+					return false;
+				}
+				List<List<Vector3>> pieces = new List<List<Vector3>> { whole };
+				bool cut = false;
+				foreach (Vector3[] planes in near)
+				{
+					List<List<Vector3>> next = new List<List<Vector3>>();
+					foreach (List<Vector3> piece in pieces)
+					{
+						List<Vector3> rest = piece;
+						List<List<Vector3>> around = new List<List<Vector3>>();
+						for (int k = 0; k < planes.Length && rest != null; k++)
+						{
+							Split(rest, planes[k], out List<Vector3> inside, out List<Vector3> outside);
+							if (outside != null) around.Add(outside);
+							rest = inside;
+						}
+						if (rest == null || Share(rest) * t.Area < 1e-9)
+						{
+							next.Add(piece);
+							continue;
+						}
+						cut = true;
+						foreach (List<Vector3> p in around)
+						{
+							if (Wide(p, t) > 5e-5) next.Add(p);
+						}
+					}
+					pieces = next;
+					if (pieces.Count == 0) break;
+				}
+				left.AddRange(pieces);
+				return cut;
+			}
+
+			/// <summary>A side of a triangle of the surface as a plane straight up from it: how far inside it the three corners of the
+			/// other triangle are (metres; in between it goes evenly). A hair more than the side: the surface's own triangles meet
+			/// there, and nothing may be left between them.</summary>
+			private static Vector3 Side(Vector3 a, Vector3 b, Vector3 third, Vector3 normal, Tri t)
+			{
+				const double Hair = 2e-5;
+				Vector3 inward = Vector3.Cross(normal, b - a);
+				double length = inward.Norm();
+				if (length < 1e-9) return new Vector3(Hair, Hair, Hair);
+				inward /= length;
+				if (Vector3.Dot(inward, third - a) < 0) inward = -inward;
+				return new Vector3(Vector3.Dot(inward, t.A - a) + Hair, Vector3.Dot(inward, t.B - a) + Hair, Vector3.Dot(inward, t.C - a) + Hair);
+			}
 		}
 
-		/// <summary>The pieces of a triangle (as barycentric corners) that don't lie on the surface: halved into four until each
-		/// piece is wholly on it or off it, or 1 cm small.</summary>
-		private static void Pieces(Surface cab, Tri t, Vector3 ba, Vector3 bb, Vector3 bc, int depth, List<Vector3[]> keep)
+		/// <summary>How far a cut edge is tucked in behind the cab's surface (metres, across and deep): the cab and the car body
+		/// are placed and rounded each on its own, and where two edges only meet, dots of what is behind show between them.</summary>
+		private const double Tuck = 0.001;
+
+		/// <summary>This near a plane (metres) is on it.</summary>
+		private const double Line = 1e-6;
+
+		/// <summary>Where a triangle is, to a hundredth of a millimetre: the same for its copies in other states.</summary>
+		private struct Place : IEquatable<Place>
 		{
-			Vector3 At(Vector3 w) => t.A * w.X + t.B * w.Y + t.C * w.Z;
-			Vector3 a = At(ba), b = At(bb), c = At(bc);
-			double cover = cab.Cover(a, b, c, t.N, t.TwoSided);
-			if (cover >= 0.98) return;
-			if (Clear(cover, a, b, c))
+			private readonly int ax, ay, az, bx, by, bz, cx, cy, cz;
+			private readonly bool two;
+
+			internal Place(Tri t)
 			{
-				keep.Add(new[] { ba, bb, bc });
-				return;
+				int At(double v) => (int)Math.Round(Math.Max(-20000.0, Math.Min(20000.0, v)) * 1e5);
+				ax = At(t.A.X); ay = At(t.A.Y); az = At(t.A.Z);
+				bx = At(t.B.X); by = At(t.B.Y); bz = At(t.B.Z);
+				cx = At(t.C.X); cy = At(t.C.Y); cz = At(t.C.Z);
+				two = t.TwoSided;
 			}
-			double longest = Math.Max((b - a).Norm(), Math.Max((c - a).Norm(), (c - b).Norm()));
-			if (depth >= 10 || longest < 0.01)
+
+			public bool Equals(Place o) => ax == o.ax && ay == o.ay && az == o.az && bx == o.bx && by == o.by && bz == o.bz && cx == o.cx && cy == o.cy && cz == o.cz && two == o.two;
+
+			public override bool Equals(object o) => o is Place p && Equals(p);
+
+			public override int GetHashCode()
 			{
-				if (cover < 0.5) keep.Add(new[] { ba, bb, bc });
-				return;
+				unchecked
+				{
+					int h = ax;
+					h = h * 486187739 + ay; h = h * 486187739 + az; h = h * 486187739 + bx; h = h * 486187739 + by;
+					h = h * 486187739 + bz; h = h * 486187739 + cx; h = h * 486187739 + cy; h = h * 486187739 + cz;
+					return h ^ (h >> 15);
+				}
 			}
-			Vector3 ab = 0.5 * (ba + bb), bcm = 0.5 * (bb + bc), ca = 0.5 * (bc + ba);
-			Pieces(cab, t, ba, ab, ca, depth + 1, keep);
-			Pieces(cab, t, ab, bb, bcm, depth + 1, keep);
-			Pieces(cab, t, ca, bcm, bc, depth + 1, keep);
-			Pieces(cab, t, ab, bcm, ca, depth + 1, keep);
+		}
+
+		/// <summary>A corner of a piece of a cut triangle: its weights between the triangle's own corners, and how far off that it
+		/// is (metres, in the car's frame; only what is tucked in).</summary>
+		internal struct Corner
+		{
+			internal readonly Vector3 W, Off;
+
+			internal Corner(Vector3 w)
+			{
+				W = w;
+				Off = Vector3.Zero;
+			}
+
+			internal Corner(Vector3 w, Vector3 off)
+			{
+				W = w;
+				Off = off;
+			}
+		}
+
+		/// <summary>A convex piece (corners as weights) cut in two by a plane, given by its distance at the triangle's three
+		/// corners: what is inside and what is outside, null for nothing.</summary>
+		private static void Split(List<Vector3> piece, Vector3 plane, out List<Vector3> inside, out List<Vector3> outside)
+		{
+			double most = double.MinValue, least = double.MaxValue;
+			foreach (Vector3 w in piece)
+			{
+				double d = Vector3.Dot(plane, w);
+				most = Math.Max(most, d);
+				least = Math.Min(least, d);
+			}
+			inside = least >= -Line ? piece : null;
+			outside = inside == null && most <= Line ? piece : null;
+			if (inside != null || outside != null) return;
+			inside = new List<Vector3>();
+			outside = new List<Vector3>();
+			for (int i = 0; i < piece.Count; i++)
+			{
+				Vector3 a = piece[i], b = piece[(i + 1) % piece.Count];
+				double da = Vector3.Dot(plane, a), db = Vector3.Dot(plane, b);
+				if (da >= 0) inside.Add(a);
+				if (da <= 0) outside.Add(a);
+				if (da > 0 && db < 0 || da < 0 && db > 0)
+				{
+					Vector3 m = a + (b - a) * (da / (da - db));
+					inside.Add(m);
+					outside.Add(m);
+				}
+			}
+		}
+
+		/// <summary>How much of the triangle a piece is, 0 to 1.</summary>
+		private static double Share(List<Vector3> piece)
+		{
+			double sum = 0;
+			for (int i = 1; i + 1 < piece.Count; i++) sum += Vector3.Cross(piece[i] - piece[0], piece[i + 1] - piece[0]).X;
+			return Math.Abs(sum);
+		}
+
+		/// <summary>A piece's longest side (metres).</summary>
+		private static double Longest(List<Vector3> piece, Tri t)
+		{
+			double longest = 0;
+			for (int i = 0; i < piece.Count; i++)
+			{
+				Vector3 w = piece[(i + 1) % piece.Count] - piece[i];
+				longest = Math.Max(longest, (t.A * w.X + t.B * w.Y + t.C * w.Z).Norm());
+			}
+			return longest;
+		}
+
+		/// <summary>About how wide a piece is (metres): its area over its longest side.</summary>
+		private static double Wide(List<Vector3> piece, Tri t)
+		{
+			double longest = Longest(piece, t);
+			return longest < 1e-9 ? 0 : Share(piece) * t.Area / longest;
+		}
+
+		/// <summary>Self-test: how much of a triangle is gone where the cab isn't (m²), looked at every 4 mm.</summary>
+		private static double Holes(Surface cab, Tri t, List<Corner[]> keep)
+		{
+			double longest = Math.Max((t.B - t.A).Norm(), Math.Max((t.C - t.A).Norm(), (t.C - t.B).Norm()));
+			int n = Math.Max(3, Math.Min(300, (int)Math.Ceiling(longest / 0.004)));
+			int samples = 0, holes = 0;
+			Vector3 hair = (t.B - t.A) * (1e-4 / Math.Max(1e-6, (t.B - t.A).Norm())), hair2 = Vector3.Cross(t.N, hair);
+			for (int p = 0; p <= n; p++)
+			for (int q = 0; q <= n - p; q++)
+			{
+				double fp = (p + 0.33) / (n + 1), fq = (q + 0.33) / (n + 1);
+				if (fp + fq > 1) continue;
+				samples++;
+				Vector3 x = t.A + (t.B - t.A) * fp + (t.C - t.A) * fq;
+				if (cab.On(x, t.N, t.TwoSided)) continue;
+				bool there = false;
+				foreach (Corner[] k in keep)
+				{
+					if (k[1].Off != Vector3.Zero || k[2].Off != Vector3.Zero) continue;
+					// weights of the corners B and C as flat coordinates
+					double s0 = (k[1].W.Y - k[0].W.Y) * (fq - k[0].W.Z) - (k[1].W.Z - k[0].W.Z) * (fp - k[0].W.Y);
+					double s1 = (k[2].W.Y - k[1].W.Y) * (fq - k[1].W.Z) - (k[2].W.Z - k[1].W.Z) * (fp - k[1].W.Y);
+					double s2 = (k[0].W.Y - k[2].W.Y) * (fq - k[2].W.Z) - (k[0].W.Z - k[2].W.Z) * (fp - k[2].W.Y);
+					if (s0 >= -1e-9 && s1 >= -1e-9 && s2 >= -1e-9 || s0 <= 1e-9 && s1 <= 1e-9 && s2 <= 1e-9) { there = true; break; }
+				}
+				// (a hair's breadth round the cut isn't a hole: a row of these points can lie just along it)
+				if (!there && !cab.On(x + hair, t.N, t.TwoSided) && !cab.On(x - hair, t.N, t.TwoSided) && !cab.On(x + hair2, t.N, t.TwoSided) && !cab.On(x - hair2, t.N, t.TwoSided)) holes++;
+			}
+			return samples == 0 ? 0 : t.Area * holes / samples;
 		}
 
 		/// <summary>Is so little of this (piece of a) triangle on the cab that it stays whole? Under 2% of it, and under 10 cm²:
@@ -433,6 +804,20 @@ namespace OpenBve.Graphics
 		/// <summary>The driver car whose body is to be made one with its cab at the next cab-view frame (Ensure runs before
 		/// the cab view is set up when the game loads).</summary>
 		internal static TrainBase Pending;
+		/// <summary>How often it was tried for this train: one with no panel, or an MSTS one, never has both models, and was
+		/// measured (and logged) at every frame for ever (DESIGN §17.44).</summary>
+		private static TrainBase triedFor;
+		private static int tries;
+		private const int MostTries = 3;
+
+		/// <summary>At the end of loading no simulation step has run yet, and a car's up is still zero: the game places every model
+		/// flat until then. This takes it from the track under the axles, as the first step will.</summary>
+		internal static void Upright(CarBase car)
+		{
+			if (car.Up.NormSquared() >= 1e-6) return;
+			Vector3 up = car.FrontAxle.Follower.WorldUp + car.RearAxle.Follower.WorldUp;
+			car.Up = up.NormSquared() > 1e-6 ? Vector3.Normalize(up) : new Vector3(0, 1, 0);
+		}
 
 		/// <summary>Places the driver car's cab and body where they are now, then Apply.</summary>
 		internal static void PlaceAndApply(TrainBase train)
@@ -442,13 +827,7 @@ namespace OpenBve.Graphics
 			{
 				CarBase.VrTrainVisible = true;
 				CarBase car = train.Cars[train.DriverCar];
-				if (car.Up.NormSquared() < 1e-6)
-				{
-					// At the end of loading no simulation step has run yet, and the car's up is still zero: the game places every
-					// model flat until then. Take it from the track under the axles, as the first step will.
-					Vector3 up = car.FrontAxle.Follower.WorldUp + car.RearAxle.Follower.WorldUp;
-					car.Up = up.NormSquared() > 1e-6 ? Vector3.Normalize(up) : new Vector3(0, 1, 0);
-				}
+				Upright(car);
 				car.UpdateObjects(0.0, true, false);
 				Apply(train);
 			}
@@ -474,6 +853,9 @@ namespace OpenBve.Graphics
 			PartsEmptied = 0;
 			ControlCopyArea = 0;
 			OperatorArea = 0;
+			HoleArea = 0;
+			HoleWhere = "";
+			double mostHole = 0;
 			Summary = "";
 			CarBase car = train.Cars[train.DriverCar];
 			if (!car.CarSections.TryGetValue(CarSectionType.Interior, out CarSection interior) || !car.CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior))
@@ -486,32 +868,36 @@ namespace OpenBve.Graphics
 			List<Tri> body = Gather(car, exterior, names, true);
 			if (cabTris.Count == 0 || body.Count == 0)
 			{
-				// not placed yet: again on the first VR frame in the cab
-				Pending = train;
-				Program.FileSystem.AppendToLogFile("VR: one body: the cab (" + cabTris.Count + " triangles) or the car body (" + body.Count + ") isn't placed yet; again on the first frame in the cab.");
+				// not placed yet: again on the first VR frames in the cab
+				if (train != triedFor) tries = 0;
+				triedFor = train;
+				bool again = ++tries < MostTries;
+				if (again) Pending = train;
+				Program.FileSystem.AppendToLogFile("VR: one body: the cab (" + cabTris.Count + " triangles) or the car body (" + body.Count + ") isn't placed yet; " + (again ? "again on the next frame in the cab." : "left as they are."));
 				return;
 			}
-			Surface cab = new Surface(cabTris, Gap);
+			bool flat = VrFlatCab.Flat; // the "cab" is a picture 1 m ahead of the eye: nothing of the body lies on that
+			Surface cab = new Surface(flat ? new List<Tri>() : cabTris, Gap);
 			// the body's fixed copies of the cab's moving controls, and an operator figure standing in the cab: all of them goes
-			var controls = MovingControls(car, interior);
+			var controls = flat ? new List<KeyValuePair<Vector3, double>>() : MovingControls(car, interior);
 			Bounds(cabTris, out Vector3 cabMin, out Vector3 cabMax);
 			List<AnimatedObject> bodyElements = Elements(exterior);
 			HashSet<(int, int)> copies = ControlCopies(body, controls);
 
 			// what to do with each triangle that touches the cab: (element, state, face) -> triangle -> pieces to keep (none: all gone)
-			Dictionary<(int, int, int), Dictionary<int, List<Vector3[]>>> change = new Dictionary<(int, int, int), Dictionary<int, List<Vector3[]>>>();
+			Dictionary<(int, int, int), Dictionary<int, List<Corner[]>>> change = new Dictionary<(int, int, int), Dictionary<int, List<Corner[]>>>();
 			Dictionary<int, double> byPart = new Dictionary<int, double>();
-			int split = 0;
-			Vector3 e1 = new Vector3(1, 0, 0), e2 = new Vector3(0, 1, 0), e3 = new Vector3(0, 0, 1);
+			int split = 0, piecesKept = 0;
+			Dictionary<Place, KeyValuePair<List<Corner[]>, double>> had = new Dictionary<Place, KeyValuePair<List<Corner[]>, double>>(); // (its other states' copies in the same place)
 			for (int i = 0; i < body.Count; i++)
 			{
 				Tri t = body[i];
-				bool figure = IsOperator(bodyElements[t.Element]) && InBox(cabMin, cabMax, t);
+				bool figure = IsOperator(bodyElements[t.Element]) && (InBox(cabMin, cabMax, t) || AtDriver(car, t));
 				if (figure || copies.Contains((t.Element, t.State)))
 				{
 					var whole = (t.Element, t.State, t.Face);
-					if (!change.TryGetValue(whole, out var wholeChange)) change[whole] = wholeChange = new Dictionary<int, List<Vector3[]>>();
-					wholeChange[t.Index] = new List<Vector3[]>();
+					if (!change.TryGetValue(whole, out var wholeChange)) change[whole] = wholeChange = new Dictionary<int, List<Corner[]>>();
+					wholeChange[t.Index] = new List<Corner[]>();
 					RemovedArea += t.Area;
 					RemovedTriangles++;
 					if (figure) OperatorArea += t.Area; else ControlCopyArea += t.Area;
@@ -519,24 +905,37 @@ namespace OpenBve.Graphics
 					byPart[t.Part] = was + t.Area;
 					continue;
 				}
-				double cover = cab.Cover(t.A, t.B, t.C, t.N, t.TwoSided);
-				if (cover <= 0.0 || Clear(cover, t.A, t.B, t.C)) continue;
-				List<Vector3[]> keep = new List<Vector3[]>();
-				if (cover < 0.98)
+				Place place = new Place(t);
+				bool first = !had.TryGetValue(place, out KeyValuePair<List<Corner[]>, double> known);
+				if (first)
 				{
-					Pieces(cab, t, e1, e2, e3, 0, keep);
-					if (keep.Count == 1 && keep[0][0] == e1 && keep[0][1] == e2 && keep[0][2] == e3) continue; // nothing on it after all
-					split++;
+					double cover = cab.Cover(t.A, t.B, t.C, t.N, t.TwoSided), stays = 1;
+					known = new KeyValuePair<List<Corner[]>, double>(cover <= 0.0 || Clear(cover, t.A, t.B, t.C) ? null : cab.Cut(t, out stays), stays);
+					had[place] = known;
 				}
-				double kept = 0;
-				foreach (Vector3[] k in keep)
+				List<Corner[]> keep = known.Key;
+				double kept = known.Value;
+				if (keep == null) continue; // nothing of it lies on the cab
+				if (keep.Count > 0)
 				{
-					kept += 0.5 * Vector3.Cross(k[1] - k[0], k[2] - k[0]).Norm(); // in barycentric coordinates: the whole triangle is sqrt(3)/2
+					split++;
+					piecesKept += keep.Count;
+				}
+				if (VrSelfTest.Requested && first)
+				{
+					double hole = Holes(cab, t, keep);
+					HoleArea += hole;
+					if (hole > mostHole)
+					{
+						mostHole = hole;
+						Vector3 at = (t.A + t.B + t.C) / 3.0;
+						HoleWhere = string.Format(CultureInfo.InvariantCulture, "{0} at {1:0.00},{2:0.00},{3:0.00}: {4:0.0} cm² of {5:0.0}", names[t.Part], at.X, at.Y, at.Z, hole * 1e4, t.Area * 1e4);
+					}
 				}
 				var key = (t.Element, t.State, t.Face);
-				if (!change.TryGetValue(key, out var faceChange)) change[key] = faceChange = new Dictionary<int, List<Vector3[]>>();
+				if (!change.TryGetValue(key, out var faceChange)) change[key] = faceChange = new Dictionary<int, List<Corner[]>>();
 				faceChange[t.Index] = keep;
-				double gone = t.Area * (1 - kept / (0.5 * Math.Sqrt(3.0)));
+				double gone = t.Area * (1 - kept);
 				RemovedArea += gone;
 				RemovedTriangles++;
 				byPart.TryGetValue(t.Part, out double sum);
@@ -560,6 +959,7 @@ namespace OpenBve.Graphics
 			}
 
 			// private copies with those triangles gone or cut
+			VrWalk.Frame(car, out Vector3 _, out Vector3 carAhead, out Vector3 carUp, out Vector3 carSide);
 			List<AnimatedObject> elements = bodyElements;
 			HashSet<StaticObject> done = new HashSet<StaticObject>();
 			foreach (var group in change.GroupBy(k => (k.Key.Item1, k.Key.Item2)))
@@ -570,6 +970,15 @@ namespace OpenBve.Graphics
 				StaticObject own = (StaticObject)shared.Clone();
 				own.Mesh.VAO = null;
 				own.Mesh.BoundingBox = shared.Mesh.BoundingBox;
+				// the car's directions in the model's own
+				Matrix4D place = o.internalObject.Rotate * o.internalObject.Translation;
+				Vector3 origin = VrCabTouch.ModelToWorld(place, Vector3.Zero);
+				Vector3 InCar(Vector3 axis)
+				{
+					Vector3 way = VrCabTouch.ModelToWorld(place, axis) - origin;
+					return new Vector3(Vector3.Dot(way, carSide), Vector3.Dot(way, carUp), Vector3.Dot(way, carAhead));
+				}
+				Vector3 modelX = InCar(new Vector3(1, 0, 0)), modelY = InCar(new Vector3(0, 1, 0)), modelZ = InCar(new Vector3(0, 0, 1));
 				List<VertexTemplate> vertices = new List<VertexTemplate>(own.Mesh.Vertices);
 				List<MeshFace> faces = new List<MeshFace>();
 				for (int f = 0; f < own.Mesh.Faces.Length; f++)
@@ -587,19 +996,21 @@ namespace OpenBve.Graphics
 					{
 						k++;
 						MeshFaceVertex va = face.Vertices[t[0]], vb = face.Vertices[t[1]], vc = face.Vertices[t[2]];
-						if (!faceChange.TryGetValue(k, out List<Vector3[]> pieces))
+						if (!faceChange.TryGetValue(k, out List<Corner[]> pieces))
 						{
 							keep.Add(va); keep.Add(vb); keep.Add(vc);
 							continue;
 						}
-						foreach (Vector3[] piece in pieces)
+						foreach (Corner[] piece in pieces)
 						{
-							foreach (Vector3 w in piece)
+							foreach (Corner corner in piece)
 							{
 								MeshFaceVertex nv = va;
 								nv.Index = vertices.Count;
-								nv.Normal = BlendNormal(va, vb, vc, w);
-								vertices.Add(Blend(vertices[va.Index], vertices[vb.Index], vertices[vc.Index], w));
+								nv.Normal = BlendNormal(va, vb, vc, corner.W);
+								VertexTemplate v = Blend(vertices[va.Index], vertices[vb.Index], vertices[vc.Index], corner.W);
+								v.Coordinates += new Vector3(Vector3.Dot(corner.Off, modelX), Vector3.Dot(corner.Off, modelY), Vector3.Dot(corner.Off, modelZ));
+								vertices.Add(v);
 								keep.Add(nv);
 							}
 						}
@@ -632,11 +1043,11 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: one body: the body's copies of the cab's moving controls, taken out whole: " +
 				                                   string.Join(", ", copies.Select(k => bodyElements[k.Item1]?.StateFiles != null && bodyElements[k.Item1].StateFiles.Length > k.Item2 ? Short(bodyElements[k.Item1].StateFiles[k.Item2]) : "?").Distinct()) + ".");
 			}
-			Summary = string.Format(inv, "took {0:0.00} m² of the car body that lay on the cab out of the driver's car ({1:0} triangle(s), {2} of them cut to the cab's edge; {3} part(s) left empty; " +
+			Summary = string.Format(inv, "took {0:0.00} m² of the car body that lay on the cab out of the driver's car ({1:0} triangle(s), {2} of them cut to the cab's edge into {8} piece(s); {3} part(s) left empty; " +
 			                             "{5:0.000} m² of it the body's copies of {6} moving control(s), {7:0.000} m² an operator figure): {4}",
 				RemovedArea, RemovedTriangles, split, PartsEmptied,
 				string.Join("; ", byPart.OrderByDescending(k => k.Value).Take(5).Select(k => string.Format(inv, "{0} {1:0.00} m²", names[k.Key], k.Value))),
-				ControlCopyArea, controls.Count, OperatorArea);
+				ControlCopyArea, controls.Count, OperatorArea, piecesKept);
 			Program.FileSystem.AppendToLogFile("VR: one body: " + Summary + " (" + measured + " ms to measure, " + (clock.ElapsedMilliseconds - measured) + " ms to cut)");
 		}
 

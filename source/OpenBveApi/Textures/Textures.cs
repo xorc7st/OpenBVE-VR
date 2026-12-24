@@ -35,6 +35,8 @@ namespace OpenBveApi.Textures {
 		public readonly TextureOrigin Origin;
 		/// <summary>The type of transparency used by this texture</summary>
 		public TextureTransparencyType Transparency;
+		/// <summary>OpenBVE VR: where it's half see-through, if it is anywhere; null when that isn't known</summary>
+		public VrSoftMap VrSoft;
 		/// <summary>Whether the texture has multiple frames</summary>
 		public bool MultipleFrames;
 		/// <summary>The current frame if multiple frames</summary>
@@ -329,7 +331,7 @@ namespace OpenBveApi.Textures {
 				if (MyBytes == null && Origin != null)
 				{
 					Origin.GetTexture(out Texture t);
-					return t.Bytes;
+					return t?.Bytes; // OpenBVE VR: (null when the file isn't there any more)
 				}
 
 				if (MyBytes == null)
@@ -445,6 +447,7 @@ namespace OpenBveApi.Textures {
 		public void ReleaseBytes()
 		{
 			MyBytes = null;
+			(Origin as ByteArrayOrigin)?.Release(); // OpenBVE VR: it held on to the same pixels
 		}
 
 		/// <summary>Applies the specified parameters onto this texture.</summary>

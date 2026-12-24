@@ -14,15 +14,19 @@
   <Button control="13" name="MAIN LIGHTING OFF"   from="3D Cab/halfCab.b3d" at="0.5548,2.6970,7.2147" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
   <Button control="14" name="AIR COMFORT ON"      from="3D Cab/halfCab.b3d" at="0.5380,2.7968,7.1628" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
   <Button control="15" name="AIR COMFORT OFF"     from="3D Cab/halfCab.b3d" at="0.5548,2.7968,7.2147" radius="0.012" push="-0.951,0,0.308" travel="0.003" action="None" />
+  <!-- A flat picture of the car's inside (Interior.png), 1.5 m long and standing in the aisle just behind the driver: what
+       the seated desktop view sees over the driver's shoulder. In VR it's a wall in the middle of the train, and the car's
+       real inside is there (DESIGN §17.42). -->
+  <Remove part="3D Cab/halfCab.b3d" texture="Interior.png" />
   <!-- The door panels (DESIGN §17.25). The right one is the train's own: a photo (BackPanel.png) on the narrow slanted
        strip in the cab's back right corner, turned towards the driver (3D Cab/halfCab.b3d); its caps and lamps are made
        where they are painted. The left one sits where a full cab has it, on the car's left wall just behind the front
        window, built from the full cab's photo of it (WallSide1.png, which only FullCab.b3d uses, and no car loads) by
        vr-dev/tools/panel_from_photo (spec specs/R62a-left-door-panel.json). Each works its own side's doors, only with
-       the door key in its key switch, turned. Looking at a panel, the column nearer the front works the cars ahead of it
-       (in conductor mode), and its ZONE LIGHTs show those cars' doors aren't all shut. The R62a has no door chime: CLOSE
+       the door key in its key switch, turned. In conductor mode each column works the cars on that side of you as you face
+       the panel (DESIGN §17.42), and its ZONE LIGHTs show those cars' doors aren't all shut. The R62a has no door chime: CLOSE
        shuts the doors straight away. -->
-  <Doors manual="true" closedelay="0" keyhole="1.1813,2.4774,6.5009" keypart="3D Cab/halfCab.b3d" keyin="0.873,0,-0.488" key="../Common/VaporKey.csv" />
+  <Doors manual="true" closedelay="0" keyhole="1.1813,2.4774,6.5009" keypart="3D Cab/halfCab.b3d" keyin="0.873,0,-0.488" keyreach="0.26" key="../Common/VaporKey.csv" />
   <Lamp control="60" name="ZONE LIGHT (front cars)"   from="3D Cab/halfCab.b3d" at="1.2049,2.5414,6.5431" radius="0.012" push="0.873,0,-0.488" light="doorsright" color="255,60,40" />
   <Lamp control="61" name="ZONE LIGHT (rear cars)"    from="3D Cab/halfCab.b3d" at="1.1785,2.5414,6.4959" radius="0.012" push="0.873,0,-0.488" light="doorsright" color="255,60,40" />
   <Lamp control="62" name="ZONE SWITCH"               from="3D Cab/halfCab.b3d" at="1.2135,2.4813,6.5584" radius="0.008" push="0.873,0,-0.488" light="doorenable" color="255,140,40" />
@@ -41,6 +45,12 @@
   <Button control="72" name="left OPEN (front cars)" from="LeftDoorPanel.csv" at="-1.1825,2.4267,6.4776" radius="0.0135" push="-1,0,0" travel="0.0040" action="Door:OpenLeft" />
   <Button control="73" name="left CLOSE (front cars)" from="LeftDoorPanel.csv" at="-1.1825,2.3663,6.4787" radius="0.0135" push="-1,0,0" travel="0.0040" action="Door:CloseLeft" />
   <Button control="74" name="SIGNAL BUZZER" from="LeftDoorPanel.csv" at="-1.1825,2.3033,6.4517" radius="0.0135" push="-1,0,0" travel="0.0040" action="Command:HornSecondary" mode="hold" />
+
+  <!-- Talking to the passengers (DESIGN §17.43): hold the button in and speak; your voice comes out of every car's
+       speakers (PA), or, with IC, only the other cabs'. No door key needed. IC (white) and PA (black) are at the
+       top of the right door panel (BackPanel.png). The conductor's copy of the panel has them too. -->
+  <Button control="90" name="PA" from="3D Cab/halfCab.b3d" at="1.1788,2.6981,6.4965" radius="0.011" push="0.873,0,-0.488" travel="0.003" action="Intercom:PA" mode="hold" />
+  <Button control="91" name="IC" from="3D Cab/halfCab.b3d" at="1.2126,2.6981,6.5570" radius="0.011" push="0.873,0,-0.488" travel="0.003" action="Intercom:IC" mode="hold" />
 
   <!-- Conductor mode (DESIGN §17.25): in car 6 of 10 (1903 B, which runs forward), at its cab end: the
        middle of the train (every R62a car has its cab at its front end, so car 6's is between cars 5 and 6). The key

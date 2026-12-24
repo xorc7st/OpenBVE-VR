@@ -44,7 +44,9 @@ namespace TrainManager.Trains
 				if (State == TrainState.Pending)
 				{
 					// pending train
-					bool forceIntroduction = !IsPlayerTrain && TrainManagerBase.currentHost.SimulationState != SimulationState.MinimalisticSimulation;
+					// OpenBVE VR: a train that follows the player (a negative run interval) waits for its time and a free section: brought
+					// in at once it stood inside the player's own train, with its driver in front of your eyes (DESIGN §17.44)
+					bool forceIntroduction = !IsPlayerTrain && TimetableDelta >= 0.0 && TrainManagerBase.currentHost.SimulationState != SimulationState.MinimalisticSimulation;
 					double time = 0.0;
 					if (!forceIntroduction)
 					{

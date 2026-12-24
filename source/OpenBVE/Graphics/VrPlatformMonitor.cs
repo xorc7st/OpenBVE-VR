@@ -70,6 +70,8 @@ namespace OpenBve.Graphics
 		internal sealed class Monitor
 		{
 			internal int Station, Side;
+			/// <summary>The track whose platform they're for: only the ones of the track your train is on are there.</summary>
+			internal int Rail;
 			internal double TrackPosition;
 			/// <summary>The middle of the pair of screens, the way they face (towards the cab) and their right.</summary>
 			internal Vector3 Position, Facing, Right, Up;
@@ -91,6 +93,7 @@ namespace OpenBve.Graphics
 		private static int frame, next;
 		private static double looking;
 		private static bool atStop, closeLogged;
+		private static int stopAt = -1, jumps;
 		private static int sideSign;
 
 		internal static void Reset()
@@ -112,6 +115,7 @@ namespace OpenBve.Graphics
 			frame = next = 0;
 			looking = 0.0;
 			atStop = closeLogged = false;
+			stopAt = -1;
 		}
 
 		/// <summary>At load: monitors and cameras for every station the train stops at (driver mode, VR or the self-test).</summary>
@@ -131,24 +135,48 @@ namespace OpenBve.Graphics
 			// the cab's floor-to-eye: the driver's eye above the rail, less a seated eye (1.2 m) gives the floor
 			double eye = train.Cars[train.DriverCar].Driver.Y > 1.0 ? train.Cars[train.DriverCar].Driver.Y : 2.3;
 			string folder = Path.Combine(Path.GetTempPath(), "OpenBveVr");
-			Directory.CreateDirectory(folder);
+			try
+			{
+				Directory.CreateDirectory(folder);
+			}
+			catch (Exception ex)
+			{
+				Log("platform monitors: none, there's nowhere to put their files: " + ex.Message);
+				return;
+			}
 			for (int i = 0; i < stations.Length; i++)
 			{
 				RouteStation st = stations[i];
 				if (st == null || st.Dummy || st.Stops == null || st.Stops.Length == 0 || !st.PlayerStops()) continue;
 				if (VrRouteFile.MonitorsOff(i)) { TurnedOff++; continue; } // the route's VR file: monitors="off" (DESIGN §17.33)
-				int n = st.GetStopIndex(train);
-				if (n < 0) continue;
-				double stop = st.Stops[n].TrackPosition;
-				int rail = st.Stops[n].RailIndex;
-				bool any = false;
-				for (int side = 0; side < 2; side++)
+				// one pair for each track the station has a stop on (a branch over a punch box's points can have its own)
+				List<int> rails = new List<int>();
+				foreach (StationStop p in st.Stops)
 				{
-					if (side == 0 ? !st.OpenLeftDoors : !st.OpenRightDoors) continue;
-					Monitor m = Make(i, side, stop, rail, length, halfWidth, eye, folder);
-					if (m == null) continue;
-					Monitors.Add(m);
-					any = true;
+					if (!rails.Contains(p.RailIndex) && Program.CurrentRoute.Tracks.ContainsKey(p.RailIndex)) rails.Add(p.RailIndex);
+				}
+				bool any = false;
+				foreach (int rail in rails)
+				{
+					int n = st.GetStopIndex(train, rail);
+					if (n < 0) continue;
+					double stop = st.Stops[n].TrackPosition;
+					for (int side = 0; side < 2; side++)
+					{
+						if (side == 0 ? !st.OpenLeftDoors : !st.OpenRightDoors) continue;
+						Monitor m = null;
+						try
+						{
+							m = Make(i, side, stop, rail, length, halfWidth, eye, folder);
+						}
+						catch (Exception ex)
+						{
+							Log("platform monitors: none at " + st.Name + ": " + ex.Message); // (a full disk, a file in use: DESIGN §17.44)
+						}
+						if (m == null) continue;
+						Monitors.Add(m);
+						any = true;
+					}
 				}
 				if (any) Stations++;
 			}
@@ -168,7 +196,7 @@ namespace OpenBve.Graphics
 			double s = side == 0 ? -1.0 : 1.0; // the track's side vector points right
 			TrackFollower f = At(rail, stop + Ahead);
 			Vector3 dir = f.WorldDirection, up = f.WorldUp, right = f.WorldSide;
-			Monitor m = new Monitor { Station = station, Side = side, TrackPosition = stop + Ahead };
+			Monitor m = new Monitor { Station = station, Side = side, Rail = rail, TrackPosition = stop + Ahead };
 			// over the platform edge, the screens' middle a little above the cab's eye, facing back down the track to the
 			// cab and turned in towards the track (the cab is beside them), tipped down a little
 			m.Position = f.WorldPosition + right * (s * (halfWidth + OutFromSide)) + up * (eye + 0.45); // (centreUp)
@@ -200,7 +228,7 @@ namespace OpenBve.Graphics
 				m.Cameras.Add(c);
 			}
 
-			string name = "platform-monitor-" + station.ToString(CultureInfo.InvariantCulture) + (side == 0 ? "l" : "r");
+			string name = "platform-monitor-" + station.ToString(CultureInfo.InvariantCulture) + (side == 0 ? "l" : "r") + (rail == 0 ? "" : "-r" + rail.ToString(CultureInfo.InvariantCulture));
 			string csv = Path.Combine(folder, name + ".csv");
 			StringBuilder sb = new StringBuilder();
 			sb.Append("; OpenBVE VR: a pair of platform CCTV monitors (VrPlatformMonitor). x right as you face the screens, y up, z out of them.\n");
@@ -311,17 +339,18 @@ namespace OpenBve.Graphics
 			if (FakeHead != null) { head = FakeHead.Value; look = FakeLook ?? look; }
 			// shown within reach (an object of the world, drawn by the scenery pass)
 			List<Camera> live = null;
+			int rail = TrackRail(TrainManager.PlayerTrain);
 			foreach (Monitor m in Monitors)
 			{
 				double d = (m.Position - head).Norm();
-				bool show = Enabled && d < ShowReach;
+				bool show = Enabled && d < ShowReach && m.Rail == rail;
 				if (show != m.Shown)
 				{
 					if (show) r.VisibleObjects.ShowObject(m.State, ObjectType.Dynamic);
 					else r.VisibleObjects.HideObject(m.State);
 					m.Shown = show;
 				}
-				if (d < LiveReach && Live(m, head, look))
+				if (d < LiveReach && m.Rail == rail && Live(m, head, look))
 				{
 					if (live == null) live = new List<Camera>();
 					live.AddRange(m.Cameras);
@@ -365,9 +394,13 @@ namespace OpenBve.Graphics
 		/// <summary>True while monitors are live near you: the whole train is drawn then (the cameras see all of it).</summary>
 		internal static bool WholeTrain(Vector3 head)
 		{
+			if (!Enabled) return false; // (turned off, they still cost the frame rate at every station: DESIGN §17.44)
+			TrainBase train = TrainManager.PlayerTrain;
+			if (FakeHead == null && train != null && Math.Abs(train.CurrentSpeed) > LiveSpeed) return false; // no pictures are drawn then
+			int rail = TrackRail(train);
 			foreach (Monitor m in Monitors)
 			{
-				if ((m.Position - head).Norm() < LiveReach) return true;
+				if (m.Rail == rail && (m.Position - head).Norm() < LiveReach) return true;
 			}
 			return false;
 		}
@@ -392,8 +425,10 @@ namespace OpenBve.Graphics
 			int width = r.Screen.Width, height = r.Screen.Height;
 			double aspect = r.Screen.AspectRatio, vAngle = cam.VerticalViewingAngle, hAngle = cam.HorizontalViewingAngle;
 			double tl = r.VrTanLeft, tr = r.VrTanRight, tu = r.VrTanUp, td = r.VrTanDown;
+			double cl = r.VrCullLeft, cr = r.VrCullRight, cu = r.VrCullUp, cd = r.VrCullDown;
 			bool cullSet = r.VrCullSet, eyeActive = r.VrEyeActive, reuse = r.VrReuseFaceLists, reversed = r.ReversedDepth, oneSpace = r.VrOneSpace;
 			string[] stats = r.VrStatsLines;
+			string notice = r.VrNoticeText;
 			int fb = FrameBufferObject.DefaultFramebuffer;
 			int back = 1 - c.Shown;
 			try
@@ -410,6 +445,7 @@ namespace OpenBve.Graphics
 				r.VrEyeActive = true;
 				r.VrReuseFaceLists = false;
 				r.VrStatsLines = null;
+				r.VrNoticeText = null;
 				r.VrOneSpace = true;
 				if (!reversed) GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne);
 				r.ReversedDepth = true;
@@ -436,7 +472,10 @@ namespace OpenBve.Graphics
 				r.VrEyeActive = eyeActive;
 				r.VrReuseFaceLists = reuse;
 				r.VrStatsLines = stats;
+				r.VrNoticeText = notice;
 				r.VrTanLeft = tl; r.VrTanRight = tr; r.VrTanUp = tu; r.VrTanDown = td;
+				// (the picture's narrow view was left behind in these: everything at the sides of the eyes blinked, DESIGN §17.44)
+				r.VrCullLeft = cl; r.VrCullRight = cr; r.VrCullUp = cu; r.VrCullDown = cd;
 				FrameBufferObject.DefaultFramebuffer = fb;
 				GL.BindFramebuffer(FramebufferTarget.Framebuffer, fb);
 				r.Screen.Width = width;
@@ -460,12 +499,14 @@ namespace OpenBve.Graphics
 			TrainBase train = TrainManager.PlayerTrain;
 			if (train == null) return;
 			bool stopped = train.Station >= 0 && Math.Abs(train.CurrentSpeed) < (atStop ? 2.0 : 0.3) / 3.6;
-			if (stopped && !atStop)
+			if (stopped && (!atStop || train.Station != stopAt || train.VrJumps != jumps)) // (or jumped, standing still before and after)
 			{
+				stopAt = train.Station;
+				jumps = train.VrJumps;
 				Seen = false;
 				closeLogged = false;
 				looking = 0.0;
-				StopStation = Monitors.Exists(m => m.Station == train.Station) ? train.Station : -1;
+				StopStation = At(train.Station).Count > 0 ? train.Station : -1;
 			}
 			if (!stopped)
 			{
@@ -476,9 +517,8 @@ namespace OpenBve.Graphics
 			look = Vector3.Normalize(look);
 			bool now = false;
 			string how = "";
-			foreach (Monitor m in Monitors)
+			foreach (Monitor m in At(StopStation))
 			{
-				if (m.Station != StopStation) continue;
 				Vector3 to = m.Position - head;
 				double d = to.Norm();
 				if (d < LookReach && d > 0.1 && Math.Acos(Math.Max(-1.0, Math.Min(1.0, Vector3.Dot(to / d, look)))) < LookCone)
@@ -509,7 +549,7 @@ namespace OpenBve.Graphics
 			}
 		}
 
-		private static int TrackRail(TrainBase train) => train.Cars[0].FrontAxle.Follower.TrackIndex;
+		private static int TrackRail(TrainBase train) => train?.Cars == null || train.Cars.Length == 0 ? 0 : train.Cars[0].FrontAxle.Follower.TrackIndex;
 
 		/// <summary>A CLOSE was pressed (VrDoorPanel): logged once a stop if the platform hasn't been looked at.</summary>
 		internal static void OnClose()
@@ -520,8 +560,12 @@ namespace OpenBve.Graphics
 			Log("the doors were closed without a look at the platform monitors.");
 		}
 
-		/// <summary>The monitors of a station (self-test).</summary>
-		internal static List<Monitor> At(int station) => Monitors.FindAll(m => m.Station == station);
+		/// <summary>The monitors of a station, for the track the train is on.</summary>
+		internal static List<Monitor> At(int station)
+		{
+			int rail = TrackRail(TrainManager.PlayerTrain);
+			return Monitors.FindAll(m => m.Station == station && m.Rail == rail);
+		}
 
 		/// <summary>A camera's shown picture: its pixels (BGRA, bottom row first; self-test).</summary>
 		internal static byte[] Pixels(Camera c)

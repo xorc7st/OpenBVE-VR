@@ -83,13 +83,24 @@ namespace OpenBve
 							// OpenBVE VR: the start menu in the headset even with /route and /train (DESIGN §17.20)
 							Graphics.VrMenu.Pending = value.ToLowerInvariant() == "true" || value == "1";
 							break;
+						case "/vrproblem":
+							// OpenBVE VR: what went wrong in the run before; the start menu in the headset says so (DESIGN §17.44)
+							Graphics.VrMenu.Problem = value;
+							break;
 						case "/vrmenupreview":
-							// OpenBVE VR: write the start menu's panel to a picture and quit (no headset needed)
-							Graphics.VrMenu.PreviewFile = value;
+							// OpenBVE VR: write the start menu's panel to a picture (FILE.png) and quit (no headset needed)
+							if (value.EndsWith(".png", System.StringComparison.OrdinalIgnoreCase)) Graphics.VrMenu.PreviewFile = value;
+							else Program.VrEarlyLog.Add("VR menu: /vrmenupreview needs a file name that ends in .png; no picture is written.");
 							break;
 						case "/vrselftest":
-							// OpenBVE VR: run the hand-driving and touch self-test on the desktop, log it and quit.
-							Graphics.VrSelfTest.Requested = value.ToLowerInvariant() == "true" || value == "1";
+							// OpenBVE VR: run the hand-driving and touch self-test on the desktop, log it and quit; =2 only its last part,
+							// the checks that need no waiting (about a minute).
+							Graphics.VrSelfTest.Short = value == "2";
+							Graphics.VrSelfTest.Requested = value.ToLowerInvariant() == "true" || value == "1" || Graphics.VrSelfTest.Short;
+							break;
+						case "/vrstress":
+							// OpenBVE VR: the stress test on the pretend headset (VrStress, DESIGN-LOG §17.44).
+							Graphics.VrStress.Configure(value);
 							break;
 						case "/vrquestbudget":
 							// OpenBVE VR: the Quest budget run (docs/standalone-study.md §7, S0): draw calls and memory at a spread
@@ -105,6 +116,14 @@ namespace OpenBve
 							// OpenBVE VR: a heap snapshot by type at the end of the Quest budget run (DESIGN §17.38)
 							Graphics.VrQuestBudget.Heap = value.ToLowerInvariant() == "true" || value == "1";
 							break;
+						case "/vrcarcut":
+							// OpenBVE VR: =0 lets the route's rain and beams of light into the car, to compare (DESIGN §17.44)
+							Graphics.VrCarCut.On = value != "0";
+							break;
+						case "/vronce":
+							// OpenBVE VR: =0 draws what only has a see-through picture twice, as OpenBVE does, to compare (DESIGN §17.44)
+							Graphics.VrRenderer.DrawOnce = value != "0";
+							break;
 						case "/vrarraytrain":
 							// OpenBVE VR: =0 leaves the player's train off the texture-array path (DESIGN §17.40)
 							Graphics.VrTexArray.Train = value != "0";
@@ -115,7 +134,13 @@ namespace OpenBve
 							break;
 						case "/vrbake":
 							// OpenBVE VR: write the route's baked pack for a standalone headset (DESIGN §17.40); uses the
-							// texture-array path, which builds it
+							// texture-array path, which builds it. Only a pack's name: "1" made a file called 1, and a route's name would
+							// have written over the route
+							if (!value.EndsWith(".obvrpack", System.StringComparison.OrdinalIgnoreCase))
+							{
+								Program.VrEarlyLog.Add("VR pack: /vrbake needs a file name that ends in .obvrpack; nothing is baked.");
+								break;
+							}
 							Graphics.VrTexArray.BakeFile = value;
 							Graphics.VrSettings.TexArrayFromCommandLine = true;
 							Graphics.VrTexArray.Requested = true;

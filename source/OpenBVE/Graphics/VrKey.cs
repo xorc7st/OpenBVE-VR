@@ -87,7 +87,6 @@ namespace OpenBve.Graphics
 		/// <summary>How deep the tip sits in the lock (metres): the 10 mm square, less a millimetre.</summary>
 		private const double InsertDepth = 0.009;
 		private const double GrabReach = 0.10, LetGoReach = 0.15, PullOut = 0.05;
-		private const double GripOn = 0.6, GripOff = 0.35;
 		/// <summary>Where the thumb and finger pinch it, in the key's own coordinates (the middle of the bow, the plate's
 		/// mid-plane; vr-dev/tools/vapor_key_blender.py: the bow is z -0.027 to -0.055, x -0.021 to 0.030).</summary>
 		internal static readonly Vector3 HoldPoint = new Vector3(0.004, 0.0, -0.039);
@@ -98,10 +97,10 @@ namespace OpenBve.Graphics
 		private static AnimatedObject part;
 		private static double baseAngle, lastRoll, wristTurn;
 		private static int rollAxis;
-		/// <summary>Where the hand took hold, from the keyhole's mouth: kept relative to the lock, which rides with its car,
-		/// not in the world, so a train moving on doesn't read as a pull on a lock facing along it (DESIGN §17.25).</summary>
-		private static Vector3 grabFromHole;
-		private static readonly bool[] gripping = new bool[2];
+		/// <summary>Where the hand took hold: how far out from the keyhole's mouth, along the lock, which rides with its car. So
+		/// a train moving on, or running round a curve, doesn't read as a pull (DESIGN §17.25, §17.44).</summary>
+		private static double grabOut;
+		private static readonly VrGrip[] grips = { new VrGrip(), new VrGrip() };
 		/// <summary>In the lock, each hand's thumb is on the key's +y face (1) or its -y face (-1); `choose`: pick it at the
 		/// next frame, to match the real hand.</summary>
 		private static readonly double[] thumbSide = { 1.0, 1.0 };
@@ -130,7 +129,8 @@ namespace OpenBve.Graphics
 			Setting = Switch.Off;
 			noKey = false;
 			Inserts = Removals = Switches = 0;
-			gripping[0] = gripping[1] = false;
+			grips[0].Clear();
+			grips[1].Clear();
 			choose[0] = choose[1] = false;
 			thumbSide[0] = thumbSide[1] = 1.0;
 			LockIndex = -1;
@@ -155,7 +155,7 @@ namespace OpenBve.Graphics
 
 		/// <summary>Once a frame, after the train's objects have moved. head*: the headset's position and its right and back
 		/// directions in the world; up: the car's up.</summary>
-		internal static void Update(VrInput input, VrHands.GripToWorld gripToWorld, Vector3 headPosition, Vector3 headRight, Vector3 headBack, Vector3 up, double playerScale)
+		internal static void Update(VrInput input, VrHands.GripToWorld gripToWorld, Vector3 headPosition, Vector3 headRight, Vector3 headBack, Vector3 up, double playerScale, double dt = 0.0)
 		{
 			TrainBase train = TrainManager.PlayerTrain;
 			VrKeySwitch.Update(); // the barrel turns with the key (last frame's turn)
@@ -188,16 +188,15 @@ namespace OpenBve.Graphics
 				else
 				{
 					VrHandState s = input != null && input.Ready ? input.Hand(h) : default(VrHandState);
-					if (!s.PoseValid || gripToWorld == null) { gripping[h] = false; continue; }
+					if (!s.PoseValid || gripToWorld == null) { grips[h].Clear(); continue; }
 					gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out p, out gx[h], out gy[h], out gz[h]);
 					grip = s.Grip;
 				}
 				// where this hand's thumb and finger would pinch the key
 				VrHands.KeyPinchAt(h, p, gx[h], gy[h], gz[h], scale, out hold[h], out across[h], out along[h]);
 				valid[h] = true;
-				bool was = gripping[h];
-				gripping[h] = was ? grip > GripOff : grip > GripOn;
-				rising[h] = gripping[h] && !was;
+				grips[h].Update(grip, Fake != null ? 1.0 : dt);
+				rising[h] = grips[h].Rising && !VrGrip.Busy(h);
 			}
 			// the keyhole it's in (in the lock)
 			bool haveLock = Keyhole(train, Math.Max(0, LockIndex), out Vector3 hole, out Vector3 inward, out Vector3 lockUp);
@@ -226,7 +225,7 @@ namespace OpenBve.Graphics
 				case Where.Hand:
 				{
 					int h = Holder;
-					if (h < 0 || !valid[h] || !gripping[h])
+					if (h < 0 || !valid[h] || !grips[h].Closed)
 					{
 						// let go: it clips on at the hip nearer the hand
 						At = Where.Belt;
@@ -288,7 +287,7 @@ namespace OpenBve.Graphics
 						break;
 					}
 					int h = Holder;
-					if (h >= 0 && (!valid[h] || !gripping[h]))
+					if (h >= 0 && (!valid[h] || !grips[h].Closed))
 					{
 						// let go: it stays in the position it's in
 						Holder = -1;
@@ -299,17 +298,22 @@ namespace OpenBve.Graphics
 					{
 						// the wrist turns it; it snaps from one position to the next, with a little give round each
 						// (followed frame by frame, so a turn of more than half a circle in one grip doesn't wrap round)
-						double roll = Roll(h, gx[h], gy[h], inward, x0, y0);
-						wristTurn = Math.Max(-Step - Give, Math.Min(Step + Give, wristTurn + Wrap(roll - lastRoll)));
-						lastRoll = roll;
-						double wrist = wristTurn;
+						// (not while the fingers open: the wrist that relaxed on the way took the key off ON, or out)
+						bool opening = grips[h].Opening;
 						int d = Detent();
-						if (wrist - d * Step > Snap && d < 1) d++;
-						else if (wrist - d * Step < -Snap && d > -1) d--;
-						Turn = d * Step + Math.Max(-Give, Math.Min(Give, wrist - d * Step));
+						if (!opening)
+						{
+							double roll = Roll(h, gx[h], gy[h], inward, x0, y0);
+							wristTurn = Math.Max(-Step - Give, Math.Min(Step + Give, wristTurn + Wrap(roll - lastRoll)));
+							lastRoll = roll;
+							double wrist = wristTurn;
+							if (wrist - d * Step > Snap && d < 1) d++;
+							else if (wrist - d * Step < -Snap && d > -1) d--;
+							Turn = d * Step + Math.Max(-Give, Math.Min(Give, wrist - d * Step));
+						}
 						InLock(hole, inward, x0, y0, out o, out kx, out ky, out kz);
 						Vector3 at = o + kx * HoldPoint.X + ky * HoldPoint.Y + kz * HoldPoint.Z;
-						if (d == 0 && Vector3.Dot(hold[h] - hole - grabFromHole, -inward) > PullOut)
+						if (!opening && d == 0 && Vector3.Dot(hold[h] - hole, -inward) - grabOut > PullOut)
 						{
 							At = Where.Hand;
 							Turn = 0.0;
@@ -388,6 +392,15 @@ namespace OpenBve.Graphics
 			}
 		}
 
+		/// <summary>The pause panel is coming up: a hand turning the key lets go of it, and it stays at the position it's in
+		/// (the hand that pointed at Resume turned it off, or pulled it out; DESIGN §17.44).</summary>
+		internal static void HandsOff()
+		{
+			if (At != Where.Lock || Holder < 0) return;
+			Turn = Detent() * Step;
+			Holder = -1;
+		}
+
 		private static OpenBveApi.Sounds.SoundHandle clack;
 		private static bool clackLoaded;
 
@@ -408,6 +421,14 @@ namespace OpenBve.Graphics
 		/// <summary>Self-test: puts the key in keyhole `i`, at ON, let go.</summary>
 		internal static void TestPut(int i)
 		{
+			if (i < 0) // back on the belt
+			{
+				At = Where.Belt;
+				LockIndex = Holder = -1;
+				Turn = 0.0;
+				Setting = Switch.Off;
+				return;
+			}
 			At = Where.Lock;
 			LockIndex = i;
 			Holder = -1;
@@ -462,7 +483,7 @@ namespace OpenBve.Graphics
 			rollAxis = Math.Abs(Vector3.Dot(gx, inward)) <= Math.Abs(Vector3.Dot(gy, inward)) ? 0 : 1;
 			lastRoll = Roll(h, gx, gy, inward, x0, y0);
 			wristTurn = Turn;
-			grabFromHole = position - hole;
+			grabOut = Vector3.Dot(position - hole, -inward);
 		}
 
 		private static double Roll(int h, Vector3 gx, Vector3 gy, Vector3 inward, Vector3 x0, Vector3 y0)
