@@ -2733,3 +2733,21 @@ layers, less than the plain one did before, and holds 72 a second as well; it lo
   and R142 as driver, the R142's conductor; the R211A and the R142 once more with `/vrsqueeze=0`).
 
 **Not tried in the headset.** There everything should look as it did; a sign or a screen that doesn't is worth a picture.
+
+### 17.47 Release 1.5.1 (2026-12-24)
+
+The owner: "Publish 1.5.1". It is 1.5.0 with §17.46 (2f1c0d9), and with what a last reading of that turned up:
+`/vrsqueeze=0`, the way out for a card whose pictures look wrong after all, was lost at *Back to the start menu*. The game
+starts itself again there and hands on only the switches on a list; it is on the list now, the self-test checks it, and
+INSTALL.md's Troubleshooting says how to use it.
+
+Released as 1.5.1 (tag v1.5.1, 4d17ba1) from a clean clone, as 1.5.0 was (§17.45). Checked before publishing: the zip
+(996 files, 24.6 MB: no settings, logs, creator's pictures or names in it), Setup's own 60 checks, a silent install (8
+VR-ready trains, its files equal to the zip's), an installed 1.5.0 and an installed 1.3.0 that updated themselves to
+this very zip and kept their settings, and self-tests from that installed copy with its own settings, one train at a
+time: the R142, both R142As, the R32 Phase II of 1989-94 and the R32 Phase I (1,764 checks, all passed; the other three
+trains had passed on the build before, §17.46). The four of them that hadn't been looked at with squeezed pictures look
+as they did in the runs before 1.5.0. The two R142As have the most pictures of all: 3.6 and 3.9 GB of them, 0.8 now.
+After publishing: GitHub's checksum of the zip is the tested one's, and what an installed copy asks GitHub for gives
+1.5.1.
+**Not tried in a real headset**, and only on an NVIDIA card; the release notes say so.
