@@ -3079,3 +3079,17 @@ looked at the picture's data and not at what you see on the screen. It looks at 
 **The whole round** with all four sections in: 13 runs, nine trains as driver and four as conductor, 4,853 checks, all passed. A
 minute of made-up hands on the pretend headset with the R142, the R32 as conductor and the R211A, and its basics with the R142,
 show no fault, at 72 pictures a second.
+
+### 17.57 Release 1.5.2 (2026-12-27)
+
+The owner: "commit publish release". It is everything since 1.5.1, §17.48 to §17.56 (066d94b).
+
+Released as 1.5.2 (tag v1.5.2, 66199a7) from a clean clone, as 1.5.1 was (§17.47). Checked before publishing: the zip
+(1,015 files, 26.8 MB: no settings, logs, creator's pictures or names in it), Setup's own 63 checks, a silent install (9
+VR-ready trains, its files equal to the zip's), an installed 1.5.1, 1.5.0 and 1.3.0 that updated themselves to this very
+zip and kept their settings, and self-tests from that installed copy with its own settings, one train at a time: the R142 as driver
+and as conductor, the R211A and the R32 Phase II of 1989-94 (1,566 checks, all passed). The same source had passed on every
+train and role that noon (§17.56).
+After publishing: GitHub's checksum of the zip is the tested one's, and what an installed copy asks GitHub for gives
+1.5.2.
+**Not tried in a real headset**, and the release notes say so. Nobody has listened to the new sound yet either.
