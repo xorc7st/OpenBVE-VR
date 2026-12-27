@@ -36,6 +36,53 @@ namespace OpenBve.Graphics
 		internal static double FarScenery = 350.0;
 		private static int mirrorCounter;
 		private static double overlayTime;
+		/// <summary>How many of the game's messages go on the desktop window's picture: the first ones, 250 letters or so. Each letter is
+		/// four draw calls. The R142's plugin writes two lines for each of a route's 28 stops when it has read one in, for 10 s: that made
+		/// the window's picture 15,000 draw calls dearer, and the headset fell to 40 pictures a second for as long (DESIGN §17.54).
+		/// Without a headset: all of them.</summary>
+		internal static int MessagesShown()
+		{
+			int all = MessageManager.TextualMessages.Count, letters = 0;
+			if (!HeadTracked) return all;
+			for (int i = 0; i < all; i++)
+			{
+				letters += (MessageManager.TextualMessages[i].MessageToDisplay as string)?.Length ?? 0;
+				if (i > 0 && letters > 250) return i;
+			}
+			return all;
+		}
+
+		/// <summary>The desktop window takes its picture without waiting for its monitor, in no time. But whatever makes the game wait for
+		/// it all the same (the graphics card behind with it, or Windows) makes the headset wait too. So it gets fewer pictures then, until
+		/// it takes them at once again (DESIGN §17.54). When it got the last one, and how long it goes without (ms); how often it made the
+		/// game wait since the last line in the log, and how long in all (ms).</summary>
+		private static long windowGot;
+		private static double windowRest, windowHeld;
+		private static int windowWaits;
+		/// <summary>(the stress test) It makes the game wait this long now (ms); and how many pictures it got.</summary>
+		internal static int WindowHolds, WindowPictures;
+
+		/// <summary>The desktop window may have a picture now.</summary>
+		internal static bool WindowTakes => windowRest <= 0.0 || MsSince(windowGot) >= windowRest;
+
+		/// <summary>Gives the desktop window the picture that's ready for it.</summary>
+		internal static void ShowWindow(OpenTK.GameWindow window)
+		{
+			long handed = Ticks;
+			window.SwapBuffers();
+			if (WindowHolds > 0) System.Threading.Thread.Sleep(WindowHolds);
+			double held = MsSince(handed);
+			windowGot = Ticks;
+			WindowPictures++;
+			if (held < 4.0)
+			{
+				windowRest = 0.0;
+				return;
+			}
+			windowRest = Math.Min(VrSteady.Enabled ? 100.0 : 800.0, Math.Max(50.0, windowRest * 2.0)); // (somebody may be recording the steady one)
+			windowWaits++;
+			windowHeld += held;
+		}
 
 		private static VrSession session;
 		private static bool startTried;
@@ -216,10 +263,13 @@ namespace OpenBve.Graphics
 			// The train's bodies show with the cab only while the headset draws the cab view (set again below).
 			global::TrainManager.Car.CarBase.VrTrainVisible = false;
 			OpenBveApi.Objects.AnimatedObject.VrFixedOverlay = false;
+			VrRouteSystem.Follow(TrainManager.PlayerTrain, realTimeElapsed);
+			VrProgram.Update(TrainManager.PlayerTrain, realTimeElapsed); // the newer trains' signs and display pages, with a headset or without (DESIGN §17.54)
 			if (!Requested)
 			{
 				return false;
 			}
+			VrOneBody.ShowCut(session != null && CabView()); // the train whole again for any view from outside (DESIGN §17.48)
 			if (!startTried)
 			{
 				startTried = true;
@@ -310,6 +360,48 @@ namespace OpenBve.Graphics
 			}
 			return true;
 		}
+
+		/// <summary>Does something that takes seconds, and the headset goes on showing its last picture meanwhile, where it was: left without one,
+		/// it shows an hourglass or a black room (DESIGN §17.54). The game's clock stands still for it. False: no headset is on; nothing was done.</summary>
+		internal static bool Meanwhile(Action work)
+		{
+			MeanwhileFrames = 0;
+			MeanwhileTook = 0.0;
+			if (session == null || !session.IsRunning || !shown || pausedOff) return false;
+			System.Runtime.ExceptionServices.ExceptionDispatchInfo error = null;
+			System.Threading.Thread beside = new System.Threading.Thread(() =>
+			{
+				try
+				{
+					work();
+				}
+				catch (Exception e)
+				{
+					error = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e);
+				}
+			}) { IsBackground = true, Name = "VR: beside the game" };
+			long start = Ticks;
+			int frames = 0;
+			beside.Start();
+			while (!beside.Join(0))
+			{
+				if (session.ShowAgain()) frames++;
+				else beside.Join(10);
+			}
+			double ms = MsSince(start);
+			MeanwhileFrames = frames;
+			MeanwhileTook = ms / 1000.0;
+			if (ms > 100.0) Log(string.Format(CultureInfo.InvariantCulture, "VR: something took {0:0} ms beside the game; the headset had {1} frames meanwhile.", ms, frames));
+			OpenBveApi.CPreciseTimer.GetElapsedTime();
+			frameStart = 0; // (not a slow frame)
+			VrStress.Stood(ms / 1000.0);
+			error?.Throw();
+			return true;
+		}
+
+		/// <summary>For the stress test: how long the last one took (s), and the headset's frames in it.</summary>
+		internal static double MeanwhileTook;
+		internal static int MeanwhileFrames;
 
 		private static int skyJumps = -1, skyFrames;
 
@@ -489,6 +581,13 @@ namespace OpenBve.Graphics
 				HeadInWorld(out Vector3 keyHead, out Vector3 keyRight, out Vector3 keyBack);
 				VrKey.Update(session.Input, gripToWorld, keyHead, keyRight, keyBack, headUp, PlayerScale, realTimeElapsed);
 			}
+			// the front sign's knob, the roll signs' key (DESIGN §17.53) and the crew's radio, on the belt or in a hand (DESIGN
+			// §17.51); after the door key: one squeeze takes one thing
+			HeadInWorld(out Vector3 beltHead, out Vector3 beltRight, out Vector3 beltBack);
+			VrFrontSign.Update(session.Input, gripToWorld, PlayerScale, realTimeElapsed);
+			VrRollsign.Update(session.Input, gripToWorld, beltHead, beltRight, beltBack, headUp, PlayerScale, realTimeElapsed);
+			VrRadio.Update(session.Input, gripToWorld, beltHead, beltRight, beltBack, headUp, PlayerScale, realTimeElapsed);
+			VrPhoto.Update(session.Input, gripToWorld, beltHead, beltRight, beltBack, headUp, PlayerScale, realTimeElapsed); // the camera on your chest (DESIGN §17.56)
 			VrHands.Shift(0, VrCabButtons.HandStop[0] + VrRouteButtons.HandStop[0]);
 			VrHands.Shift(1, VrCabButtons.HandStop[1] + VrRouteButtons.HandStop[1]);
 			HandleControllerCamera(realTimeElapsed);
@@ -557,9 +656,11 @@ namespace OpenBve.Graphics
 			VrNotice.Update(realTimeElapsed);
 			renderer.VrNoticeText = VrNotice.Text;
 
-			// The desktop window only needs a picture now and then; refreshing it every frame costs headset time.
+			// The desktop window only needs a picture now and then; refreshing it every frame costs headset time. (The steady one,
+			// for videos, every other frame at least: DESIGN §17.56.)
 			mirrorCounter++;
-			bool mirrorThisFrame = MirrorEvery > 0 && mirrorCounter % MirrorEvery == 0;
+			bool steady = VrSteady.Enabled && MirrorEvery > 0;
+			bool mirrorThisFrame = MirrorEvery > 0 && mirrorCounter % (steady ? Math.Min(MirrorEvery, 2) : MirrorEvery) == 0 && WindowTakes;
 			overlayTime += realTimeElapsed;
 
 			int drawCalls = 0;
@@ -589,8 +690,10 @@ namespace OpenBve.Graphics
 			renderer.VrOneSpace = oneSpace;
 			try
 			{
-				// the platform CCTV monitors (OPTO, DESIGN §17.28): one camera's picture now and then, before the eyes
+				// the camera in your hand (DESIGN §17.56) and the platform CCTV monitors (OPTO, DESIGN §17.28): one picture now and
+				// then, before the eyes
 				HeadInWorld(out Vector3 monitorHead, out _, out Vector3 monitorBack);
+				VrPhoto.Draw(renderer, monitorHead, -monitorBack, realTimeElapsed);
 				VrPlatformMonitor.Update(renderer, monitorHead, -monitorBack, realTimeElapsed);
 				for (int eye = 0; eye < 2; eye++)
 				{
@@ -611,6 +714,11 @@ namespace OpenBve.Graphics
 					renderer.VrEyeActive = true;
 					renderer.VrReuseFaceLists = eye == 1;
 					PlaceEye(eye, camera, headPosition, headDirection, headUp, headSide);
+					if (steady && eye == 0)
+					{
+						VrSteady.Follow(camera.AbsoluteDirection, camera.AbsoluteUp, camera.AbsoluteSide, renderer.VrTanLeft, renderer.VrTanRight, renderer.VrTanUp, renderer.VrTanDown,
+							-monitorBack, headSide, headUp, headDirection, windowWidth / (double)windowHeight, realTimeElapsed);
+					}
 					// Time moves on once per frame, not once per eye (particles, background fades).
 					renderer.RenderScene(eye == 0 ? timeElapsed : 0.0, eye == 0 ? realTimeElapsed : 0.0);
 					drawCalls += renderer.OpaqueDrawCalls + renderer.AlphaDrawCalls;
@@ -629,7 +737,8 @@ namespace OpenBve.Graphics
 					}
 					renderer.VrEyeActive = false;
 					FrameBufferObject.DefaultFramebuffer = 0;
-					session.ReleaseEye(eye, eye == 0 && mirror && mirrorThisFrame ? windowWidth : 0, windowHeight);
+					int copy = steady && eye == 0 && mirrorThisFrame ? VrSteady.Copy(session.EyeWidth(eye), session.EyeHeight(eye)) : 0;
+					session.ReleaseEye(eye, eye == 0 && mirror && mirrorThisFrame && copy == 0 ? windowWidth : 0, windowHeight, copy);
 					frameParts[eye == 0 ? PartEye0 : PartEye1] = MsSince(eyeStart);
 				}
 			}
@@ -668,7 +777,8 @@ namespace OpenBve.Graphics
 				// The HUD's message timers get all the time since the last mirror frame.
 				renderer.RenderDesktopOverlays(overlayTime);
 				overlayTime = 0.0;
-				renderer.GameWindow.SwapBuffers();
+				if (steady && drawn) VrSteady.Draw(0, windowWidth, windowHeight); // (over the HUD: a clean picture)
+				ShowWindow(renderer.GameWindow);
 			}
 			frameParts[PartMirror] = MsSince(mirrorStart);
 
@@ -897,6 +1007,8 @@ namespace OpenBve.Graphics
 		/// <summary>True while the headset draws the game: the sounds are heard from the head as it is turned now, not as
 		/// the driver's eye point looks (DESIGN §17.44).</summary>
 		internal static bool Heard;
+		/// <summary>The view is from in a car (the cab, or the seats behind it), not from outside.</summary>
+		internal static bool InCar => CabView();
 		internal static Vector3 EarAt;
 		internal static OpenBveApi.Math.Orientation3 EarsTurned;
 
@@ -1138,13 +1250,16 @@ namespace OpenBve.Graphics
 		internal static bool DrawOnce = true;
 		internal const double DetailEnd = 6.0;
 
+		/// <summary>Your head is outside the car (leaning out of a window).</summary>
+		internal static bool HeadOut;
+
 		internal static void NearCars(bool oneSpace, Vector3 head)
 		{
 			global::TrainManager.Trains.TrainBase train = TrainManager.PlayerTrain;
 			if (!oneSpace || train?.Cars == null || train.CameraCar < 0 || train.CameraCar >= train.Cars.Length)
 			{
 				global::TrainManager.Car.CarBase.VrNearCar = -1;
-				global::TrainManager.Car.CarBase.VrHeadOut = false;
+				global::TrainManager.Car.CarBase.VrHeadOut = HeadOut = false;
 				return;
 			}
 			// the car your head is in, not the camera's car: seated, the stick moves the view with no walls and the camera's
@@ -1153,7 +1268,9 @@ namespace OpenBve.Graphics
 			global::TrainManager.Car.CarBase car = train.Cars[near];
 			Vector3 local = VrWalk.ToCar(car, head);
 			double half = 0.5 * (car.Width > 0.5 ? car.Width : 2.7);
-			bool headOut = Math.Abs(local.X) > half - 0.05;
+			bool headOut = HeadOut = Math.Abs(local.X) > half - 0.05;
+			// (the camera held out of a window sees what a head there would: the whole train, DESIGN §17.56)
+			headOut |= VrPhoto.Holder >= 0 && Math.Abs(VrWalk.ToCar(car, VrPhoto.LensAt).X) > half - 0.05;
 			bool trucks = VrWalk.HasTrucks(train); // each car is three: a truck, the body, another truck
 			global::TrainManager.Car.CarBase.VrNearCar = near;
 			global::TrainManager.Car.CarBase.VrHeadOut = headOut;
@@ -1479,6 +1596,12 @@ namespace OpenBve.Graphics
 				if (slowNotLogged > 0)
 				{
 					Log("VR: " + slowNotLogged + " more slow frames in those 10 s (not listed).");
+				}
+				if (windowWaits > 0)
+				{
+					Log(string.Format(CultureInfo.InvariantCulture, "VR: the desktop window made the game wait {0} time(s), {1:0} ms in all; it gets fewer pictures while it does.", windowWaits, windowHeld));
+					windowWaits = 0;
+					windowHeld = 0.0;
 				}
 				slowLogged = 0;
 				slowNotLogged = 0;

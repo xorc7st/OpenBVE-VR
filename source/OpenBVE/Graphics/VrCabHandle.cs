@@ -24,6 +24,7 @@ using OpenBveApi.Math;
 using OpenBveApi.Objects;
 using OpenBveVr;
 using TrainManager.Handles;
+using TrainManager.Car;
 using TrainManager.Trains;
 using Vector3 = OpenBveApi.Math.Vector3;
 
@@ -230,6 +231,8 @@ namespace OpenBve.Graphics
 			if (pressed && !VrGrip.Busy(h))
 			{
 				CabHandle best = Nearest(p, pinch, playerScale, out string miss);
+				// (the radio, left beside it, may be nearer; a reverser is measured from the fingertips)
+				if (best != null && VrRadio.Nearer(h, p, hx, playerScale, best.Role == Role.Reverser ? KeyDistance(best, pinch) : (p - ModelToWorld(CurrentMatrix(best), best.GripLocal)).Norm())) best = null;
 				if (best != null)
 				{
 					int other = best.Holder;
@@ -1346,6 +1349,73 @@ namespace OpenBve.Graphics
 				VrRenderer.TestView(0.0, 0.0, 0.0, 0.0, scaleWas);
 			}
 			return fastest;
+		}
+
+		/// <summary>The radio stands 9 cm beside a handle: a made-up hand that closes on the handle takes that, and one that closes on
+		/// the radio leaves the handle alone, though it's within its reach.</summary>
+		internal static bool RadioBeside(out string how)
+		{
+			TrainBase train = TrainManager.PlayerTrain;
+			LetGoAll();
+			Scan(train);
+			CabHandle c = handles.Find(x => x.Role == Role.Combined) ?? handles.Find(x => x.Role == Role.Power) ?? handles.Find(x => x.Role == Role.Brake);
+			how = "no handle here";
+			if (c == null) return true;
+			CarBase car = train.Cars[train.DriverCar];
+			VrInput input = VrInput.MadeUp();
+			VrHandState hand = default(VrHandState);
+			double scaleWas = VrRenderer.PlayerScale;
+			long time = 3000000000;
+			int start = CurrentPosition(train, c);
+			void Frames(int n, float grip)
+			{
+				hand.Grip = grip;
+				for (int i = 0; i < n; i++)
+				{
+					time += 14000000;
+					input.Take(0, default(VrHandState), time);
+					input.Take(1, hand, time);
+					Update(input, VrRenderer.TestView(0.1, 0.0, 0.2, 0.3, 1.0), 1.0, true, 0.014);
+				}
+			}
+			bool Takes(Vector3 p, Vector3 x, Vector3 y, Vector3 z)
+			{
+				VrRenderer.TestView(0.1, 0.0, 0.2, 0.3, 1.0);
+				VrStress.Into(ref hand, p, x, y, z);
+				Frames(3, 0f);
+				Frames(3, 1f);
+				bool took = holding[1] == c;
+				Frames(20, 0f);
+				return took;
+			}
+			try
+			{
+				ForgetHands();
+				Vector3 grip = ModelToWorld(CurrentMatrix(c), c.GripLocal), at = VrWalk.ToCar(car, grip) - new Vector3(0.09, 0.0, 0.0), o = VrWalk.FromCar(car, at);
+				VrRadio.PutAt(train.DriverCar, at);
+				HoldAt(handles.IndexOf(c), 1, 1.0, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z, out _, out _);
+				bool handle = Takes(p, x, y, z);
+				Vector3 side = VrWalk.FromCar(car, at + new Vector3(1.0, 0.0, 0.0)) - o, up = VrWalk.FromCar(car, at + new Vector3(0.0, 1.0, 0.0)) - o;
+				VrRadio.GripFor(1, o, side, up, Vector3.Cross(side, up), 1.0, out p, out x, out y, out z);
+				double far = (p - grip).Norm();
+				bool wrong = Takes(p, x, y, z);
+				VrRadio.PutCar = -1;
+				bool alone = Takes(p, x, y, z);
+				how = string.Format(CultureInfo.InvariantCulture, "the {0}: {1} on it, {2} on the radio, {3:0} mm from the handle's grip; {4} there without the radio", c.Name,
+					handle ? "taken" : "not taken", wrong ? "taken too" : "left alone", far * 1000.0, alone ? "taken" : "not taken either");
+				return handle && !wrong;
+			}
+			finally
+			{
+				VrRadio.PutCar = -1;
+				LetGoAll();
+				ForgetHands();
+				VrHands.ClearLock(0);
+				VrHands.ClearLock(1);
+				Array.Clear(gripWasDown, 0, 2);
+				Apply(train, c, start);
+				VrRenderer.TestView(0.0, 0.0, 0.0, 0.0, scaleWas);
+			}
 		}
 
 		/// <summary>A made-up hand has the handle at full power (`letGo` false: only `without` is done meanwhile, as when the

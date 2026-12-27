@@ -72,7 +72,7 @@ namespace OpenBve.Graphics
 		private static readonly Rectangle SettingsButton = new Rectangle(1400, 660, 360, 80);
 		// the settings page: a row per setting, with a step down and a step up
 		// two columns
-		private const int SetTop = 116, SetRow = 94, SetRows = 8, SetWide = 850;
+		private const int SetTop = 106, SetRow = 77, SetRows = 10, SetWide = 850;
 		private static readonly Rectangle DoneButton = new Rectangle(1400, 880, 360, 90);
 		// the pause page
 		private static readonly Rectangle ResumeButton = new Rectangle(550, 250, 700, 130);
@@ -198,7 +198,7 @@ namespace OpenBve.Graphics
 				{
 					quit = true;
 				}
-				session.EndFrame(Draw(window, ++frame % 3 == 0, -1.0));
+				session.EndFrame(Draw(window, ++frame % 3 == 0 && VrRenderer.WindowTakes, -1.0));
 				if (start || quit) break;
 			}
 			if (!start)
@@ -711,18 +711,16 @@ namespace OpenBve.Graphics
 		{
 			trains.Clear();
 			if (string.IsNullOrEmpty(trainFolder) || !Directory.Exists(trainFolder)) return;
-			string kits = Path.Combine(Program.FileSystem.DataFolder, "VrKit");
 			foreach (string dir in Listed(Directory.GetDirectories, trainFolder))
 			{
 				if (!File.Exists(Path.Combine(dir, "train.dat")) && !File.Exists(Path.Combine(dir, "train.xml"))) continue;
 				string name = Path.GetFileName(dir);
-				string kit = Path.Combine(Path.Combine(kits, name), "vr.xml");
-				bool hasKit = File.Exists(kit) || File.Exists(Path.Combine(dir, "vr.xml"));
+				string xml = VrCabKit.Find(dir);
+				bool hasKit = xml != null;
 				bool hasConductor = false;
 				try
 				{
-					string xml = File.Exists(kit) ? kit : Path.Combine(dir, "vr.xml");
-					hasConductor = File.Exists(xml) && File.ReadAllText(xml).Contains("<Conductor");
+					hasConductor = hasKit && File.ReadAllText(xml).Contains("<Conductor");
 				}
 				catch
 				{
@@ -967,6 +965,8 @@ namespace OpenBve.Graphics
 		private static Rectangle DownArrow(Rectangle list) => new Rectangle(list.Right + 6, list.Bottom - 60, 38, 60);
 		private static Rectangle SettingRow(int i) => new Rectangle(SetLeft(i), SetTop + i % SetRows * SetRow, SetWide, SetRow - 10);
 		private static int SetLeft(int i) => i < SetRows ? 40 : W - 40 - SetWide;
+		/// <summary>Self-test: each setting has a place of its own on the page (two columns of SetRows).</summary>
+		internal static bool SettingsFit => VrSettings.All.Count <= 2 * SetRows && SettingRow(SetRows - 1).Bottom < DoneButton.Top;
 		private static Rectangle LessButton(int i) => new Rectangle(SetLeft(i) + 390, SetTop + i % SetRows * SetRow + 9, 90, SetRow - 28);
 		private static Rectangle ValueBox(int i) => new Rectangle(SetLeft(i) + 488, SetTop + i % SetRows * SetRow + 9, 256, SetRow - 28);
 		private static Rectangle MoreButton(int i) => new Rectangle(SetLeft(i) + 752, SetTop + i % SetRows * SetRow + 9, 90, SetRow - 28);
@@ -1269,8 +1269,8 @@ namespace OpenBve.Graphics
 				VrSettings.Setting st = VrSettings.All[i];
 				Rectangle r = SettingRow(i);
 				Fill(g, r, i % SetRows % 2 == 0 ? Panel : Color.FromArgb(255, 30, 35, 46), 10);
-				g.DrawString(st.Name, head, Brush(Text), r.Left + 20, r.Top + 12);
-				g.DrawString(st.Note, small, Brush(Dim), r.Left + 20, r.Top + 50);
+				g.DrawString(st.Name, head, Brush(Text), r.Left + 20, r.Top + 3);
+				g.DrawString(st.Note, small, Brush(Dim), r.Left + 20, r.Top + 38);
 				Rectangle less = LessButton(i), more = MoreButton(i), value = ValueBox(i);
 				Fill(g, less, Line, 10);
 				Fill(g, more, Line, 10);
@@ -1486,7 +1486,7 @@ namespace OpenBve.Graphics
 				if (oldCull) GL.Enable(EnableCap.CullFace); else GL.Disable(EnableCap.CullFace);
 				GL.Viewport(0, 0, window.Width, window.Height);
 			}
-			if (mirror) window.SwapBuffers();
+			if (mirror) VrRenderer.ShowWindow(window);
 			return drawn;
 		}
 

@@ -128,7 +128,7 @@ public static unsafe class PretendXr
 	private static int state;
 	private static bool running, exitAfterEnd, attached;
 	private static bool notWorn; // the next sessions start with the headset off (event 13), until it's put on (event 1)
-	private static long waits, begins, ends, framesDrawn, framesEmpty, lateFrames, haptics;
+	private static long waits, begins, ends, framesDrawn, framesAgain, framesEmpty, lateFrames, haptics;
 	private static bool frameOpen;
 	private static double nextFrame;
 	private static IntPtr d3dDevice;
@@ -278,8 +278,8 @@ public static unsafe class PretendXr
 
 	private static void Summary()
 	{
-		Log(string.Format(Inv, "frames: {0} waited for, {1} begun, {2} ended ({3} with a picture, {4} without), {5} late; {6} buzzes; rules broken {7}.",
-			waits, begins, ends, framesDrawn, framesEmpty, lateFrames, haptics, ruleBreaks));
+		Log(string.Format(Inv, "frames: {0} waited for, {1} begun, {2} ended ({3} with a picture, {8} of them with the one before, {4} without), {5} late; {6} buzzes; rules broken {7}.",
+			waits, begins, ends, framesDrawn, framesEmpty, lateFrames, haptics, ruleBreaks, framesAgain));
 		foreach (KeyValuePair<string, int> k in broken) Log("  " + k.Value + "x " + k.Key);
 	}
 
@@ -689,10 +689,12 @@ public static unsafe class PretendXr
 			if (t == null) return HandleInvalid;
 			eyes[i] = t;
 			if (t.Held >= 0) return Broken("a frame was sent with an eye's picture not handed back", CallOrder);
-			if (t.Released != begins) Broken("a frame was sent with an eye's old picture", 0);
 			int* rect = (int*)(view + 72);
 			if (rect[2] != width || rect[3] != height) return Broken("an eye with a bad rectangle", RectInvalid);
 		}
+		// (both eyes' last pictures once more, while the game is busy with something else, are right: an eye's alone isn't)
+		if (eyes[0].Released == eyes[1].Released && eyes[0].Released >= 0 && eyes[0].Released < begins) framesAgain++;
+		else if (eyes[0].Released != begins || eyes[1].Released != begins) Broken("a frame was sent with an eye's old picture", 0);
 		framesDrawn++;
 		Shoot(eyes);
 		return Ok;

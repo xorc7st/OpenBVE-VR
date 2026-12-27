@@ -13,8 +13,9 @@
 //     user's 3rd headset test, 2026-12-14, had the train wait for ever). Until then, the AI keeps the brakes on
 //     (HoldsTrain). The BUZZER, like the whole panel, works only with the key turned;
 //   - holding the left stick click takes you back to your post.
-// The T/O is the AI here. For OBND multiplayer (step 16) the T/O can be another player: set LocalOperator false, send
-// SignalSent's signals to them, and call OperatorBuzz with theirs. The AI's hold is then not used: the T/O decides when to go.
+// The T/O is the AI here. In OBND's own multiplayer, once OBND takes this in (step 16), the T/O can be another player: set
+// LocalOperator false, send SignalSent's signals to them, and call OperatorBuzz with theirs. The AI's hold is then not used:
+// the T/O decides when to go. That is for OBND's program alone: no multiplayer is to be made here (DESIGN §17.50).
 using System;
 using System.Globalization;
 using System.IO;
@@ -70,7 +71,7 @@ namespace OpenBve.Graphics
 
 		/// <summary>The ready-to-go signal: the conductor gives this many buzzes (any length), the T/O answers with as many short ones.</summary>
 		internal static int SignalCount = 2;
-		/// <summary>The T/O is the AI on this computer (false: a remote player, OBND multiplayer).</summary>
+		/// <summary>The T/O is the AI (false: only for OBND's own multiplayer, see the top of this file).</summary>
 		internal static bool LocalOperator = true;
 		/// <summary>The conductor gave a signal: how many buzzes, and whether every one was long (for a remote T/O).</summary>
 		internal static event Action<int, bool> SignalSent;
@@ -303,7 +304,7 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: conductor buzzer sound " + path + " not found.");
 				return null;
 			}
-			return Program.Sounds.RegisterBuffer(path, 10.0);
+			return Program.Sounds.RegisterNow(path, 10.0);
 		}
 
 		/// <summary>Which panel the conductor gets a copy of is this vr.xml button or lamp (lifted from `from` at `at`) on? -1 none.</summary>
@@ -577,7 +578,7 @@ namespace OpenBve.Graphics
 		/// <summary>That buzzer's sound while the button is held in (self-test).</summary>
 		internal static SoundSource CabSound => cabSound;
 
-		/// <summary>The T/O buzzes the conductor `count` short buzzes: the AI's answer, or a remote T/O's (OBND multiplayer).</summary>
+		/// <summary>The T/O buzzes the conductor `count` short buzzes: the AI's answer, or a T/O's in OBND's own multiplayer.</summary>
 		internal static void OperatorBuzz(int count)
 		{
 			if (!Active) return;

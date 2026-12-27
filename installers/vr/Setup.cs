@@ -30,6 +30,7 @@ using System.Runtime.InteropServices;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.IO.Compression;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -975,8 +976,21 @@ namespace OpenBveVrSetup
 			string kit = Path.Combine(installFolder, @"Data\VrKit\" + R142), to = Path.Combine(kit, "LeftDoorPanel.png");
 			try
 			{
-				string mdc = Path.Combine(trains, R142 + @"\3D  cab\MDC.png");
-				if (!Directory.Exists(kit) || !File.Exists(mdc)) return "";
+				const string picture = @"3D  cab\MDC.png";
+				string mdc = Path.Combine(Path.Combine(trains, R142), picture);
+				if (!Directory.Exists(kit) || !Directory.Exists(trains)) return "";
+				if (!File.Exists(mdc))
+				{
+					// an R142 in a folder of another name
+					mdc = null;
+					foreach (string d in Directory.GetDirectories(trains))
+					{
+						if (!File.Exists(Path.Combine(d, picture)) || KitFor(d, Path.GetDirectoryName(kit)) != Path.Combine(kit, "vr.xml")) continue;
+						mdc = Path.Combine(d, picture);
+						break;
+					}
+					if (mdc == null) return "";
+				}
 				if (File.Exists(to)) File.SetAttributes(to, FileAttributes.Normal);
 				File.Copy(mdc, to, true);
 				File.SetAttributes(to, FileAttributes.Normal); // a read-only one couldn't be replaced next time
@@ -1023,6 +1037,74 @@ namespace OpenBveVrSetup
 			lines.Add(key + "=" + value);
 		}
 
+		private static readonly Dictionary<string, string> shapes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>The kit (vr.xml) for a train's folder: its own, or the one named after the folder, or the one made for the
+		/// same cab, which the kit's Cab lines tell; null: none. The game has the same rule (VrCabKit.Find, VrCabShape;
+		/// DESIGN §17.49).</summary>
+		internal static string KitFor(string train, string kits)
+		{
+			string own = Path.Combine(train, "vr.xml"), named = Path.Combine(Path.Combine(kits, Path.GetFileName(train)), "vr.xml");
+			if (File.Exists(own)) return own;
+			if (File.Exists(named)) return named;
+			if (!Directory.Exists(kits)) return null;
+			foreach (string kit in Directory.GetDirectories(kits))
+			{
+				string xml = Path.Combine(kit, "vr.xml");
+				try
+				{
+					if (!File.Exists(xml)) continue;
+					XmlDocument d = new XmlDocument();
+					d.Load(xml);
+					XmlNodeList parts = d.SelectNodes("/VrCab/Cab");
+					bool same = parts.Count > 0;
+					foreach (XmlElement p in parts)
+					{
+						same = HasPart(Path.Combine(train, p.GetAttribute("part")), p.GetAttribute("shape"));
+						if (!same) break;
+					}
+					if (same) return xml;
+				}
+				catch (Exception)
+				{
+					// a kit or a train that can't be read: not this one
+				}
+			}
+			return null;
+		}
+
+		/// <summary>The train has that part: the file itself, or, if there's none of that name, one beside it.</summary>
+		private static bool HasPart(string file, string shape)
+		{
+			if (File.Exists(file)) return Shape(file) == shape;
+			string folder = Path.GetDirectoryName(file);
+			if (!Directory.Exists(folder)) return false;
+			foreach (string f in Directory.GetFiles(folder, "*" + Path.GetExtension(file))) if (Shape(f) == shape) return true;
+			return false;
+		}
+
+		/// <summary>What a model file's lines come to without the pictures it loads, comments and the spaces round them.</summary>
+		internal static string Shape(string file)
+		{
+			FileInfo info = new FileInfo(file);
+			string key = info.FullName + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks, shape;
+			if (shapes.TryGetValue(key, out shape)) return shape;
+			Encoding bytes = Encoding.GetEncoding(28591);
+			StringBuilder lines = new StringBuilder();
+			foreach (string raw in bytes.GetString(File.ReadAllBytes(file)).Split('\n'))
+			{
+				string line = raw.Trim(' ', '\t', '\r');
+				if (line.Length == 0 || line[0] == ';' || line.StartsWith("load", StringComparison.OrdinalIgnoreCase)) continue;
+				lines.Append(line).Append('\n');
+			}
+			using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+			{
+				shape = BitConverter.ToString(sha.ComputeHash(bytes.GetBytes(lines.ToString()))).Replace("-", "").Substring(0, 32).ToLowerInvariant();
+			}
+			shapes[key] = shape;
+			return shape;
+		}
+
 		/// <summary>The trains in a folder, and how much of each works in VR.</summary>
 		internal static List<string[]> Trains(string trainFolder, string installOrPayload)
 		{
@@ -1036,8 +1118,7 @@ namespace OpenBveVrSetup
 			{
 				string name = Path.GetFileName(d);
 				if (!File.Exists(Path.Combine(d, "train.dat")) && !File.Exists(Path.Combine(d, "train.xml"))) continue;
-				string own = Path.Combine(d, "vr.xml"), kit = Path.Combine(Path.Combine(kits, name), "vr.xml");
-				string xml = File.Exists(own) ? own : File.Exists(kit) ? kit : null;
+				string xml = KitFor(d, kits);
 				string what;
 				if (xml == null)
 				{
@@ -2393,6 +2474,22 @@ namespace OpenBveVrSetup
 				string first = Program.PanelPicture(inst, trains), again = Program.PanelPicture(inst, trains);
 				File.SetAttributes(mdc, FileAttributes.Normal);
 				Check(first.Contains("was copied") && again.Contains("was copied"), "a read-only panel picture is copied, twice");
+				// a train known by its cab: another folder name, other pictures, another car's number on the desk
+				string kits = Path.Combine(inst, @"Data\VrKit"), r142 = Path.Combine(Path.Combine(kits, Program.R142), "vr.xml"), model = "[MeshBuilder]\r\nVertex 1,2,3\r\n[Texture]\r\nLoad ", yard = Path.Combine(trains, "R142 [Any Yard]");
+				Put(Path.Combine(yard, "train.dat"), "x");
+				Put(Path.Combine(yard, @"3D  cab\CabMain.b3d"), model + "wall.png\r\n");
+				Put(Path.Combine(yard, @"3D  cab\239 St.b3d"), "; the desk\n" + model.Replace("3\r", "4\r") + "6311.PNG");
+				Put(Path.Combine(yard, @"3D  cab\MDC.png"), "the yard's picture");
+				Put(Path.Combine(root, "main.b3d"), model + "Wall 2.PNG");
+				Put(Path.Combine(root, "desk.b3d"), model.Replace("3\r", "4\r") + "6841.PNG\r\n");
+				string none = Program.KitFor(yard, kits); // (that kit has no Cab lines yet)
+				Put(r142, "<VrCab version=\"1\">\r\n  <Cab part=\"3D  cab/CabMain.b3d\" shape=\"" + Program.Shape(Path.Combine(root, "main.b3d")) + "\" />\r\n  <Cab part=\"3D  cab/Jerome.b3d\" shape=\"" + Program.Shape(Path.Combine(root, "desk.b3d")) + "\" />\r\n  <Conductor car=\"4\" />\r\n</VrCab>");
+				List<string[]> known = Program.Trains(trains, inst);
+				Check(none == null && Program.KitFor(yard, kits) == r142 && known.Count == 1 && known[0][0] == "R142 [Any Yard]" && known[0][1].Contains("driver + conductor") && known[0][2] == "1", "a train in a folder of another name is known by its cab");
+				File.Delete(mdc);
+				Check(Program.PanelPicture(inst, trains).Contains("was copied") && Text(Path.Combine(Path.GetDirectoryName(r142), "LeftDoorPanel.png")) == "the yard's picture", "and its panel picture is copied");
+				Put(Path.Combine(yard, @"3D  cab\CabMain.b3d"), model.Replace("1,2", "1,5") + "wall.png\r\n");
+				Check(Program.KitFor(yard, kits) == null && Program.PanelPicture(inst, trains) == "" && Program.Trains(trains, inst)[0][2] == "0", "but another cab isn't taken for it");
 				// the player's own things in the same folder
 				Check(!Program.HoldsOtherFiles(inst) && !Program.HoldsOtherFiles(Path.Combine(root, "not there")) && Program.HoldsOtherFiles(trains), "Setup copies only into a new folder or its own");
 				string moved = Path.Combine(root, "Downloads");

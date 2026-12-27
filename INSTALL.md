@@ -37,7 +37,7 @@ download doesn't.
   loads), on top of Windows, the headset's software and whatever else is open. When there isn't enough, the game goes back to
   its start menu and says so: close other programs, or pick another train.
 - **If it stutters** (≡, then Settings): turn the headset's resolution down first (in its own app), then *Anti-aliasing*
-  to 2x, then *Far scenery*; leave *Platform monitors* off on a PC with few processor cores.
+  to 2x, then *Scenery distance*; on a PC with few processor cores leave *OPTO cameras* off.
 - **A PC-VR headset with OpenXR**, and its controllers (hand tracking isn't supported yet). It is made and tested on a
   **Meta Quest 2** over **Quest Link**. It talks only standard OpenXR, so the other major headsets should work too;
   these haven't been tested yet:
@@ -58,11 +58,12 @@ download doesn't.
   **.NET desktop build tools** workload and the **.NET Framework 4.8 targeting pack**.
 - **Git**, to download the source.
 - **OpenBVE trains and routes.** None are included: they belong to their authors. The VR kits are made for these
-  NYC Subway trains, and a kit is picked by the train's **exact folder name**:
+  NYC Subway trains. The game knows them by their folder's name, or else by their cab, so the same train in a folder of
+  another name works too:
 
   | Train folder | Cab type | Driving |
   |---|---|---|
-  | `R142 Route System Update v1.0.1` | NTT | one handle, turning reverser, TOD touch screen |
+  | `R142 Route System Update v1.0.1`, `R142 [Unionport Yard]` | NTT | one handle, turning reverser, TOD touch screen |
   | `R142A (Pre-2020)` | NTT | one handle, turning reverser, TOD touch screen |
   | `2025 Kawasaki R142A by Apex` | NTT | one handle, turning reverser, TOD touch screen |
   | `Kawasaki R211A 2025` | NTT | one handle, turning reverser, TOD touch screen |
@@ -70,7 +71,8 @@ download doesn't.
   | `1994 - 2001  R62a [Lenox Set]` | SMEE | two handles, reverser key |
 
   All of them have working cab buttons, a door panel for each side with its key, a PA (and a crew intercom, but for the
-  R32s), windows that open, and a conductor's cab (conductor mode, or driving with an AI conductor).
+  R32s), windows that open, and a conductor's cab (conductor mode, or driving with an AI conductor). On the SMEE trains you
+  wind the roll signs by hand; the NTT trains' signs show the program you set on the TOD.
 
   Any other train with a **3D cab** loads in VR too: you can look around, walk the train, and usually drive it by hand
   (the game finds the levers that move with the power, the brake and the reverser). Its buttons, door panel and TOD
@@ -185,6 +187,11 @@ Settings page. Vive wands have no X either: open the left doors on the cab's doo
 | **Grip** near a handle | take hold of it; push and pull to drive (NTT: forward = power, back = brake) |
 | **Index finger off the trigger** | point; push buttons and touch the TOD with your fingertip |
 | **Grip** at your hip | take the door key; turn it in a door panel's keyhole (OFF / ON / CREW) |
+| **Grip** at your other hip | take the radio (once you've turned it on in Settings), with either hand; you see its screen when you look at your palm. The **trigger** is its talk button |
+| **Let go of the radio** near something in the cab | it stays there: standing on the table or a window ledge, or with its back against a panel, a wall or the glass. Anywhere else it goes back on your belt |
+| **Grip** at the front of your belt (R32s, R62a; standing) | take the roll signs' key: put its end in a sign box by a window and wind |
+| **Grip** the knob on the sign dial (R32s, by the right door panel) and turn your wrist | set the front sign |
+| **Grip** at your chest | take the camera (once you've turned it on in Settings). The **trigger** takes a photo |
 | **Grip** with your fingertips on the reverser key (SMEE: R32, R62a) | pinch it; swing it to forward / neutral / reverse (or, holding the master controller, flick that hand's stick forward or back) |
 | **Index trigger** with your fingertips on the reverser arrow (R142, R142As, R211A) | pinch it; twist your wrist, or slide your hand round, to forward / neutral / reverse; let go and it stays |
 | **Hold a PA or PTT button in** with your fingertip | talk to the passengers: your voice comes out of every car's speakers while it's in (IC / ICS: only the crew's cabs) |
@@ -200,8 +207,12 @@ Settings page. Vive wands have no X either: open the left doors on the cab's doo
 | **≡ menu button** (left controller), or the **Pause** key on the keyboard | pause: Resume, Settings, Back to the start menu (pick another train or route), Quit. The train is silent until you go on. Take the headset off for 3 seconds and the game pauses by itself |
 
 **Left-handed:** Settings → Sticks → *Right walks* swaps the two sticks: the right one walks, its click held sits and
-stands, and B held changes size and speed; the left one turns and raises. The door key starts on your left hip. Your hands
-work everything the same either way.
+stands, and B held changes size and speed; the left one turns and raises. The door key starts on your left hip and
+the radio on your right one; let go of one at the other hip and they change places. Your hands work everything the same
+either way.
+
+**Finding the key and the radio:** reach for your real hip. Your open hand feels a light tap when it's there, so you don't
+have to look: in some cabs (the R142s) the console hides them while you sit.
 
 **Conductor mode:** you start at the conductor's post in the middle of the train (car 5; car 6 on the R62a, car 3 on the
 R32 Phase II) with the key on your belt. Turn the key to ON in a door panel, and use OPEN / CLOSE. Each panel works the
@@ -231,6 +242,35 @@ picks another, or Off, and *PA volume* sets how loud you are. With open headset 
 headphones stop it. If Windows asks, or you hear nothing, allow desktop apps to use the microphone (Windows Settings →
 Privacy & security → Microphone).
 
+**The radio** is off until you turn it on: Settings → *Radio*. Then a crew's handheld radio is on your belt in every train
+with a 3D cab. Its talk button, red light, screen and sounds work, but nobody is on the air: it sends nothing, and your
+microphone stays off.
+
+**Put it down wherever you want it:** hold it there and let go. Upright over something flat (the table, the ledge under the
+window) it stands; with its back to the control panel, a wall or the window it holds there; flat, it lies on its back. A
+light tap says that it touches. It rides along, and you take it again by gripping it. To put it back on your belt, let go
+of it at your hip, or in the air. Left it at the other end of the train? Settings → *Radio* off and on brings it back.
+
+**Roll signs (R32s, R62a):** stand up and go to a sign box by a window in the passenger car. Take the key from the front of
+your belt, bring its end to the hole and wind: clockwise for the next reading, one click each. Every car's sign turns with
+it. There are three boxes: north, south and the route. The R62a's front sign is wound at the panel beside the end door,
+inside, on the side away from the cab; the R32s' has a knob on the sign dial in the cab, by the right door panel.
+
+**Programs (R142, R142As, R211A):** the R142As' and the R211A's signs show your route from the start, the R142's once you set
+a program. To set one, on the TOD: **DESTINATION**, **UP** or **DOWN** to the line, **ACCEPT**; then **UP** or **DOWN** to the
+route and **ACCEPT** again. PLEASE WAIT stays up for half a minute on the R142s (8 seconds on the R211A), and OPERATING SCREEN
+calls it off. The R142s know the lines 1 to 6, the R211A the lettered ones.
+
+**The camera** is off until you turn it on: Settings → *Camera*. Then it hangs on your chest. Grip it with either hand and it
+looks where your knuckles point; its screen shows what it sees. The trigger takes a photo, 1920 x 1080, and puts it in your
+Pictures, in the folder **OpenBVE VR**. Turn it on its side for an upright one. Let go of it and it's back on your chest.
+
+**Recording a video:** Settings → *Desktop picture* → *Steady* makes the desktop window's picture smooth and level, so that a
+recording of that window doesn't shake with your head. It costs next to nothing.
+
+**OPTO cameras:** alone on the train, you can't see its doors from the cab. Settings → *OPTO cameras* puts a pair of CCTV
+screens at every station, with live pictures of the platform along your train. They're off until you turn them on.
+
 **Driver + AI conductor:** you drive; the doors are the conductor's (the cab's door buttons, X and A do nothing, and
 there's no key on your belt). Stop within the platform's stop marker: the conductor opens the doors about 1.5 s later.
 At the departure time they play the "stand clear" announcement and close the doors, then give **two long buzzes** in
@@ -252,11 +292,15 @@ straight away. They live in `vr.cfg` in the settings folder:
 | `vignette` | dark edges while a stick moves or smoothly turns you: 0 off, 1 light, 2 strong | 0 |
 | `fastDrawing` | the faster drawing path: 0 off, or its texture size, 256 or 512 px (softer textures, about half the drawing calls; from the next start) | 0 |
 | `farScenery` | how far scenery is drawn, m (0 = OpenBVE's own distance) | 350 |
-| `platformMonitors` | OPTO platform CCTV monitors at stations (driver mode) | true |
+| `optoCameras` | OPTO: CCTV screens at stations with the platform cameras' pictures (driver mode) | false |
+| `radio` | the crew's radio on your belt | false |
+| `camera` | the camera on your chest; its photos go to your Pictures, in the folder `OpenBVE VR` | false |
 | `microphone` | the PA's microphone: `auto`, `off`, or (part of) a recording device's name | auto |
 | `paVolume` | how loud your voice is in the train's speakers, 0 to 2 | 1.0 |
+| `echo` | tunnels echo, and what's outside the car is louder with a window open | true |
 | `stats` | frame times shown in the headset | true |
 | `mirror` | the desktop window shows the left eye every Nth frame (0 = never) | 3 |
+| `steady` | the desktop window's picture is level and smooth, for videos (every other frame at least) | false |
 | `msaa` | anti-aliasing samples per eye: 0, 2, 4 or 8 (from the next start) | 4 |
 | `graphics` | how the picture reaches the headset's runtime: `auto` (OpenGL if it takes it, else Direct3D 11), `opengl` or `d3d11` | auto |
 
@@ -289,8 +333,9 @@ OpenBVE's own shadows (Options → Shadows) are drawn in the desktop game only, 
   game loads. To play without that, press Win+R and enter
   `"%LOCALAPPDATA%\Programs\OpenBVE VR\OpenBve.exe" /vr=1 /vrsqueeze=0` (or the folder you installed it in). It takes a lot
   more memory. If that puts it right, please open an issue and say which graphics card you have.
-- **A train's buttons don't work.** Its folder name must match a kit folder in `bin_release\Data\VrKit\` exactly,
-  spaces included.
+- **A train's buttons don't work.** Its cab has to be one of those in the table above. Another version of the train can have
+  a cab with other measurements, and the buttons are cut out of the cab to the millimetre. The log says
+  `no vr.xml for this train` then.
 - **"This train's cab is only a flat picture."** It has no 3D cab to work by hand: drive it with the keyboard.
 - **A train or route doesn't load.** The game goes back to the start menu and says what was wrong; the log has more.
 - **The R142's left door panel is grey.** Its picture comes from the R142's own files. With an installed copy: start it

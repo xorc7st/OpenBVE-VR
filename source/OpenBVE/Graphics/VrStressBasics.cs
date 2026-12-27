@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using LibRender2.Screens;
+using LibRender2.Trains;
 using OpenBveApi.Math;
 using TrainManager.Car;
 using TrainManager.Trains;
@@ -199,6 +200,61 @@ namespace OpenBve.Graphics
 				h.At = Rest(h);
 			}
 
+			// ---- something that takes seconds: the headset goes on meanwhile (DESIGN §17.54) ----
+			bool beside = VrRenderer.Meanwhile(() => System.Threading.Thread.Sleep(1000));
+			Is(beside && VrRenderer.MeanwhileFrames > 50, "while something takes a second the headset goes on showing you the cab ({0} pictures in {1:0.0} s).", VrRenderer.MeanwhileFrames, VrRenderer.MeanwhileTook);
+			yield return true;
+			// ---- Windows makes the game wait for the desktop window's picture: that window gets fewer, and the headset goes on (DESIGN §17.54) ----
+			if (VrRenderer.MirrorEvery > 0)
+			{
+				long pictures = frames;
+				int had = VrRenderer.WindowPictures;
+				VrRenderer.WindowHolds = 33;
+				foreach (bool _ in Wait(3.0)) yield return true;
+				VrRenderer.WindowHolds = 0;
+				double each = (frames - pictures) / 3.0;
+				had = VrRenderer.WindowPictures - had;
+				foreach (bool _ in Wait(1.0)) yield return true; // (it goes without for 0.8 s at most)
+				int again = VrRenderer.WindowPictures;
+				foreach (bool _ in Wait(1.0)) yield return true;
+				again = VrRenderer.WindowPictures - again;
+				Is(had > 2 && each > (VrSteady.Enabled ? 48.0 : 60.0), "a desktop window that holds the game up gets fewer pictures ({0} in 3 s) while the headset goes on ({1:0} a second).", had, each);
+				Is(again > 0.7 * 72.0 / VrRenderer.MirrorEvery, "and all of them again once it doesn't ({0} in a second).", again);
+			}
+			// a route set on the R142's display by a finger: its announcements are read in, for seconds
+			if (VrRouteSystem.PageNow(train) == 0 && !VrProgram.Pages && OnDisplay(train) != null && VrRouteSystem.Nearest(train, out int line, out int number))
+			{
+				Hand h = hands[1];
+				IEnumerable<bool> Tap(int button)
+				{
+					TouchElement z = OnDisplay(train)[button];
+					foreach (bool _ in Move(h, 0.15, () => TipOn(h, z, -0.05))) yield return true;
+					foreach (bool _ in Move(h, 0.08, () => TipOn(h, z, 0.0))) yield return true;
+					foreach (bool _ in Wait(0.05)) yield return true;
+					foreach (bool _ in Move(h, 0.12, () => TipOn(h, z, -0.05))) yield return true;
+					foreach (bool _ in Wait(0.35)) yield return true;
+				}
+				// (the buttons as its Panel.animated.xml has them: VrSelfTestPrograms)
+				foreach (bool _ in Tap(1)) yield return true;
+				for (int i = 0; i < line; i++) foreach (bool _ in Tap(1)) yield return true;
+				foreach (bool _ in Tap(0)) yield return true;
+				for (int i = 0; i < number; i++) foreach (bool _ in Tap(6)) yield return true;
+				int row = VrRouteSystem.Arrow(train);
+				Is(VrRouteSystem.PageNow(train) == 2 && VrRouteSystem.LineNow(train) == line && row == number, "a fingertip finds line {0}'s route {1} on the operator display (page {2}, line {3}, the arrow at {4}).", line, number, VrRouteSystem.PageNow(train), VrRouteSystem.LineNow(train), row);
+				foreach (bool _ in Tap(0)) yield return true;
+				Is(VrRouteSystem.Status(train) == "Loading" && VrRenderer.MeanwhileTook > 0.0 && VrRenderer.MeanwhileFrames > 40.0 * VrRenderer.MeanwhileTook, "accepted, it's read in ({0:0.0} s) while the headset goes on ({1} pictures).", VrRenderer.MeanwhileTook, VrRenderer.MeanwhileFrames);
+				VrRouteSystem.Hasten(train, 0.5);
+				foreach (bool _ in Wait(1.5)) yield return true;
+				Is(VrRouteSystem.PageNow(train) == 0 && VrRouteSystem.ProgramStops(train).Length > 0, "and then it's set ({0} stops, {1}).", VrRouteSystem.ProgramStops(train).Length, VrRouteSystem.Status(train));
+				// (its plugin writes two lines for each stop then, for 10 s)
+				long drawn = frames;
+				int notes = MessageManager.TextualMessages.Count, shown = VrRenderer.MessagesShown();
+				foreach (bool _ in Wait(3.0)) yield return true;
+				Is((frames - drawn) / 3.0 > (VrSteady.Enabled ? 55.0 : 66.0), "the headset keeps its pace after that, with the plugin's {0} note(s) for the desktop window, {1} on it ({2:0} pictures a second).", notes, shown, (frames - drawn) / 3.0);
+				h.Open();
+				h.At = Rest(h);
+			}
+
 			// ---- the handle: forward is power, back is brake (D18) ----
 			int main = Enumerable.Range(0, VrCabHandle.HandleCount).FirstOrDefault(i => VrCabHandle.HoldAt(i, 1, scale, out _, out _, out _, out _, out _, out string n) && n == "handle");
 			if (train.AI == null && VrCabHandle.HoldAt(main, 1, scale, out _, out _, out _, out _, out _, out string name) && name == "handle")
@@ -250,22 +306,27 @@ namespace OpenBve.Graphics
 			double Best(double x, double z) => Enumerable.Range(0, 24).Select(i => 15.0 * i).OrderByDescending(d => Room(x, z, d)).First();
 			void Along(double degrees) => head.Q = Facing(RightOf(Turn(head.Q, new Vector3(0.0, 0.0, -1.0)), degrees - Right(look)));
 			// (you stand up in the seat: out of it first, to the nearest place with some floor ahead of it)
+			// (and not right at the floor's edge: a picture's step took you over it now and then, and there was "nowhere to walk" from there)
+			bool Clear(double x, double z) => m.Free(x, z) && m.Free(x - 0.08, z) && m.Free(x + 0.08, z) && m.Free(x, z - 0.08) && m.Free(x, z + 0.08);
 			Vector3 spot = at;
 			double nearest = double.MaxValue;
-			for (double x = -1.5; x <= 1.5; x += 0.1)
+			for (int edges = 0; edges < 2 && nearest == double.MaxValue; edges++)
 			{
-				for (double z = -3.0; z <= 3.0; z += 0.1)
+				for (double x = -1.5; x <= 1.5; x += 0.1)
 				{
-					double d = Math.Sqrt(x * x + z * z);
-					if (d >= nearest || !m.Free(at.X + x, at.Z + z) || Room(at.X + x, at.Z + z, Best(at.X + x, at.Z + z)) < 0.7) continue;
-					nearest = d;
-					spot = at + new Vector3(x, 0.0, z);
+					for (double z = -3.0; z <= 3.0; z += 0.1)
+					{
+						double d = Math.Sqrt(x * x + z * z);
+						if (d >= nearest || !(edges == 0 ? Clear(at.X + x, at.Z + z) : m.Free(at.X + x, at.Z + z)) || Room(at.X + x, at.Z + z, Best(at.X + x, at.Z + z)) < 0.7) continue;
+						nearest = d;
+						spot = at + new Vector3(x, 0.0, z);
+					}
 				}
 			}
 			if (nearest < double.MaxValue)
 			{
 				double toGo = nearest;
-				for (double until = now + 5.0; now < until && (toGo > 0.08 || !m.Free(at.X, at.Z));) // (the last bit of the seat isn't floor)
+				for (double until = now + 5.0; now < until && (toGo > 0.05 || !m.Free(at.X, at.Z));) // (the last bit of the seat isn't floor)
 				{
 					Along(Math.Atan2(spot.X - at.X, spot.Z - at.Z) * 180.0 / Math.PI);
 					walk.StickY = toGo > 0.3 ? 1f : 0.45f;
@@ -298,11 +359,14 @@ namespace OpenBve.Graphics
 				off = Math.Abs(off) > 180.0 ? 360.0 - Math.Abs(off) : Math.Abs(off);
 				Is(off < 4.0 && Math.Abs(far / took - speed) < 0.15 * speed && Math.Abs(went.Y) < 0.003, "pushed ahead, the stick walks you where you look ({0:0.0} degrees off) at {1:0.00} m/s ({2:0.00} set).", off, far / took, speed);
 				walk.StickY = -1f;
+				begun = now;
 				foreach (bool _ in Wait(time)) yield return true;
 				walk.StickY = 0f;
+				double longer = Math.Abs(now - begun - took); // (it's whole pictures, each way: one more or less is 3 to 6 cm)
 				foreach (bool _ in Wait(0.2)) yield return true;
 				Eye(out at, out _);
-				Is(Math.Sqrt((at.X - was.X) * (at.X - was.X) + (at.Z - was.Z) * (at.Z - was.Z)) < 0.12, "and pulled back, back again ({0:0.00} m off).", Math.Sqrt((at.X - was.X) * (at.X - was.X) + (at.Z - was.Z) * (at.Z - was.Z)));
+				double astray = Math.Sqrt((at.X - was.X) * (at.X - was.X) + (at.Z - was.Z) * (at.Z - was.Z));
+				Is(astray < 0.12 + speed * longer, "and pulled back, back again ({0:0.00} m off, {1:0} ms longer or shorter).", astray, 1000.0 * longer);
 			}
 
 			// ---- re-centred on your feet, and down in the seat again ----

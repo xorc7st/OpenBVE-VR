@@ -30,6 +30,8 @@ namespace OpenBve.Graphics
 		/// screen, the finger is often already over a zone of the new screen.</summary>
 		private static readonly bool[] armed = { true, true };
 		private static int presses;
+		/// <summary>The way the glass faces that this cab's zones lie on (in the world), if they lie on one.</summary>
+		private static Vector3? outward;
 
 		/// <summary>Self-test only: a right-hand fingertip to use instead of the drawn hand (pointing).</summary>
 		internal static Vector3? FakeTip;
@@ -55,6 +57,7 @@ namespace OpenBve.Graphics
 					zones = cab.Groups[add].TouchElements;
 				}
 			}
+			outward = zones != null && VrTod.Glass(car, cab, out _, out Vector3 facing) ? VrWalk.FromCar(car, facing) - VrWalk.FromCar(car, Vector3.Zero) : (Vector3?)null;
 			for (int h = 0; h < 2; h++)
 			{
 				bool shown = VrHands.IndexTip(h, out Vector3 tip, out bool pointing);
@@ -121,8 +124,8 @@ namespace OpenBve.Graphics
 			return Locate(zone, point, extra, out double distance) == Place.Inside ? distance : -1;
 		}
 
-		/// <summary>Where the point is against the zone's box: inside, out in front (the side the driver's head is on),
-		/// out behind (pushed through the screen), or out past an edge.</summary>
+		/// <summary>Where the point is against the zone: on it, out in front of the glass, out behind (pushed through the screen), or out
+		/// past an edge.</summary>
 		private static Place Locate(TouchElement zone, Vector3 point, double extra, out double distance)
 		{
 			distance = -1;
@@ -145,7 +148,24 @@ namespace OpenBve.Graphics
 			int depth = sz <= sx && sz <= sy ? 2 : sy <= sx ? 1 : 0;
 			double[] half = halfScratch, at = atScratch, n = nScratch;
 			half[0] = sx; half[1] = sy; half[2] = sz;
+			double away;
+			if (outward != null)
+			{
+				// How far out of the glass, and over which place of it. (The boxes stand upright and the glass leans. And which side is the front
+				// went by the driver's head: on the R142s that's over the display and ahead of it, and a finger pulled straight out of the
+				// glass had slid off it, or was still on it: DESIGN §17.54.)
+				Vector3 front = Vector3.Normalize(ModelToWorld(inverse, point + outward.Value) - local);
+				away = Vector3.Dot(local, front);
+				local -= away * front;
+			}
+			else
+			{
+				// no telling the glass: the head's side of the box is its front
+				Vector3 head = ModelToWorld(inverse, Program.Renderer.Camera.AbsolutePosition);
+				away = depth == 0 ? local.X * Math.Sign(head.X) : depth == 1 ? local.Y * Math.Sign(head.Y) : local.Z * Math.Sign(head.Z);
+			}
 			at[0] = local.X; at[1] = local.Y; at[2] = local.Z;
+			at[depth] = away;
 			for (int k = 0; k < 3; k++)
 			{
 				n[k] = Math.Abs(at[k]) / (half[k] + (k == depth ? DepthIn : EdgeIn) + extra);
@@ -157,14 +177,9 @@ namespace OpenBve.Graphics
 				distance = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
 				return Place.Inside;
 			}
-			// Which side: the head's side of the screen is the front.
-			Vector3 head = ModelToWorld(inverse, Program.Renderer.Camera.AbsolutePosition);
-			double headSide = depth == 0 ? head.X : depth == 1 ? head.Y : head.Z;
-			bool front = Math.Sign(headSide) == Math.Sign(at[depth]);
-			// The zones are thin boxes that don't lean with the screen, and the TOD sits below the eye, so a finger pulling
-			// back towards the driver often leaves through an edge first: on the driver's side and clear of the surface,
-			// that is still a tap. Only a finger sliding along the surface has slid off.
-			if (front && (n[depth] > 1 || n[depth] >= 0.4))
+			// A finger pulling back at a slant often leaves over an edge first: in front of the glass and clear of it, that is still a
+			// tap. Only a finger sliding along the glass has slid off.
+			if (away > 0.0 && n[depth] >= 0.4)
 			{
 				return Place.Front;
 			}
@@ -181,7 +196,7 @@ namespace OpenBve.Graphics
 			foreach (int index in zone.ControlIndices)
 			{
 				if (index < 0 || index >= Interface.CurrentControls.Length) continue;
-				if (Interface.CurrentControls[index].DigitalState != DigitalControlState.Pressed && train.Plugin != null)
+				if (Interface.CurrentControls[index].DigitalState != DigitalControlState.Pressed && train.Plugin != null && VrRouteSystem.Fits(train, Interface.CurrentControls[index].Command))
 				{
 					train.Plugin.TouchEvent(add, Interface.CurrentControls[index].Command);
 				}
@@ -189,6 +204,8 @@ namespace OpenBve.Graphics
 				Interface.CurrentControls[index].DigitalState = DigitalControlState.Pressed;
 				MainLoop.AddControlRepeat(index);
 			}
+			if (zone.ControlIndices.Length > 0) VrRouteSystem.Touched(train);
+			VrProgram.Press(zone); // (a button of our own pages: DESIGN §17.54)
 			input?.Vibrate(h, 0.45f, 0.02);
 			// screens numbered as the cab's CurrentAdditionalGroup (-1 = the cab's own group)
 			Program.FileSystem.AppendToLogFile("VR: " + (h == 0 ? "left" : "right") + " finger touches screen " + (add - 1) + " zone " +
@@ -206,6 +223,7 @@ namespace OpenBve.Graphics
 			{
 				return;
 			}
+			VrProgram.Lift(car, zone, jump);
 			if (jump && car != null && cab != null)
 			{
 				SwitchScreen(cab, zone.JumpScreenIndex);

@@ -221,7 +221,7 @@ namespace OpenBve.Graphics
 				{
 					element++;
 					ObjectState shown = o?.internalObject;
-					if (shown == null || o.States == null) continue;
+					if (shown == null || o.States == null || VrCabKit.Carried(o)) continue;
 					// placed as it is now; other states are placed the same way
 					Matrix4D m = shown.Rotate * shown.Translation;
 					for (int st = 0; st < o.States.Length; st++)
@@ -819,6 +819,61 @@ namespace OpenBve.Graphics
 			car.Up = up.NormSquared() > 1e-6 ? Vector3.Normalize(up) : new Vector3(0, 1, 0);
 		}
 
+		/// <summary>The body parts Apply cut: as the train has them, and without what lies on the cab.</summary>
+		private static readonly List<(AnimatedObject Part, StaticObject Whole, StaticObject Cut)> swaps = new List<(AnimatedObject, StaticObject, StaticObject)>();
+		/// <summary>Whether the cut parts are the ones that show now.</summary>
+		private static bool cutShown;
+		/// <summary>The body's surface before Apply (m², every state of every part), for the self-test.</summary>
+		internal static double WholeArea;
+		private static readonly Dictionary<string, double> wholeParts = new Dictionary<string, double>();
+
+		/// <summary>The cut body only belongs with the cab, which fills what was cut. From outside (F2 to F4), and at the desktop
+		/// without a headset, the cab isn't drawn and the train has to have its own front again (DESIGN §17.48).</summary>
+		internal static void ShowCut(bool cut)
+		{
+			if (cut == cutShown) return;
+			cutShown = cut;
+			foreach ((AnimatedObject part, StaticObject whole, StaticObject without) in swaps)
+			{
+				StaticObject from = cut ? whole : without, to = cut ? without : whole;
+				foreach (ObjectState s in part.States)
+				{
+					if (s.Prototype == from) s.Prototype = to;
+				}
+				ObjectState shown = part.internalObject;
+				if (shown == null || shown.Prototype != from) continue;
+				bool visible = Program.Renderer.VisibleObjects.Objects.ContainsKey(shown);
+				if (visible) Program.CurrentHost.HideObject(shown);
+				shown.Prototype = to;
+				if (visible) Program.CurrentHost.ShowObject(shown, ObjectType.Dynamic);
+			}
+		}
+
+		/// <summary>The driver car's body as it is now (m², every state of every part), for the self-test.</summary>
+		internal static double BodyArea(TrainBase train)
+		{
+			CarBase car = train.Cars[train.DriverCar];
+			return car.CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior) ? Gather(car, exterior, new List<string>(), true).Sum(t => t.Area) : 0;
+		}
+
+		private static Dictionary<string, double> ByPart(List<Tri> tris, List<string> names) => tris.GroupBy(t => t.Part).ToDictionary(g => names[g.Key], g => g.Sum(t => t.Area));
+
+		/// <summary>The parts of the body that aren't as large as before Apply, for the self-test (where the car stands
+		/// rounds them a little: up to 0.002 m² of the R142's 15 m² of headlight glow).</summary>
+		internal static string Differs(TrainBase train)
+		{
+			CarBase car = train.Cars[train.DriverCar];
+			if (!car.CarSections.TryGetValue(CarSectionType.Exterior, out CarSection exterior)) return "";
+			List<string> names = new List<string>();
+			Dictionary<string, double> now = ByPart(Gather(car, exterior, names, true), names);
+			return string.Join("; ", wholeParts.Keys.Union(now.Keys).Select(k =>
+			{
+				wholeParts.TryGetValue(k, out double before);
+				now.TryGetValue(k, out double after);
+				return new KeyValuePair<string, double>(k, after - before);
+			}).Where(k => Math.Abs(k.Value) > 0.005).OrderByDescending(k => Math.Abs(k.Value)).Take(5).Select(k => string.Format(CultureInfo.InvariantCulture, "{0} {1:+0.0000;-0.0000} m²", k.Key, k.Value)));
+		}
+
 		/// <summary>Places the driver car's cab and body where they are now, then Apply.</summary>
 		internal static void PlaceAndApply(TrainBase train)
 		{
@@ -848,6 +903,8 @@ namespace OpenBve.Graphics
 		internal static void Apply(TrainBase train)
 		{
 			Pending = null;
+			swaps.Clear(); // (another train's)
+			cutShown = false;
 			RemovedArea = 0;
 			RemovedTriangles = 0;
 			PartsEmptied = 0;
@@ -876,6 +933,9 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: one body: the cab (" + cabTris.Count + " triangles) or the car body (" + body.Count + ") isn't placed yet; " + (again ? "again on the next frame in the cab." : "left as they are."));
 				return;
 			}
+			WholeArea = body.Sum(t => t.Area);
+			wholeParts.Clear();
+			foreach (KeyValuePair<string, double> part in ByPart(body, names)) wholeParts[part.Key] = part.Value;
 			bool flat = VrFlatCab.Flat; // the "cab" is a picture 1 m ahead of the eye: nothing of the body lies on that
 			Surface cab = new Surface(flat ? new List<Tri>() : cabTris, Gap);
 			// the body's fixed copies of the cab's moving controls, and an operator figure standing in the cab: all of them goes
@@ -1025,6 +1085,7 @@ namespace OpenBve.Graphics
 				if (faces.Count == 0) PartsEmptied++;
 				VAOExtensions.CreateOrUpdateVAO(own.Mesh, own.Dynamic, Program.Renderer.DefaultShader.VertexLayout, Program.Renderer);
 				done.Add(own);
+				swaps.Add((o, shared, own));
 				// every state of this part that drew the shared copy draws ours
 				foreach (ObjectState s in o.States)
 				{
@@ -1037,6 +1098,7 @@ namespace OpenBve.Graphics
 					o.internalObject.Prototype = own;
 				}
 			}
+			cutShown = true;
 			CultureInfo inv = CultureInfo.InvariantCulture;
 			if (copies.Count > 0)
 			{

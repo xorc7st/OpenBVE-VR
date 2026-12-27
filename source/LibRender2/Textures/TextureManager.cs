@@ -41,6 +41,9 @@ namespace LibRender2.Textures
 
 		/// <summary>Time spent in texture upload requests, including cached-handle early exits (ms).</summary>
 		public static long UploadMs;
+		/// <summary>OpenBVE VR: a small picture from somewhere else is being drawn (a platform camera's): the moving pictures in it (a train's
+		/// adverts) stay as they are. Their next one costs milliseconds (DESIGN §17.54).</summary>
+		public static bool VrHoldMoving;
 
 		private static Dictionary<TextureOrigin, Texture> animatedTextures;
 		// Reused buffer for paletted GIF to avoid per-frame new byte[] leak (Can get StackOverflow in glTexSubImage2D)
@@ -275,10 +278,11 @@ namespace LibRender2.Textures
 		public bool LoadTexture(ref Texture handle, OpenGlTextureWrapMode wrap, int currentTicks, InterpolationMode Interpolation, int AnisotropicFilteringLevel)
 		{
 			// OpenBVE VR: asked for every face of every frame; a still picture that's there needs no clock (DESIGN §17.44)
-			if (handle != null && handle.OpenGlTextures != null && !handle.MultipleFrames && handle.OpenGlTextures[(int)wrap].Valid)
+			if (handle != null && handle.OpenGlTextures != null && (!handle.MultipleFrames || VrHoldMoving))
 			{
-				handle.LastAccess = currentTicks;
-				return true;
+				if (!handle.MultipleFrames) handle.LastAccess = currentTicks;
+				if (handle.OpenGlTextures[(int)wrap].Valid) return true;
+				if (handle.Ignore && !handle.MultipleFrames) return false; // (looked for before: it isn't there)
 			}
 			Stopwatch uploadTimer = Stopwatch.StartNew();
 			bool result = LoadTextureInternal(ref handle, wrap, currentTicks, Interpolation, AnisotropicFilteringLevel);

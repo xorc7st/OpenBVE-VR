@@ -1,0 +1,14 @@
+; The hand camera: the screen.
+; Made by vr-dev/tools/make_camera.py; metres: x right, y up as you look at its screen, z the way the lens looks.
+CreateMeshBuilder
+AddVertex, -0.044000, 0.068250, -0.013300, 0.000, 0.000, -1.000
+AddVertex, 0.044000, 0.068250, -0.013300, 0.000, 0.000, -1.000
+AddVertex, 0.044000, 0.117750, -0.013300, 0.000, 0.000, -1.000
+AddVertex, -0.044000, 0.117750, -0.013300, 0.000, 0.000, -1.000
+AddFace, 3, 2, 1, 0
+SetEmissiveColor, 255, 255, 255
+LoadTexture, CameraScreen.png
+SetTextureCoordinates, 0, 0.00000, 0.00000
+SetTextureCoordinates, 1, 1.00000, 0.00000
+SetTextureCoordinates, 2, 1.00000, 1.00000
+SetTextureCoordinates, 3, 0.00000, 1.00000

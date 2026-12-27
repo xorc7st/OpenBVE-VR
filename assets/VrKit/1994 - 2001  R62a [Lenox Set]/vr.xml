@@ -2,6 +2,9 @@
 <!-- OpenBVE VR kit for the R62a (Lenox set) (SMEE, step 12). Nothing in the train's own folder is changed. DESIGN §17.16.
      The master controller, brake handle and reverser key are found by the handle scanner (step 6); the key is pinched. -->
 <VrCab version="1" division="A">
+  <!-- What this cab is known by, whatever the train's folder is called (vr-dev/tools/kit_cab.py; DESIGN §17.49). -->
+  <Cab part="3D Cab/halfCab.b3d" shape="2b57e24c7ee011745d0f86cbd00f0f62" />
+  <Cab part="Cars/R62a Exterior/Interior/Cab/halfCab.b3d" shape="c827a9745bc52fbc9d90cf20c04d4240" />
   <!-- The horn: the modelled button on the desk top (3D Cab/halfCab.b3d, Horn.png), pushed down. -->
   <Button control="0" name="horn" from="3D Cab/halfCab.b3d" at="1.1530,2.0340,7.1435" radius="0.0215" push="0,-1,0" travel="0.004" action="Command:HornPrimary" mode="hold" />
   <!-- The panel on the cab's left wall (a photo, ControlPanel1.png, on a face turned towards the driver): BUZZER signals
@@ -71,4 +74,20 @@
        same wall. The half cab has no left-hand window. -->
   <Window part="3D Cab/halfCab.b3d" photo="WallSide.png" size="512,1024" frame="112,116,431,507" pane="140,135,403,494" cut="112,116,431,507" sill="833"
           control="30" conductor="R62a Exterior/Interior/Cab/HalfCab.b3d" />
+
+  <!-- The roll signs (DESIGN §17.53): the key on your belt goes into the sign box by the window in the passenger car, and winds
+       them; every car's follow. The pictures are the train's own rolls; `first` and `step` are the middles of their readings in
+       pixels. One box in each side wall of a car: `hole` is the one on the left, looking ahead. -->
+  <RollSign name="north" control="220" part="Northbound.csv" size="3653" first="95.7" step="160.042" start="0" hole="-1.193,2.803,-2.908" inward="-1,0,0"
+            readings="242 St-Van Cortlandt Park|Dyckman Street|137 Street-Broadway|96 Street-Broadway|148 St-Lenox Terminal|E 241 Street-White Plains Rd|E 238 Street-White Plains Rd|Dyre Avenue|East 180 Street|Woodlawn-Jerome Avenue|Pelham Bay Park|E 177 Street-Parkchester|138 Street-3 Avenue|149 Street-Grand Concourse|125 Street-Lexington Avenue|96 Street-Lexington Avenue|Grand Central|Main Street-Flushing|Willets Point-Shea Stadium|111 Street-Corona|Special|Not in Service" />
+  <RollSign name="south" control="221" part="Southbound.csv" size="2693" first="95.4" step="160.154" start="0" hole="-1.193,2.698,-2.908" inward="-1,0,0"
+            readings="South Ferry|New Lots Avenue|Flatbush Avenue|Utica Avenue|Atlantic Avenue|Bowling Green|Brooklyn Bridge|Grand Central|125 Street-Lexington Avenue|135 Street-Lenox Avenue|East 180 Street|96 Street-Broadway|34 Street-Penn Station|Times Square|Special|Not in Service" />
+  <RollSign name="route" control="222" part="rollsign.csv" size="11393" first="407.9" step="541.92" start="0" hole="-1.193,2.699,-1.83" inward="-1,0,0"
+            readings="1|9|2|3|13|4|4 diamond|5|5 diamond|6|6 diamond Express|8|10|12|7|7 diamond Express|11|S|Special|Not in Service" />
+  <!-- The front sign, which goes sideways: its key goes into the lower lock of the panel beside the end door, inside, on the
+       side away from the cab. Lit (`state`) in the cars whose files have it lit. -->
+  <RollSign name="front" control="224" part="FrontRouteSingle off.b3d;FrontRouteSingle.b3d" also="RollsignWindow.b3d;RollsignWindow1.b3d" state="1"
+            across="true" size="3254" start="0" hole="-0.512,2.295,7.209" inward="0,0,1"
+            middles="223,370.5,518,665.5,813,960.5,1107.5,1256,1403,1550,1698,1845.5,1992.5,2140,2287.5,2435.5,2583,2730.5,2876.5,3022.5"
+            readings="1|9|2|3|13|4|5|5 diamond|blank|6|6 diamond Express|8|10|12|7|7 diamond Express|11|S|Special|Not in Service" />
 </VrCab>

@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- OpenBVE VR kit for the R142 (Route System Update v1.0.1). Nothing in the train's own folder is changed. DESIGN §11a. -->
 <VrCab version="1" division="A">
+  <!-- What this cab is known by, whatever the train's folder is called (vr-dev/tools/kit_cab.py; DESIGN §17.49). -->
+  <Cab part="3D  cab/HornL.b3d" shape="b797300f65fcc6866580e08a2ebaa6cf" />
+  <Cab part="3D  cab/HornR.b3d" shape="7866616ee072e0a96cbe127db4c51b17" />
+  <Cab part="3D  cab/CabMain.b3d" shape="50e63e923b05a6d0b4a31a448f42d413" />
+  <Cab part="3D  cab/Jerome.b3d" shape="565d32aa1d14776bf36369496e2f9204" />
+  <Cab part="Body/3D  cab/Cab.b3d" shape="feb85f0b431c258f7b0947c45694e4f8" />
+  <Cab part="3D  cab/Window.b3d" shape="c76c99e9794e8df0d210e2f15e88fe6f" />
   <!-- The two horn buttons on the console. HornR already moves in by its own animation when the horn sounds. -->
   <Button control="0" name="horn (left)"  object="3D  cab/HornL.b3d" action="Command:HornPrimary" mode="hold" push="0,-1,0" travel="0.0035" />
   <Button control="1" name="horn (right)" object="3D  cab/HornR.b3d" action="Command:HornPrimary" mode="hold" push="0,-1,0" travel="0.0035" move="false" />

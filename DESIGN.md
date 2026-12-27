@@ -5,7 +5,7 @@ project is, how it's put together, what's done, what's next, and the tricks lear
 step-by-step working log, with every decision and measurement, is [docs/DESIGN-LOG.md](docs/DESIGN-LOG.md). The code
 refers to its sections as `DESIGN §n`.
 
-Last updated 2026-12-24.
+Last updated 2026-12-27.
 
 ---
 
@@ -26,6 +26,8 @@ In the headset you:
   the ready signal, lean out of the window and point at the zebra boards;
 - or **driver + AI conductor** (log §17.34): you drive, and an AI conductor opens and closes the doors at stations and
   buzzes you twice when the train is ready; buzz back twice on the cab's BUZZER, then go;
+- **change the signs**: wind the roll signs of an SMEE car by hand, or set a program on an NTT car's TOD;
+- **take photos** with a camera that hangs on your chest, and give the desktop window a steady picture for videos;
 - pick the train, the route and the mode from a **start menu inside the headset**.
 
 Without a headset, or with `/vr` off, it is plain OpenBVE.
@@ -36,7 +38,8 @@ These came from the project owner and shaped everything:
 
 1. **Never edit a train's files.** Everything VR-specific about a train lives in a *kit*:
    `assets/VrKit/<exact train folder name>/vr.xml` (plus any models). The build copies it to `bin_release/Data/VrKit/`.
-   A train author can also ship a `vr.xml` in the train's own folder, and that is used first (D22).
+   A train author can also ship a `vr.xml` in the train's own folder, and that is used first (D22). A train in a folder of
+   another name gets the kit made for the same cab (log §17.49).
 2. **Never change a train's power and brake behaviour.** Example: the R68's `train.dat` says two handles. The VR layer
    maps its one physical handle onto the sim's notches; it does not "fix" the train (log §20).
 3. **Keep changes to OpenBVE small and findable.** New code goes in `source/OpenBveVr/` (the OpenXR layer) and
@@ -65,11 +68,24 @@ source/OpenBVE/Graphics/   the game side
   VrHands.cs               hands posed from the controllers
   VrCabHandle.cs           finds the cab's handles by scanning its animations; driving by gripping them
   VrCabKit.cs              reads vr.xml (the per-train kit)
+  VrCabShape.cs            knows a train by its cab, whatever its folder is called (the kits' <Cab> lines)
   VrCabButtons.cs          pushable buttons and their clicks
   VrCabLift.cs             lifts a button cap or lamp lens out of a big cab model so it can move
   VrCabTouch.cs, VrTod.cs  touching the TOD; the R142's TOD fitted onto other NTT trains
   VrDoorPanel.cs, VrKey.cs door panels, announcements and chimes; the door key (belt, hips, either hand)
   VrKeySwitch.cs           the modelled key switch put on every keyhole (the panels' own are mostly photos)
+  VrRadio.cs               the crew's handheld radio (belt, either hand, put down in the cab, talk button, live screen);
+                           nobody is on the air
+  VrSurface.cs             the tables, ledges, panels and glass round the player's head, to put the radio down on
+  VrRollsign.cs            the SMEE trains' roll signs, wound with the crew's crank: one box turns every car's
+  VrFrontSign.cs           the R32s' front sign: a knob on the cab's dial
+  VrProgram.cs             the NTT trains' programs: what their signs say, and the R211A's own pages on the TOD
+  VrRouteSystem.cs         the R142's route system plugin as it runs: read for the signs, and kept in step with a finger
+  VrSignDrawing.cs, VrSignFont.cs, VrTodDrawing.cs, VrLivePicture.cs
+                           draw those signs and pages from words, on another thread, onto the trains' own plates
+  VrAcoustics.cs           what's outside the car, dull and quiet with it shut; tunnels that echo (OpenAL's EFX)
+  VrPhoto.cs               the camera on your chest: live screen, photos into the player's Pictures
+  VrSteady.cs              the desktop window's steady, level picture, bent out of the left eye's
   VrConductor.cs           conductor mode (AI drives; post in car 5; buzzer signals)
   VrWindow.cs, VrZebra.cs  side windows you pull down; pointing at the conductor's boards
   VrPlatformMonitor.cs     OPTO: platform CCTV monitors at every station, live pictures from platform cameras
@@ -78,7 +94,8 @@ source/OpenBVE/Graphics/   the game side
   VrCarDoors.cs            cars whose doors the train's files leave standing still borrow the movement of its others
   VrWalk.cs, VrOneBody.cs  walk maps per car; the cab and the car body joined into one space
   VrCord.cs                pull-cord horn (R32)
-  VrGrip.cs                one rule for a hand closing on the key, a cord or a sash: one squeeze, one thing
+  VrGrip.cs                one rule for a hand closing on the key, the radio, a cord or a sash: one squeeze, one thing; the
+                           light tap when an open hand comes to the key or the radio on the belt
   VrNotice.cs              a line of text in the headset for a few seconds: why what you did didn't work
   VrFlatCab.cs             trains whose cab is only a flat picture: it hangs still, in the cab, at the right place
   VrPreload.cs             every picture on the graphics card before the game starts; the memory that gives back
@@ -94,15 +111,14 @@ source/OpenBVE/Graphics/   the game side
   VrMenu.cs                the start menu in the headset; its Settings page; the pause panel in the train (≡ button)
   VrComfort.cs             left-handed sticks, seat height, the vignette
   VrSettings.cs            every headset setting: vr.cfg (and update.cfg) read and written, the settings page's rows
-  VrSelfTest.cs, VrSelfTestMore.cs, VrSelfTestFixes.cs
-                           desktop self-test with fake hands (see §5)
+  VrSelfTest*.cs           desktop self-test with fake hands (see §5)
   VrStress.cs, VrStressBasics.cs
                            the stress test, played on the pretend headset (see §5)
 
-assets/VrKit/              per-train kits (vr.xml), shared parts (key, buttons, click sounds)
+assets/VrKit/              per-train kits (vr.xml), shared parts (keys, radio, camera, buttons, click sounds)
 assets/VrHands/            hand model (MIT)
-vr-dev/tools/              the self-test, stress and Setup test scripts; Blender/Python tools: the key, click sounds,
-                           panel_from_photo
+vr-dev/tools/              the self-test, stress and Setup test scripts; Blender/Python tools: the keys, the radio, the
+                           camera, the signs' letters, click sounds, panel_from_photo
 vr-dev/pretend-headset/    a stand-in for the headset's software (its own openxr_loader.dll), for the stress test only
 .claude/skills/            agent skill: make a clickable 3D panel from a picture
 ```
@@ -123,7 +139,7 @@ The rest of OpenBVE (simulation, AI, plugins, sound) runs unchanged.
 
 ## 4. Status
 
-Latest release: **1.5.1** (2026-12-24, log §17.47): everything below.
+Latest release: **1.5.2** (2026-12-27, log §17.57): everything below.
 
 | Area | State |
 |---|---|
@@ -135,7 +151,7 @@ Latest release: **1.5.1** (2026-12-24, log §17.47): everything below.
 | Every major headset (log §17.23): bindings for Index, Vive, WMR, Reverb G2, Cosmos, Focus 3, Pico 4; Direct3D 11 hand-over for runtimes without OpenGL; canted-eye culling | built; both paths work on the Quest 2 (D3D 70.6 fps); **not tried on other headsets** |
 | Conductor mode and two door panels on every train (log §17.25): R142A, Apex, R211A, the three R32s and the R62a; the R211A's built-in sash lifted out and pulled down; the key no longer pulls out by itself on a moving train | built and self-tested, **waiting for a headset retest** |
 | A modelled key switch on every keyhole (log §17.26): escutcheon, rosette with the 3 positions, barrel that turns with the key | built and self-tested, **waiting for a headset retest** |
-| OPTO platform CCTV monitors (log §17.28): a pair on a post at every station, live pictures from two platform cameras along the train; looking at them before CLOSE is logged | built and self-tested, **not tried in the headset** |
+| OPTO platform CCTV monitors (log §17.28): a pair on a post at every station, live pictures from two platform cameras along the train; looking at them before CLOSE is logged. Off until turned on in Settings (log §17.52) | built and self-tested, **not tried in the headset** |
 | Conductor mode now goes to the post on any train and route (log §17.28: the conductor's panel in a far car was left out as a small part) | fixed; **tried in the headset** (R142, (4) to Flatbush, 2026-12-18): at the post from the start |
 | The car you're in is drawn in full however you got there, and end doors show in every car (log §17.29: the R142 conductor run, nothing in car 5 worked) | fixed; **tried in the headset** (2026-12-18): walked between cars 4 and 5, the conductor's OPEN, PARTIAL CLOSE and CLOSE work |
 | Settings page and pause panel (log §17.31): ≡ (left controller) in the train pauses: Resume, Settings (every vr.cfg setting, also on the start menu), Back to the start menu (the game starts itself again at the menu), Quit | built and self-tested (the panel's clicks, settings saved); **not tried in the headset** (the panel drawn over the cab, the menu button, the restart) |
@@ -147,11 +163,18 @@ Latest release: **1.5.1** (2026-12-24, log §17.47): everything below.
 | Driver + AI conductor (log §17.34): you drive, the AI conductor opens the doors at the stop, closes them at the departure time with the train's announcement, buzzes the ready signal; you answer on the cab's BUZZER; the driver's door buttons, X/A and the key are off; leaving early is logged only | built and self-tested (R142, R32 Phase I); **not tried in the headset** |
 | Review, stress test and bug fixes (log §17.44): over 200 faults found by reviewers and by the tests, fixed in the start menu and loading, the headset going away and coming back, hands and handles, walking, doors and both conductor modes, the PA, route VR files, other trains, Faster drawing, memory and Setup | built, self-tested on every kit train and role, stress-tested on a pretend headset; **not tried in the headset** |
 | Pictures squeezed 4 to 1 on the graphics card, each of them once (log §17.46): in play the R142 takes 4 GB of memory instead of 6.5, the R211A 5.3 instead of 8.7 | built and self-tested, measured on the pretend headset; **not tried in the headset** |
+| The train whole from outside, with its front and cab (log §17.48) | built and self-tested, seen at the desktop, **not tried in the headset** |
+| Trains known by their cab (log §17.49): the same train in a folder of another name has its kit, and R142 [Unionport Yard] the R142's | built and self-tested, **not tried in the headset** |
+| The crew's handheld radio (log §17.51): on the belt in every 3D cab and at the conductor's post, held in either hand, put down on the table, a window ledge or against any panel, its talk button, light, sounds and live screen working; it sends nothing. Off until turned on in Settings (log §17.52) | built and self-tested, **not tried in the headset** |
+| Roll signs wound by hand on the R32s and the R62a, the R32s' front sign knob, and the door key made after a real one (log §17.53) | built and self-tested, **not tried in the headset** |
+| Programs on the R142As and the R211A: their signs light up and show the route, or what is set on the TOD; the R142As' TOD where you see and touch it (it was down in the console, behind a photo of one, in every release so far) (log §17.54) | built and self-tested, **not tried in the headset** |
+| Tunnels echo, and what's outside the car is louder with a window open (log §17.55) | built and self-tested without a loudspeaker, **not listened to yet** |
+| The camera on your chest and the steady desktop picture (log §17.56). Both off until turned on in Settings | built and self-tested, **not tried in the headset** |
 | Older batch (log §17.22): door groups (which column works which cars: now log §17.42), the T/O answers any two buzzes, full-screen crash fix, frame-rate cuts (scenery past 350 m, far cars' furniture, cheaper train update) | built and self-tested, **waiting for a headset retest** |
 
 Trains with kits: R142 Route System Update v1.0.1 (the full set, including the conductor's panel), R142A (Pre-2020),
 2025 Kawasaki R142A by Apex, Kawasaki R211A 2025, R32 Phase I/II (three folders), and the R62a Lenox set. Kits are
-matched by **exact train folder name**.
+matched by the train's folder name, or else by its cab (log §17.49): R142 [Unionport Yard] has the R142's.
 
 A test route of our own for route VR files: `vr-dev/routes/punchbox-test/` (a straight line, points P1 to a branch,
 two stations, a punch box at the first stop; `Punchbox test.vr.xml`).
@@ -298,7 +321,8 @@ same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like Git
 - Depth is reversed (1 near, 0 far, float depth, clip control 0..1) so distant scenery doesn't flicker. Keep that in
   mind for any new depth test.
 - The cab is no longer a separate overlay pass. It shares the scenery's depth (D17), which is why the car body's own
-  copy of the cab is **cut away where it overlaps the 3D cab** (`VrOneBody`). Otherwise you get z-fighting.
+  copy of the cab is **cut away where it overlaps the 3D cab** (`VrOneBody`). Otherwise you get z-fighting. From outside,
+  and at the desktop without a headset, the uncut body shows (`VrOneBody.ShowCut`, log §17.48), or the train has no face.
 
 **Frame rate**
 - The cost is **animated objects, not triangles**. The R142 has about 2,000 animated parts per car (strip-map dots,
@@ -322,7 +346,9 @@ same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like Git
 - To make a flat, painted panel into a clickable 3D one, use `vr-dev/tools/panel_from_photo/` and the skill in
   `.claude/skills/panel-from-photo/`. The R142's left door panel was made this way from its `MDC.png`.
 - `vr.xml` reference: the comment block at the top of `VrCabKit.cs` lists every element (Attach, Button, Lamp, Doors,
-  DoorPanel, Conductor, Window, Tod, Cord, …). The R142's `vr.xml` is the most complete example.
+  DoorPanel, Conductor, Window, Tod, Cord, …). The R142's `vr.xml` is the most complete example. When a kit is made, or
+  names another part of the cab, run `python vr-dev/tools/kit_cab.py "<Train folder>"`: it writes the `<Cab>` lines the train
+  is known by, and the self-test checks them.
 - The R142's own plugin (`BVEC_ATS.dll`) loads helper DLLs from its own folder. That needs
   `PluginAssemblyResolver.cs`, because OpenBVE's `Assembly.LoadFile` doesn't look there.
 - Coordinates: OpenXR play space is x right, y up, **z back**. An OpenBVE car frame is x right, y up, **z forward**,
@@ -355,12 +381,12 @@ same without windows. Test it offline with `OPENBVEVR_FEED=<a JSON file like Git
 
 ## 7. What's next
 
-**First: a headset try of 1.5.1** (log §17.41 to §17.46; it was released without one, as 1.5.0 was). What only a headset can tell: a handle held while you turn the view, walk or the train takes a curve stays put and still feels right (its
+**First: a headset try of 1.5.2** (log §17.41 to §17.56; it was released without one, as 1.5.0 and 1.5.1 were). What only a headset can tell: a handle held while you turn the view, walk or the train takes a curve stays put and still feels right (its
 notches and spring back are unchanged); the hand on a key looks like a hand; sounds come from where they are when you turn
 round; the headset off for 3 s pauses, on again shows the pause panel; the R211A's horn buttons; the PA after the first stop
 and on the move; the small notices that say why something was refused; the Franklin shuttle's rain stays outside. `VR stats`
-in the log for the frame rate, with "Faster drawing" on and off. New in 1.5.1: the squeezed pictures (log §17.46). Signs,
-the operator display's small text and glass should look as before.
+in the log for the frame rate, with "Faster drawing" on and off. Since 1.5.1: the squeezed pictures (log §17.46). Signs,
+the operator display's small text and glass should look as before. New in 1.5.2: point 14 below.
 
 In rough order (log §17.1 has the full step table):
 1. **Headset retest of the §17.22 batch**: door groups by column, the buzzer, full screen in the menu, frame rate
@@ -371,13 +397,14 @@ In rough order (log §17.1 has the full step table):
 4. **Headset try of §17.34** (driver + AI conductor): the conductor's buzzes heard in the cab, answering on the BUZZER,
    the doors at each stop; the owner's word on what's guessed (no key for the driver, leaving early only logged).
 5. **Headset retest of §17.25**: conductor mode and both door panels on each train; the R211A's window.
-6. **Step 13**: TOD programs and B Division (own `.pdat` reader/writer, station data for lettered lines). Waits for the
-   owner: which line first, and whose announcements (log §17.41).
+6. **Step 13**: TOD programs and B Division. The programs and the signs are built (log §17.54); the announcements of the
+   lettered lines aren't: whose recordings is the owner's to say (log §17.41).
 7. **Headset try of §17.31**: the pause panel over the cab (≡), each setting live, Back to the start menu and on to
    another train or route.
 8. **Headset try of §17.41**: the comfort settings (sticks swapped, seat height, vignette), "Faster drawing" on and off
    over Link (frame rate and how soft the textures look), and the new window sashes on the R32s, the R62a and the R211A.
-9. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28); next, a headset try (the
+9. **Step 15**: OPTO (one-person operation): the platform monitors are built (log §17.28; *OPTO cameras* in Settings, off
+   by default, and 5 to 7 ms a picture on the R142 with the pretend headset, §17.52); next, a headset try (the
    log's `platform monitors: n picture(s) in 10 s, x ms each` gives their cost) and the owner's word on the procedure.
 10. **Headset try of §17.33**: push a punch box's caps from the cab window; is the window reach right. Then
    RouteBuilder Studio's routes with their own `.vr.xml`.
@@ -386,7 +413,15 @@ In rough order (log §17.1 has the full step table):
 12. **Headset try of §17.43**: the PA on each train with a real microphone (is it loud enough, does it echo from the
    headset's speakers), and the reverser arrow: is the trigger pinch easy to find next to the handle, is 20 degrees of
    wrist right for a position.
-13. **Step 16**: merge into OBND. **Step 17**: decide whether to go standalone on the Quest. The study is in
+13. **Headset try of §17.51**: the radio (turn it on in Settings): is it easy to find on the belt by the light tap, does it lie right in each hand,
+    can the screen be read, is the talk button where the finger is; does it stay where you put it (table, window ledge,
+    panel), or does it hold on where you didn't mean it to.
+14. **Headset try of §17.53 to §17.56**: the crank (is the fist right, does a third of a turn a reading feel right, is the
+    hole easy to find), the knob on the R32s' dial, setting a program with a finger, how loud the echo and an open window
+    are, the camera (does it hang out of the way, is the screen big enough, what does it cost in frames), and a video of the
+    desktop window with the steady picture.
+15. **Step 16**: merge into OBND. Then the crew's radio gets OBND's radio behind it (channels on its screen, voices; log
+    §17.51), in OBND's own program. **Step 17**: decide whether to go standalone on the Quest. The study is in
    [docs/standalone-study.md](docs/standalone-study.md) (log §17.36): possible, Quest 3 / 3S first, the engine ported to
    Android plus a PC-side route bake. S0 (the PC test, log §17.37) passed on paper. S0b (log §17.38) built texture
    arrays and cut-outs in the solid pass (`/vrtexarray=1`) and measured them: median 412 → 178 draw calls both eyes,

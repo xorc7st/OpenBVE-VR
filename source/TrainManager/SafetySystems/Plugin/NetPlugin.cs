@@ -177,7 +177,7 @@ namespace TrainManager.SafetySystems
 #if !DEBUG
 			try {
 #endif
-			Api.Elapse(data);
+			if (VrBeside == null || !VrBeside(BaseApi, data)) Api.Elapse(data); // OpenBVE VR: (one that takes seconds)
 			for (int i = 0; i < SoundHandlesCount; i++)
 			{
 				if (SoundHandles[i].Stopped | SoundHandles[i].Source.State == SoundSourceState.Stopped)
@@ -195,6 +195,11 @@ namespace TrainManager.SafetySystems
 			}
 #if !DEBUG
 			} catch (Exception ex) {
+				if (VrGoesOn != null && VrGoesOn(BaseApi, ex)) // OpenBVE VR: not the end of the game
+				{
+					Refused("a touch it had kept for later", ex);
+					return;
+				}
 				LastException = ex;
 				throw;
 			}

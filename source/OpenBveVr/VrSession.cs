@@ -55,6 +55,8 @@ namespace OpenBveVr
 		private readonly XrView[] views = new XrView[2];
 		private XrFrameState frameState;
 		private bool frameBegun;
+		/// <summary>The layer holds the last picture that was shown, and where the eyes were for it.</summary>
+		private bool hasPicture;
 		private byte* eventBuffer;
 		private XrCompositionLayerProjectionView* layerViews;
 		private XrCompositionLayerProjection* layer;
@@ -852,7 +854,8 @@ namespace OpenBveVr
 		/// <param name="index">The eye.</param>
 		/// <param name="mirrorWidth">Window width to copy this eye into, or 0 for no copy.</param>
 		/// <param name="mirrorHeight">Window height.</param>
-		public void ReleaseEye(int index, int mirrorWidth, int mirrorHeight)
+		/// <param name="copyInto">A framebuffer of the eye's own size that gets its whole picture, or 0.</param>
+		public void ReleaseEye(int index, int mirrorWidth, int mirrorHeight, int copyInto = 0)
 		{
 			Eye eye = eyes[index];
 			GL.Disable(EnableCap.ScissorTest);
@@ -860,6 +863,12 @@ namespace OpenBveVr
 			{
 				GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, eye.MsaaFbo);
 				GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, eye.TargetFbo);
+				GL.BlitFramebuffer(0, 0, eye.Width, eye.Height, 0, 0, eye.Width, eye.Height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
+			}
+			if (copyInto != 0)
+			{
+				GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, eye.TargetFbo);
+				GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, copyInto);
 				GL.BlitFramebuffer(0, 0, eye.Width, eye.Height, 0, 0, eye.Width, eye.Height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
 			}
 			if (mirrorWidth > 0 && mirrorHeight > 0)
@@ -898,9 +907,23 @@ namespace OpenBveVr
 			EndFrame(false);
 		}
 
+		/// <summary>One more frame, with the picture the headset has, where it was drawn from: for as long as the game can't draw another. Waits
+		/// for the headset, as every frame does.</summary>
+		/// <returns>False when the headset isn't showing the game.</returns>
+		public bool ShowAgain()
+		{
+			PollEvents();
+			bool shows = BeginFrame(), had = frameBegun;
+			EndFrame(false, shows && hasPicture);
+			return had;
+		}
+
 		/// <summary>Ends the frame started by BeginFrame.</summary>
 		/// <param name="rendered">True if both eyes were drawn and released.</param>
-		public void EndFrame(bool rendered)
+		public void EndFrame(bool rendered) => EndFrame(rendered, false);
+
+		/// <param name="again">Nothing was drawn, and the last picture stays.</param>
+		private void EndFrame(bool rendered, bool again)
 		{
 			if (!frameBegun)
 			{
@@ -936,13 +959,14 @@ namespace OpenBveVr
 					views = (IntPtr)layerViews
 				};
 				*layerList = (IntPtr)layer;
+				hasPicture = true;
 			}
 			XrFrameEndInfo endInfo = new XrFrameEndInfo
 			{
 				type = XrType.FrameEndInfo,
 				displayTime = frameState.predictedDisplayTime,
 				environmentBlendMode = XrConst.EnvironmentBlendModeOpaque,
-				layerCount = rendered ? 1u : 0u,
+				layerCount = rendered || again ? 1u : 0u,
 				layers = (IntPtr)layerList
 			};
 			if (FrameCheck(Xr.xrEndFrame(session, ref endInfo), "ending the frame"))

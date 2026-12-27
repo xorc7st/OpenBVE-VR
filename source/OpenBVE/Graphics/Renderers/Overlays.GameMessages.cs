@@ -16,7 +16,7 @@ namespace OpenBve.Graphics.Renderers
 		private void RenderGameMessages(HUD.Element Element, double TimeElapsed)
 		{
 			//Calculate the size of the viewing plane
-			int n = MessageManager.TextualMessages.Count;
+			int n = VrRenderer.MessagesShown(); // OpenBVE VR: (all of them without a headset)
 			//Minimum initial width is 16px
 			double totalWidth = 16.0f;
 			for (int j = 0; j < n; j++)

@@ -23,6 +23,7 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using LibRender2.Screens;
+using LibRender2.Trains;
 using OpenBveApi.Interface;
 using OpenBveApi.Math;
 using OpenBveApi.Objects;
@@ -98,6 +99,9 @@ namespace OpenBve.Graphics
 			if (n < 4) Log("PROBLEM (" + kind + "): " + text + " [left: " + hands[0].Doing + "; right: " + hands[1].Doing + "]");
 		}
 
+		/// <summary>The game stood still this long (s) while the headset went on (VrRenderer.Meanwhile): not a slow frame.</summary>
+		internal static void Stood(double seconds) => last += seconds;
+
 		/// <summary>Called at the top of every headset frame, before the headset is asked where anything is.</summary>
 		internal static void Frame()
 		{
@@ -114,8 +118,10 @@ namespace OpenBve.Graphics
 				steady = !new[] { "headset", "load", "long", "trip", "menu", "basics" }.Contains(What);
 				Program.Sounds.GlobalMute = true;
 				VrMenu.DryRun = true; // "back to the start menu" and "quit" are pressed too
+				VrRadio.Enabled = VrPlatformMonitor.Enabled = VrPhoto.Enabled = true; // (off until a player turns them on)
+				VrSteady.Enabled = seed % 2 == 0; // (either way of filling the desktop window)
 				clock.Start();
-				Log(What + " for " + seconds.ToString("0", Inv) + " s, seed " + seed + ".");
+				Log(What + " for " + seconds.ToString("0", Inv) + " s, seed " + seed + (VrSteady.Enabled ? ", the desktop picture steady" : "") + ".");
 				switch (What)
 				{
 					case "headset": script = Headset().GetEnumerator(); break;
@@ -345,6 +351,10 @@ namespace OpenBve.Graphics
 			List<string> l = new List<string>();
 			if (VrCabHandle.Holds(h)) l.Add("a handle");
 			if (VrKey.Holder == h) l.Add("the key");
+			if (VrRadio.Holder == h) l.Add("the radio");
+			if (VrPhoto.Holder == h) l.Add("the camera");
+			if (VrRollsign.Holder == h) l.Add("the signs' key");
+			if (VrFrontSign.Holder == h) l.Add("the front sign's knob");
 			l.AddRange(VrWindow.Windows.Where(w => w.Holder == h).Select(w => w.Name));
 			l.AddRange(VrCord.Cords.Where(c => c.Holder == h).Select(c => c.Name));
 			return l;
@@ -360,6 +370,7 @@ namespace OpenBve.Graphics
 			}
 			foreach (VrRouteButtons.Button b in VrRouteButtons.Items.SelectMany(i => i.Buttons)) if (b.Holder >= 0) Problem("still pressed", when + ", a punch box button is still in");
 			if (VrIntercom.On != VrIntercom.Line.None) Problem("still talking", when + ", the " + VrIntercom.On + " is still on");
+			if (VrRadio.Talking) Problem("still talking", when + ", the radio's talk button is still in");
 			foreach (Control c in Interface.CurrentControls)
 			{
 				if (c.Method == ControlMethod.Touch && c.Option == 0x5652 && (c.DigitalState == DigitalControlState.Pressed || c.DigitalState == DigitalControlState.PressedAcknowledged))
@@ -683,6 +694,190 @@ namespace OpenBve.Graphics
 			foreach (bool _ in Move(h, R(0.1, 0.4), () => Rest(h))) yield return true;
 		}
 
+		/// <summary>The buttons under a finger on the operator display; null: there's no such display here.</summary>
+		private static TouchElement[] OnDisplay(TrainBase train)
+		{
+			if (train == null || VrConductor.Active || !train.Cars[train.DriverCar].CarSections.TryGetValue(CarSectionType.Interior, out CarSection cab) || cab.Groups == null) return null;
+			int g = cab.CurrentAdditionalGroup + 1;
+			TouchElement[] z = g >= 0 && g < cab.Groups.Length ? cab.Groups[g].TouchElements : null;
+			return z != null && z.Length > 0 && z.All(t => t.Element?.internalObject != null) ? z : null;
+		}
+
+		/// <summary>The hand with its fingertip on one of them, so far in (metres; negative: out in front of it).</summary>
+		private static Pose TipOn(Hand h, TouchElement z, double along, bool edge = false)
+		{
+			Vector3 at = edge ? VrSelfTest.SideOf(z) : VrSelfTest.Centre(z), into = Vector3.Normalize(VrSelfTest.Centre(z) - VrSelfTest.FrontOf(z));
+			return TipAt(h, at + into * along, into);
+		}
+
+		/// <summary>The operator display: one button of it after another, tapped, held, or slid off.</summary>
+		private static IEnumerable<bool> Display(Hand h)
+		{
+			h.Doing = "on the display";
+			Did("display");
+			for (int k = random.Next(2, 12); k > 0; k--)
+			{
+				TouchElement[] on = OnDisplay(TrainManager.PlayerTrain);
+				if (on == null) yield break;
+				TouchElement z = on[random.Next(on.Length)];
+				double deep = R(-0.002, 0.006);
+				foreach (bool _ in Move(h, R(0.05, 0.3), () => TipOn(h, z, -0.05))) yield return true;
+				foreach (bool _ in Move(h, R(0.0, 0.15), () => TipOn(h, z, deep))) yield return true;
+				Did("tap on the display");
+				if (Chance(0.2)) foreach (bool _ in Move(h, R(0.0, 1.0), () => TipOn(h, z, 0.0))) yield return true;
+				if (Chance(0.1)) foreach (bool _ in Move(h, R(0.0, 0.1), () => TipOn(h, z, 0.0, true))) yield return true;
+				foreach (bool _ in Move(h, R(0.03, 0.2), () => TipOn(h, z, -0.05))) yield return true;
+			}
+		}
+
+		/// <summary>The radio: off the belt or out of the other hand, talked into while it's waved about, let go anywhere.</summary>
+		private static IEnumerable<bool> Radio(Hand h)
+		{
+			h.Doing = "on the radio";
+			Did("radio");
+			Pose OnIt()
+			{
+				VrRadio.GripFor(h.H, VrRadio.Position, VrRadio.Right, VrRadio.Up, VrRadio.Into, VrRenderer.PlayerScale, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z);
+				return FromWorld(p, x, y, z);
+			}
+			foreach (bool _ in Move(h, R(0.1, 0.6), OnIt)) yield return true;
+			if (Chance(0.1)) h.Trigger = 1f;
+			foreach (bool _ in Close(h, 1f, R(0.0, 0.15))) yield return true;
+			if (VrRadio.Holder != h.H) { h.Grip = h.Trigger = 0f; yield break; }
+			for (int k = random.Next(1, 6); k > 0; k--)
+			{
+				h.Trigger = Chance(0.7) ? 1f : (float)random.NextDouble();
+				Pose to = new Pose { P = head.P + new Vector3(R(-0.4, 0.4), R(-0.7, 0.1), R(-0.6, -0.1)), Q = Random(1.0) };
+				foreach (bool _ in Move(h, R(0.03, 0.7), () => to)) yield return true;
+				if (Chance(0.7)) h.Trigger = 0f;
+				if (Chance(0.05)) { h.Tracked = false; foreach (bool _ in Wait(R(0.02, 0.6))) yield return true; h.Tracked = true; }
+				if (Chance(0.5)) foreach (bool _ in Wait(R(0.0, 0.4))) yield return true;
+			}
+			if (Chance(0.7)) h.Trigger = 0f;
+			h.Grip = 0f;
+			foreach (bool _ in Move(h, R(0.1, 0.4), () => Rest(h))) yield return true;
+			h.Trigger = 0f;
+		}
+
+		/// <summary>The camera: off the chest or out of the other hand, waved about, a few photos, let go anywhere.</summary>
+		private static IEnumerable<bool> Photo(Hand h)
+		{
+			h.Doing = "on the camera";
+			Did("camera");
+			try { if (VrPhoto.LastFile.Length > 0) System.IO.File.Delete(VrPhoto.LastFile); } // (the last one is enough to look at)
+			catch (System.IO.IOException) { }
+			Pose OnIt()
+			{
+				VrPhoto.GripFor(h.H, VrPhoto.Position, VrPhoto.Up, VrPhoto.Ahead, VrRenderer.PlayerScale, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z);
+				return FromWorld(p, x, y, z);
+			}
+			foreach (bool _ in Move(h, R(0.1, 0.6), OnIt)) yield return true;
+			if (Chance(0.1)) h.Trigger = 1f;
+			foreach (bool _ in Close(h, 1f, R(0.0, 0.15))) yield return true;
+			if (VrPhoto.Holder != h.H) { h.Grip = h.Trigger = 0f; yield break; }
+			h.Trigger = 0f;
+			for (int k = random.Next(1, 6); k > 0; k--)
+			{
+				Pose to = new Pose { P = head.P + new Vector3(R(-0.5, 0.5), R(-0.6, 0.2), R(-0.6, -0.1)), Q = Random(1.0) };
+				foreach (bool _ in Move(h, R(0.03, 0.7), () => to)) yield return true;
+				if (Chance(0.6)) h.Trigger = Chance(0.8) ? 1f : (float)random.NextDouble();
+				foreach (bool _ in Wait(R(0.0, 0.8))) yield return true;
+				if (Chance(0.9)) h.Trigger = 0f;
+				if (Chance(0.05)) { h.Tracked = false; foreach (bool _ in Wait(R(0.02, 0.6))) yield return true; h.Tracked = true; }
+			}
+			if (Chance(0.7)) h.Trigger = 0f;
+			h.Grip = 0f;
+			foreach (bool _ in Move(h, R(0.1, 0.4), () => Rest(h))) yield return true;
+			h.Trigger = 0f;
+		}
+
+		/// <summary>The roll signs' key: off the belt or out of a hole, into one that's near and wound; pulled out, left there, or
+		/// waved about.</summary>
+		private static IEnumerable<bool> SignKey(Hand h)
+		{
+			h.Doing = "on the signs' key";
+			Did("signs' key");
+			TrainBase train = TrainManager.PlayerTrain;
+			double scale = VrRenderer.PlayerScale;
+			Pose OnIt()
+			{
+				VrRollsign.GripFor(h.H, VrRollsign.Position, VrRollsign.Up, VrRollsign.Into, scale, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z);
+				return FromWorld(p, x, y, z);
+			}
+			foreach (bool _ in Move(h, R(0.1, 0.6), OnIt)) yield return true;
+			foreach (bool _ in Close(h, 1f, R(0.0, 0.15))) yield return true;
+			if (VrRollsign.Holder != h.H) { h.Grip = 0f; yield break; }
+			int car = VrRollsign.At == VrRollsign.Where.Hole ? VrRollsign.Car : train.CameraCar;
+			VrRollsign.Sign sign = VrRollsign.At == VrRollsign.Where.Hole ? VrRollsign.In : VrRollsign.Signs[random.Next(VrRollsign.Signs.Count)];
+			bool other = VrRollsign.At == VrRollsign.Where.Hole ? VrRollsign.Other : Chance(0.5);
+			double angle = VrRollsign.At == VrRollsign.Where.Hole ? VrRollsign.Crank : R(-3.0, 3.0);
+			Pose AtHole(double away)
+			{
+				if (!VrRollsign.Hole(train, car, sign, other, out Vector3 hole, out Vector3 inward, out Vector3 up)) return h.At;
+				VrRollsign.AtWall(h.H, VrRollsign.SleeveAt(hole, inward, up, angle) - inward * away, inward, up, scale, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z);
+				return FromWorld(p, x, y, z);
+			}
+			if (VrRollsign.Hole(train, car, sign, other, out Vector3 mouth, out _, out _) && Near(mouth, 1.7))
+			{
+				Did("winding");
+				foreach (bool _ in Move(h, R(0.1, 0.8), () => AtHole(0.10))) yield return true;
+				foreach (bool _ in Move(h, R(0.05, 0.4), () => AtHole(0.0))) yield return true;
+				for (int k = random.Next(1, 6); k > 0; k--)
+				{
+					double from = angle, to = angle + R(-20.0, 20.0), time = R(0.2, 3.0), start = now;
+					while (now - start < time)
+					{
+						angle = from + (to - from) * (now - start) / time;
+						h.At = AtHole(0.0);
+						yield return true;
+					}
+					if (Chance(0.05)) { h.Tracked = false; foreach (bool _ in Wait(R(0.02, 0.6))) yield return true; h.Tracked = true; }
+					if (Chance(0.3)) foreach (bool _ in Wait(R(0.0, 1.0))) yield return true;
+				}
+				if (Chance(0.5)) foreach (bool _ in Move(h, R(0.05, 0.4), () => AtHole(0.2))) yield return true;
+			}
+			else
+			{
+				for (int k = random.Next(1, 4); k > 0; k--)
+				{
+					Pose to = new Pose { P = head.P + new Vector3(R(-0.5, 0.5), R(-0.7, 0.3), R(-0.6, -0.1)), Q = Random(1.0) };
+					foreach (bool _ in Move(h, R(0.03, 0.7), () => to)) yield return true;
+				}
+			}
+			h.Grip = 0f;
+			foreach (bool _ in Move(h, R(0.1, 0.4), () => Rest(h))) yield return true;
+		}
+
+		/// <summary>The front sign's knob: gripped, and turned with the wrist.</summary>
+		private static IEnumerable<bool> Knob(Hand h)
+		{
+			h.Doing = "on the front sign's knob";
+			Did("front sign");
+			TrainBase train = TrainManager.PlayerTrain;
+			double wrist = R(1.5, 4.0);
+			Pose OnIt()
+			{
+				if (!VrFrontSign.Dial(train, out Vector3 at, out Vector3 inward, out Vector3 up)) return h.At;
+				VrFrontSign.OnKnob(h.H, at - inward * VrFrontSign.Height, inward, up, wrist, VrRenderer.PlayerScale, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z);
+				return FromWorld(p, x, y, z);
+			}
+			foreach (bool _ in Move(h, R(0.1, 0.6), OnIt)) yield return true;
+			for (int k = random.Next(1, 4); k > 0; k--)
+			{
+				foreach (bool _ in Close(h, 1f, R(0.0, 0.15))) yield return true;
+				double from = wrist, to = wrist + R(-3.0, 3.0), time = R(0.05, 0.8), start = now;
+				while (now - start < time)
+				{
+					wrist = from + (to - from) * (now - start) / time;
+					h.At = OnIt();
+					yield return true;
+				}
+				foreach (bool _ in Close(h, 0f, R(0.0, 0.15))) yield return true;
+			}
+			h.Grip = 0f;
+			foreach (bool _ in Move(h, R(0.1, 0.4), () => Rest(h))) yield return true;
+		}
+
 		/// <summary>A window's top bar or a cord's handle: taken, and pulled about.</summary>
 		private static IEnumerable<bool> Pull(Hand h, string name, Func<Vector3> handle, Func<Vector3> down, double travel)
 		{
@@ -842,6 +1037,7 @@ namespace OpenBve.Graphics
 			TrainBase train = TrainManager.PlayerTrain;
 			h.Open();
 			double p = random.NextDouble();
+			if (p < 0.08 && OnDisplay(train) is TouchElement[] zones && Near(VrSelfTest.Centre(zones[0]), 1.7)) { h.Act = Display(h).GetEnumerator(); return; }
 			if (p < 0.40)
 			{
 				List<VrCabButtons.Button> near = VrCabButtons.Buttons.Where(b => b.Placed && Near(b.Face, 1.7)).ToList();
@@ -889,6 +1085,10 @@ namespace OpenBve.Graphics
 			}
 			if (p < 0.88) { h.Act = Button(h, on => h.Primary = on, R(0.03, 0.8), "door button").GetEnumerator(); return; }
 			if (p < 0.89) { h.Act = Button(h, on => h.Secondary = on, R(0.03, 1.5), "Y or B").GetEnumerator(); return; }
+			if (p < 0.92 && VrRadio.Made && VrRadio.Enabled) { h.Act = Radio(h).GetEnumerator(); return; }
+			if (p < 0.95 && VrPhoto.Made && VrPhoto.Enabled) { h.Act = Photo(h).GetEnumerator(); return; }
+			if (p < 0.98 && VrRollsign.Made && !VrWalk.Seated) { h.Act = SignKey(h).GetEnumerator(); return; }
+			if (p < 0.98 && VrFrontSign.Made && VrFrontSign.Dial(train, out Vector3 dial, out _, out _) && Near(dial, 1.7)) { h.Act = Knob(h).GetEnumerator(); return; }
 			h.Act = Wander(h, R(0.3, 2.0)).GetEnumerator();
 		}
 

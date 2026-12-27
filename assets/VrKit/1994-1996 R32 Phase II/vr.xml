@@ -2,6 +2,9 @@
 <!-- OpenBVE VR kit for the 1994-1996 R32 Phase II (SMEE, step 12). Nothing in the train's own folder is changed. DESIGN §17.16.
      The master controller, brake handle and reverser key are found by the handle scanner (step 6); the key is pinched. -->
 <VrCab version="1" division="B">
+  <!-- What this cab is known by, whatever the train's folder is called (vr-dev/tools/kit_cab.py; DESIGN §17.49). -->
+  <Cab part="3D Cab/Cab.b3d" shape="87c9e3a090c51a1c224226cdef301f66" />
+  <Cab part="Cars/R32 Exterior/Interior/Cab/Cab.b3d" shape="c9bafd6121b4fcd171a8e7d3077f33fd" />
   <!-- The horn is a pull cord over the windscreen (3D Cab/Cab.b3d, picture HornCord.png): take its handle and pull it
        down; it blows while it's down and springs back up when you let go. -->
   <Cord control="40" name="horn cord" from="3D Cab/Cab.b3d" texture="HornCord.png" travel="0.035" action="Command:HornPrimary" />
@@ -62,4 +65,19 @@
        same wall. The left side has no window here (a blank wall over the corner seat). -->
   <Window part="3D Cab/Cab.b3d" photo="CabWallWindow.png" size="512,1024" frame="41,34,341,317" pane="46,53,336,303" sill="517"
           control="30" conductor="R32 Exterior/Interior/Cab/Cab.b3d" />
+
+  <!-- The roll signs (DESIGN §17.53): the key on your belt goes into the sign box by the window in the passenger car, and winds
+       them; every car's follow. The pictures are the train's own rolls; `first` and `step` are the middles of their readings in
+       pixels, `start` is the one the train's files leave on show. One box in each side wall of a car: `hole` is the one on the
+       left, looking ahead. -->
+  <RollSign name="north" control="220" part="NorthDestination.b3d" size="6377" first="101.9" step="153.127" start="13" hole="-1.396,2.693,-3.292" inward="-1,0,0"
+            readings="Astoria Blvd|Bedford Pk Blvd|Broad Channel|Canal St|Chambers St|City Hall|Continental Av Forest Hills|Court Square|Crescent St|Ditmars Blvd Astoria|Eastern Parkway|Essex St|Euclid Av|Franklin Av Fulton St|Jamaica Center Parsons/Archer|Metropolitan Av|Queens Plaza|Queensboro Plaza|W 4 Street|8 Avenue|21 Street Queensbridge|36 Street|42 Street Times Square|57 St/6 Av|57 St/7 Av|59 Street Columbus Cir|111 Street|121 Street|145 Street|167 Street Grand Conc|168 Street|175 Street G W Bridge|179 Street Jamaica|Dyckman St|205 Street|207 Street|North Terminal|Not In Service|Special|Shuttle" />
+  <RollSign name="south" control="221" part="SouthDestination.b3d" size="6840" first="103.2" step="153.095" start="22" hole="-1.396,2.439,-3.292" inward="-1,0,0"
+            readings="Atlantic Av|Bay Parkway|Bergen Street|Brighton Beach|Broad St|Broadway Lafayette St|Canal St|Chambers St|Church Av|Stillwell Av Coney Island|Crescent St|Eastern Parkway|Euclid Av|Mott Av Far Rockaway|Grand St|Hoyt-Schermerhorn|Jamaica Center Parsons/Archer|Howard Beach JFK Airport|Kings Highway|Lefferts Blvd|Myrtle Av|Pacific Street|Prospect Park|Queensboro Plaza|Rockaway Park|Rockaway Pkwy|Rockaways|Smith-9 St|Union Tpk Kew Gardens|W 4 Street|Whitehall St South Ferry|World Trade Center|2 Avenue|9 Avenue|18 Avenue McDonald Av|34 St/6 Av|34 St/8 Av|36 Street|42 Street Times Square|47-50 St/6 Av|59 Street|95 Street|South Terminal" />
+  <RollSign name="route" control="222" part="RouteSide.b3d" size="6694" first="107" step="147.812" last="6337" start="36" hole="-1.396,2.185,-3.292" inward="-1,0,0"
+            readings="JFK Express|A Washington Hts/8 Av-Fulton|C 8 Avenue/Fulton St|C diamond Concourse/8 Av-Fulton|H Rockaway Shuttle|E Queens Blvd/8 Avenue|F Queens Blvd/6 Av-Culver|F 6 Avenue/Culver|G Queens Blvd/Crosstown|R Queens Blvd/Bway-4 Av|R Queens Blvd/Broadway|S 63 Street Shuttle|W diamond Astoria/Broadway|N Astoria/Bway-Sea Beach|B yellow Broadway/West End|B yellow diamond Astoria/Bway-West End|D yellow Broadway/Brighton|Q yellow Broadway/Brighton|D Concourse/6 Av-Brighton|D Concourse/6 Avenue|Q 6 Avenue/Brighton|B 6 Avenue/West End|B Washington Hts/6 Av-West End|B West End Shuttle|B diamond Washington Hts/6 Avenue|K Washington Hts/8 Avenue|S 6 Avenue Shuttle|V via 6 Avenue|M Myrtle Av/Nassau St|M Myrtle Av Shuttle|M diamond Myrtle-Nassau/West End|R diamond Nassau St/4 Avenue|Z|J Jamaica/Nassau St|J diamond Jamaica-Nassau/Brighton|L 14 Street/Canarsie|S Franklin Av Shuttle|P|T|U|X|Y|Shuttle" />
+  <!-- The front sign: flip dots, set with the knob on the cab's Luminator dial (painted on Cab.b3d), as many places round it as
+       the dial has. -->
+  <FrontSign name="front" control="224" part="FlipDot/" folder="Cars/FlipDot" start="19" onto="Cab.b3d" dial="1.418,2.8905,7.934" push="1,0,0"
+             places="BLANK|A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P|Q|R|S|T|U|V|W|X|Y|Z|TEST|TEST|TEST|0|9|8|7|6|5|4|3|2|1" />
 </VrCab>

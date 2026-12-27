@@ -69,6 +69,15 @@ namespace OpenBve
 			return n;
 		}
 
+		/// <summary>OpenBVE VR: a sound of the cab's own, read in now. (The others are read when they first play: a button's first
+		/// press was late, or silent: DESIGN §17.53.)</summary>
+		internal SoundBuffer RegisterNow(string path, double radius)
+		{
+			SoundBuffer b = RegisterBuffer(path, radius);
+			if (b != null && b.Loaded == SoundBufferState.NotLoaded) LoadBuffer(b);
+			return b;
+		}
+
 		public Sounds(HostInterface currentHost) : base(currentHost)
 		{
 		}

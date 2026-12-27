@@ -20,6 +20,12 @@ mkdir -p "$STAGE/OpenBVE VR"
 rm -f "$STAGE/OpenBVE VR/Data/VrKit/R142 Route System Update v1.0.1/LeftDoorPanel.png"
 # nor the builder's user name
 if named="$(grep -rlaiF "Users\\${USERNAME:-?}\\" "$STAGE")"; then echo "$named" | head -3; echo "these carry the path they were built in: build with -p:DebugType=none -p:DebugSymbols=false"; exit 1; fi
+# nor a multiplayer of its own: that is OBND's, whose servers players buy for it (DESIGN §17.50; the self-test looks too).
+# Nothing packed here may join two PCs, whoever asks (OBND's own program has a setup of its own), and only OpenBVE's own look
+# for a new version uses the web
+joins="$( (cd "$STAGE/OpenBVE VR" && find . \( -iname "*.dll" -o -iname "*.exe" \) -print0 | LC_ALL=C xargs -0 grep -laE "System\.Net\.(Sockets|WebSockets|Http)|HttpListener|WebClient|NetTcpBinding|HttpBinding|Remoting\.Channels|PeerToPeer|Steamworks|steam_api"
+  cd "$REPO" && grep -rlE --include="*.cs" '^[^"]*(System\.Net\b|WebRequest|WebClient|TcpClient|TcpListener|UdpClient)' source | grep -v "^source/OpenBVE/UserInterface/formMain.cs$" | grep -v "/obj/") || true)"
+if [ -n "$joins" ]; then echo "$joins"; echo "these can join players' PCs: multiplayer is OBND's, and there is to be none here. Not packed."; exit 1; fi
 sed -i "s/Version = \"[0-9.]*\"/Version = \"$VERSION\"/" "$HERE/Setup.cs"
 sed -i "s/AssemblyVersion(\"[0-9.]*\")/AssemblyVersion(\"$VERSION.0\")/" "$HERE/Setup.cs"
 W() { cygpath -w "$1"; }

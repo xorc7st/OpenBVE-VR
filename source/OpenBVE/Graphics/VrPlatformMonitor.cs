@@ -15,7 +15,8 @@
 //     the platform side back along the train, counts as looking at the platform. The first CLOSE at a stop without a
 //     look is logged, and nothing is stopped (as the zebra board: "keep logging it it might be used to penalize users
 //     in the future").
-// Driver mode only (the conductor watches the platform from the train). vr.cfg platformMonitors=false turns it off.
+// Driver mode only (the conductor watches the platform from the train). Off until it's turned on: Settings, "OPTO
+// cameras" (vr.cfg optoCameras=; DESIGN §17.52).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -37,8 +38,8 @@ namespace OpenBve.Graphics
 {
 	internal static class VrPlatformMonitor
 	{
-		/// <summary>vr.cfg platformMonitors=: on unless turned off.</summary>
-		internal static bool Enabled = true;
+		/// <summary>The settings page's "OPTO cameras": off unless turned on (the owner's wish).</summary>
+		internal static bool Enabled;
 		/// <summary>A camera's picture (4:3).</summary>
 		internal const int PictureWidth = 320, PictureHeight = 240;
 		/// <summary>One camera is redrawn every this many headset frames (72 Hz: 12 pictures a second in all).</summary>
@@ -122,7 +123,6 @@ namespace OpenBve.Graphics
 		internal static void Build(TrainBase train)
 		{
 			Reset();
-			ReadSetting();
 			// built even when turned off: the settings page can turn them on in the train (DESIGN §17.31)
 			if (VrConductor.Requested || train?.Cars == null || train.Cars.Length == 0) return;
 			if (!VrRenderer.Requested && !VrSelfTest.Requested) return;
@@ -373,7 +373,7 @@ namespace OpenBve.Graphics
 				statsRenders = 0;
 				renderClock.Reset();
 			}
-			if (live == null) return;
+			if (live == null || VrPhoto.Drew) return; // (one extra picture a frame: the camera in your hand has had it)
 			frame++;
 			if (frame % Math.Max(1, RenderEvery) != 0) return;
 			next = (next + 1) % live.Count;
@@ -419,9 +419,29 @@ namespace OpenBve.Graphics
 		/// <summary>Draws a camera's view into its spare picture, then shows that.</summary>
 		internal static void Render(NewRenderer r, Camera c)
 		{
+			int back = 1 - c.Shown;
+			GL.BindFramebuffer(FramebufferTarget.Framebuffer, c.Fbo);
+			GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, c.Pictures[back], 0);
+			renderClock.Start();
+			Draw(r, c.Fbo, PictureWidth, PictureHeight, CameraFov, c.Position, c.Direction, c.Up);
+			renderClock.Stop();
+			statsRenders++;
+			Rendered++;
+			c.Renders++;
+			GL.BindTexture(TextureTarget.Texture2D, c.Pictures[back]);
+			GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+			GL.BindTexture(TextureTarget.Texture2D, 0);
+			c.Shown = back;
+			Show(c);
+		}
+
+		/// <summary>The game's view from somewhere else, drawn into a framebuffer of this size the way a headset eye is: for these
+		/// cameras, and the one in your hand (VrPhoto). fov: how high it sees (radians). Everything is as it was afterwards.</summary>
+		internal static void Draw(NewRenderer r, int fbo, int w, int h, double fov, Vector3 from, Vector3 ahead, Vector3 upright)
+		{
 			LibRender2.Cameras.CameraProperties cam = r.Camera;
 			Vector3 pos = cam.AbsolutePosition, dir = cam.AbsoluteDirection, up = cam.AbsoluteUp, side = cam.AbsoluteSide;
-			Vector3 s = SideOf(c.Direction, c.Up);
+			Vector3 s = SideOf(ahead, upright);
 			int width = r.Screen.Width, height = r.Screen.Height;
 			double aspect = r.Screen.AspectRatio, vAngle = cam.VerticalViewingAngle, hAngle = cam.HorizontalViewingAngle;
 			double tl = r.VrTanLeft, tr = r.VrTanRight, tu = r.VrTanUp, td = r.VrTanDown;
@@ -430,17 +450,15 @@ namespace OpenBve.Graphics
 			string[] stats = r.VrStatsLines;
 			string notice = r.VrNoticeText;
 			int fb = FrameBufferObject.DefaultFramebuffer;
-			int back = 1 - c.Shown;
 			try
 			{
-				GL.BindFramebuffer(FramebufferTarget.Framebuffer, c.Fbo);
-				GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, c.Pictures[back], 0);
-				FrameBufferObject.DefaultFramebuffer = c.Fbo;
-				r.Screen.Width = PictureWidth;
-				r.Screen.Height = PictureHeight;
-				double tv = Math.Tan(0.5 * CameraFov), th = tv * PictureWidth / PictureHeight;
+				GL.BindFramebuffer(FramebufferTarget.Framebuffer, fbo);
+				FrameBufferObject.DefaultFramebuffer = fbo;
+				r.Screen.Width = w;
+				r.Screen.Height = h;
+				double tv = Math.Tan(0.5 * fov), th = tv * w / h;
 				r.VrTanLeft = -th; r.VrTanRight = th; r.VrTanUp = tv; r.VrTanDown = -tv;
-				cam.VerticalViewingAngle = CameraFov;
+				cam.VerticalViewingAngle = fov;
 				r.VrCullSet = false;
 				r.VrEyeActive = true;
 				r.VrReuseFaceLists = false;
@@ -449,22 +467,19 @@ namespace OpenBve.Graphics
 				r.VrOneSpace = true;
 				if (!reversed) GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne);
 				r.ReversedDepth = true;
-				cam.SetEyePose(c.Position, c.Direction, c.Up, s);
-				renderClock.Start();
+				cam.SetEyePose(from, ahead, upright, s);
+				LibRender2.Textures.TextureManager.VrHoldMoving = true;
 				r.RenderScene(0.0, 0.0);
-				renderClock.Stop();
-				statsRenders++;
 				// see-through things (lamp light cones, glass) leave the picture partly transparent, and the screen would
 				// then show its dark housing through them: the picture is made opaque
 				GL.ColorMask(false, false, false, true);
 				GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 				GL.Clear(ClearBufferMask.ColorBufferBit);
 				GL.ColorMask(true, true, true, true);
-				Rendered++;
-				c.Renders++;
 			}
 			finally
 			{
+				LibRender2.Textures.TextureManager.VrHoldMoving = false;
 				if (!reversed) GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.NegativeOneToOne);
 				r.ReversedDepth = reversed;
 				r.VrOneSpace = oneSpace;
@@ -486,11 +501,6 @@ namespace OpenBve.Graphics
 				cam.SetEyePose(pos, dir, up, side);
 				r.ResetOpenGlState();
 			}
-			GL.BindTexture(TextureTarget.Texture2D, c.Pictures[back]);
-			GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
-			GL.BindTexture(TextureTarget.Texture2D, 0);
-			c.Shown = back;
-			Show(c);
 		}
 
 		/// <summary>The station's monitors you're looking at, or out of the window back along the platform.</summary>
@@ -578,26 +588,6 @@ namespace OpenBve.Graphics
 		}
 
 		// ---- helpers ----
-
-		/// <summary>vr.cfg: platformMonitors=false (or 0) turns them off.</summary>
-		private static void ReadSetting()
-		{
-			try
-			{
-				string file = Path.Combine(Program.FileSystem.SettingsFolder, "vr.cfg");
-				if (!File.Exists(file)) return;
-				foreach (string line in File.ReadAllLines(file))
-				{
-					string[] kv = line.Split('=');
-					if (kv.Length == 2 && kv[0].Trim().Equals("platformmonitors", StringComparison.OrdinalIgnoreCase))
-					{
-						string v = kv[1].Trim().ToLowerInvariant();
-						Enabled = !(v == "false" || v == "0" || v == "off");
-					}
-				}
-			}
-			catch (Exception) { }
-		}
 
 		private static void WritePlaceholder(string file)
 		{

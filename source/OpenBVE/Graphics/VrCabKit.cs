@@ -2,7 +2,8 @@
 //
 // vr.xml says what a train's cab has for VR on top of its own files: extra parts to attach to the cab (<Attach>) and the
 // pushable buttons (<Button>). It is looked for first in the train's own folder (a train author can ship one), then in our
-// kit, Data\VrKit\<train folder name>\vr.xml, so nothing in the train's folder has to change.
+// kit, Data\VrKit\<train folder name>\vr.xml, so nothing in the train's folder has to change. A train in a folder of another
+// name gets the kit made for the same cab (<Cab part shape>, VrCabShape, DESIGN §17.49).
 //
 //   <VrCab version="1" division="A">
 //     <Attach object="LightsButton.animated" position="0.876,1.955,6.98" yaw="0" />
@@ -65,6 +66,10 @@
 //   those positions (reverse is as far the other way), `cover` the outline painted over so the flat arrow is gone, with
 //   the picture's `clean` (right, down) pixels away, `mark` the labels' dots the painted arrow hides, copied from
 //   others, seven numbers each: from x, y, half its width, height, to x, y, and 1 (or -1: turned left for right).
+// <RollSign>, <FrontSign>: the older trains' roll signs and front sign, changed by hand (VrRollsign, VrFrontSign,
+//   DESIGN §17.53).
+// <ProgramSign>, <ProgramFront>, <ProgramRoute>: the newer trains' signs, and a train's own list of programs (VrProgram,
+//   DESIGN §17.54).
 // <Remove part texture>: what of the cab part `part` is drawn with the picture `texture` isn't drawn (nor in your way):
 //   scenery made only for the seated desktop view, such as the R62a's painted picture of its own interior, which stands
 //   1.5 m long in the aisle behind the driver (DESIGN §17.42).
@@ -165,6 +170,13 @@ namespace OpenBve.Graphics
 			{
 				// conductor mode: the driver's cab isn't shown (VrConductor.HideCab), so car 1 keeps its whole body
 			}
+			else if (VrRenderer.Alone && !VrSelfTest.Requested)
+			{
+				// no headset: the cab and the body are never drawn together, so the train stays as its files have it, as in
+				// OpenBVE itself (DESIGN §17.48). Should a headset turn up after all, it's done at its first frame in the cab.
+				VrOneBody.Pending = train;
+				Program.FileSystem.AppendToLogFile("VR: one body: no headset, so the train is left whole.");
+			}
 			else if (train.Cars[train.DriverCar].CurrentCarSection == LibRender2.Trains.CarSectionType.Interior)
 			{
 				VrOneBody.PlaceAndApply(train);
@@ -174,6 +186,13 @@ namespace OpenBve.Graphics
 				VrOneBody.Pending = train;
 			}
 			if (VrOneBody.Pending == null) VrWalk.StartAll(train);
+			if (!VrRenderer.Alone || VrSelfTest.Requested)
+			{
+				VrRadio.Build(train); // the crew's radio, on the belt (DESIGN §17.51)
+				VrRollsign.Build(train); // and the key for the roll signs (DESIGN §17.53)
+				VrPhoto.Build(train); // and the camera on your chest (DESIGN §17.56)
+			}
+			VrProgram.Build(train); // what the newer trains' signs say (DESIGN §17.54)
 			return loaded;
 		}
 
@@ -191,11 +210,16 @@ namespace OpenBve.Graphics
 			VrCord.Reset();
 			VrReverser.Reset();
 			VrIntercom.Close();
+			VrRadio.Reset();
+			VrRollsign.Reset();
+			VrFrontSign.Reset();
+			VrPhoto.Reset();
+			VrProgram.Reset();
 			Source = null;
 			Division = "";
 			Attached = 0;
 			Faults = 0;
-			string file = Find(train);
+			string file = Find(train.TrainFolder);
 			if (file == null)
 			{
 				Program.FileSystem.AppendToLogFile("VR: no vr.xml for this train (looked in its folder and in Data\\VrKit).");
@@ -230,6 +254,9 @@ namespace OpenBve.Graphics
 				VrCord.Reset();
 				VrReverser.Reset();
 				VrTod.Reset();
+				VrRollsign.Reset();
+				VrFrontSign.Reset();
+				VrProgram.Reset();
 				VrCabLift.Rebuild();
 				NoConductor();
 				VrNotice.Show("This train's VR controls couldn't be loaded:\nits vr.xml is damaged. Run Setup again.", 12.0);
@@ -238,6 +265,9 @@ namespace OpenBve.Graphics
 			NoConductor();
 			if (Faults > 0) VrNotice.Show(Faults + (Faults == 1 ? " part" : " parts") + " of this train's VR controls couldn't be loaded.\nRun Setup again if something is missing.", 10.0);
 			if (Buttons.Exists(b => b.Talk != VrIntercom.Line.None)) VrIntercom.Prepare(); // the microphone, ready but not running
+			// the clicks: read in now, so that the first press of a button is heard
+			string common = Path.Combine(Path.Combine(Program.FileSystem.DataFolder, "VrKit"), "Common");
+			if (Program.Sounds != null && Directory.Exists(common)) foreach (string wav in Directory.GetFiles(common, "*.wav")) VrCabButtons.ClickSound(Path.GetFileName(wav));
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: loaded {0}: division {1}, {2} part(s) attached, {3} button(s), {4} lamp(s){5}{6}.",
 				file, Division.Length > 0 ? Division : "-", Attached, Buttons.Count, Lamps.Count, VrDoorPanel.Configured ? ", a door panel" : "",
 				VrConductor.Configured ? ", a conductor's panel in car " + VrConductor.Car : ""));
@@ -275,9 +305,10 @@ namespace OpenBve.Graphics
 			VrAiConductor.Loaded(); // driver + AI conductor: on, or why not
 		}
 
-		internal static string Find(TrainBase train)
+		/// <summary>The vr.xml for a train's folder: its own, or our kit named after that folder, or the kit made for the same
+		/// cab (VrCabShape). Null: none.</summary>
+		internal static string Find(string folder)
 		{
-			string folder = train.TrainFolder;
 			if (string.IsNullOrEmpty(folder))
 			{
 				return null;
@@ -289,7 +320,7 @@ namespace OpenBve.Graphics
 			}
 			string name = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 			string kit = Path.Combine(Path.Combine(Path.Combine(Program.FileSystem.DataFolder, "VrKit"), name), "vr.xml");
-			return File.Exists(kit) ? kit : null;
+			return File.Exists(kit) ? kit : VrCabShape.KitFor(folder);
 		}
 
 		private static void Load(TrainBase train, string file)
@@ -301,6 +332,7 @@ namespace OpenBve.Graphics
 			{
 				throw new InvalidDataException("the root element must be <VrCab>");
 			}
+			VrCabShape.Rename(train, doc);
 			Division = root.GetAttribute("division").Trim().ToUpperInvariant();
 			string folder = Path.GetDirectoryName(file) ?? "";
 			// The conductor's panel is copied first, before buttons are lifted (folded) out of the driver's panel; the door
@@ -384,6 +416,8 @@ namespace OpenBve.Graphics
 					ParseLamp(train, e, null);
 					if (VrConductor.PanelOf(e.GetAttribute("from"), Vec(e, "at", Vector3.Zero)) >= 0) twins.Add(e);
 					break;
+				case "Cab":
+					break; // what the kit is known by (VrCabShape)
 				case "Doors":
 				case "DoorPanel":
 					break; // done above
@@ -400,6 +434,21 @@ namespace OpenBve.Graphics
 					break;
 				case "Remove":
 					VrCabLift.Remove(train, -1, e.GetAttribute("part"), null, null, e.GetAttribute("texture"), "the cab's " + e.GetAttribute("texture"));
+					break;
+				case "RollSign":
+					VrRollsign.Configure(train, e);
+					break;
+				case "FrontSign":
+					VrFrontSign.Configure(train, e);
+					break;
+				case "ProgramSign":
+					VrProgram.Configure(train, e);
+					break;
+				case "ProgramFront":
+					VrProgram.Front(train, e);
+					break;
+				case "ProgramRoute":
+					VrProgram.Route(e);
 					break;
 				case "TodSounds":
 					break; // read with the plugin (VrTod.LoadPlugin), before the cab is built
@@ -686,6 +735,27 @@ namespace OpenBve.Graphics
 				elements[first + i] = o;
 			}
 			group.Elements = elements;
+		}
+
+		/// <summary>The crew's own things, which hang on the belt or the chest or go about in a hand: added to a car, but no part of
+		/// it.</summary>
+		internal static bool Carried(AnimatedObject o) => VrRadio.Is(o) || VrRollsign.Is(o) || VrPhoto.Is(o);
+
+		/// <summary>A model placed with its origin and its axes here (a part's own coordinates to these; objects have z mirrored:
+		/// VrCabTouch.ModelToWorld).</summary>
+		internal static Matrix4D Matrix(Vector3 o, Vector3 x, Vector3 y, Vector3 z) => new Matrix4D(
+			new Vector4(x.X, x.Y, -x.Z, 0),
+			new Vector4(y.X, y.Y, -y.Z, 0),
+			new Vector4(-z.X, -z.Y, z.Z, 0),
+			new Vector4(o.X, o.Y, -o.Z, 1));
+
+		/// <summary>Puts a part here in the world, for this frame.</summary>
+		internal static void Put(AnimatedObject part, Vector3 o, Vector3 x, Vector3 y, Vector3 z)
+		{
+			ObjectState s = part.internalObject;
+			s.Rotate = Matrix4D.Identity;
+			s.Scale = Matrix4D.Identity;
+			s.Translation = Matrix(o, x, y, z);
 		}
 
 		/// <summary>Are these control numbers (vrstate[n], and `more` after it) there to use? Logged if not.</summary>

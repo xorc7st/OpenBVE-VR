@@ -8,7 +8,8 @@
 //   <Tod source="..\R142 Route System Update v1.0.1" plugin="BVEC_ATS.dll"
 //        from="bl; br; tl" to="bl; br; tl" lift="0.002" screen="0" />
 //
-//   source  the R142's folder, relative to this train's folder. Nothing in it or in this train's folder is written by us.
+//   source  the R142's folder, relative to this train's folder (or else any train there with the R142's cab). Nothing in
+//           it or in this train's folder is written by us.
 //   plugin  run this plugin (from `source`, with `source` as its train folder) in place of this train's own ats.cfg
 //           plugin: it is the TOD's brain, and it reads its programs, train sets and announcements from `source`.
 //   from    the R142's TOD screen corners (bottom-left; bottom-right; top-left), its cab's coordinates.
@@ -31,6 +32,7 @@ using OpenBveApi.Colors;
 using OpenBveApi.Interface;
 using OpenBveApi.Math;
 using OpenBveApi.Objects;
+using TrainManager.Car;
 using TrainManager.Trains;
 using Vector3 = OpenBveApi.Math.Vector3;
 
@@ -48,10 +50,17 @@ namespace OpenBve.Graphics
 		internal static Vector3 Middle, Facing;
 		/// <summary>The R142 → this cab move (the renderer's flipped-z coordinates, like a part's state translation).</summary>
 		internal static Matrix4D Place = Matrix4D.Identity;
+		/// <summary>The R142's screen's corners (bottom left, bottom right, top left), its cab's coordinates: what Place moves here.</summary>
+		internal static Vector3[] From;
+		/// <summary>The pages' own parts, as they were put in this cab.</summary>
+		internal static readonly List<AnimatedObject> Pages = new List<AnimatedObject>();
 
 		internal static void Reset()
 		{
 			Configured = false;
+			From = null;
+			Pages.Clear();
+			glassOf = null;
 			Source = null;
 			Parts = Zones = Screens = 0;
 			Place = Matrix4D.Identity;
@@ -71,7 +80,7 @@ namespace OpenBve.Graphics
 			XmlElement e;
 			try
 			{
-				string file = VrCabKit.Find(train);
+				string file = VrCabKit.Find(train.TrainFolder);
 				if (file == null) return false;
 				XmlDocument doc = new XmlDocument();
 				doc.Load(file);
@@ -182,7 +191,16 @@ namespace OpenBve.Graphics
 				return null;
 			}
 			string folder = Path.GetFullPath(Path.Combine(train.TrainFolder, source.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
-			return Directory.Exists(folder) ? folder : null;
+			if (Directory.Exists(folder)) return folder;
+			// that train in a folder of another name: the one with its cab (DESIGN §17.49)
+			string beside = Path.GetDirectoryName(folder), kit = Path.GetFileName(folder);
+			if (!Directory.Exists(beside)) return null;
+			foreach (string dir in Directory.GetDirectories(beside))
+			{
+				string its = VrCabShape.KitFor(dir);
+				if (its != null && string.Equals(Path.GetFileName(Path.GetDirectoryName(its)), kit, StringComparison.OrdinalIgnoreCase)) return dir;
+			}
+			return null;
 		}
 
 		/// <summary>vr.xml &lt;Tod&gt;: attach the R142's TOD pages and touch zones to this cab.</summary>
@@ -208,6 +226,7 @@ namespace OpenBve.Graphics
 			Source = folder;
 			double lift = VrCabKit.Num(e, "lift", 0.002);
 			Place = Fit(from, to, lift);
+			From = from;
 			Parts = AttachPages(train, folder, e.HasAttribute("panel") ? e.GetAttribute("panel") : "Panel.animated");
 			Zones = MakeZones(cab, folder, e.HasAttribute("touch") ? e.GetAttribute("touch") : "Panel.animated.xml");
 			int screen = (int)VrCabKit.Num(e, "screen", 0);
@@ -220,6 +239,61 @@ namespace OpenBve.Graphics
 				"VR: TOD from {0}: {1} page part(s), {2} touch zone(s) on {3} screen(s), screen middle {4:0.000},{5:0.000},{6:0.000}; {7}.",
 				folder, Parts, Zones, Screens, Middle.X, Middle.Y, Middle.Z,
 				PluginSwapped ? "its plugin runs" : "its plugin is NOT running (the pages stay blank)"));
+		}
+
+		private static CarSection glassOf;
+		private static int glassZones;
+		private static bool glass;
+		private static Vector3 glassMiddle, glassFacing;
+
+		/// <summary>The glass that a cab's touch zones lie on, in its car's coordinates: the middle of them all, and the way it faces, out to you.
+		/// Where the zones are says so, on any train. False: there are too few to tell, or they aren't on one glass.</summary>
+		internal static bool Glass(CarBase car, CarSection cab, out Vector3 middle, out Vector3 facing)
+		{
+			int zones = 0;
+			foreach (ElementsGroup g in cab.Groups) zones += g?.TouchElements?.Length ?? 0;
+			if (cab != glassOf || zones != glassZones)
+			{
+				glassOf = cab;
+				glassZones = zones;
+				glass = false;
+				List<Vector3> on = new List<Vector3>(zones);
+				foreach (ElementsGroup g in cab.Groups)
+				{
+					foreach (TouchElement z in g?.TouchElements ?? Array.Empty<TouchElement>())
+					{
+						if (z?.Element?.States != null && z.Element.States.Length > 0) on.Add(VrCabTouch.ModelToWorld(z.Element.States[0].Translation, Vector3.Zero));
+					}
+				}
+				if (on.Count > 2)
+				{
+					Vector3 lo = on[0], hi = on[0], furthest = Vector3.Zero, square = Vector3.Zero;
+					foreach (Vector3 p in on)
+					{
+						lo = new Vector3(Math.Min(lo.X, p.X), Math.Min(lo.Y, p.Y), Math.Min(lo.Z, p.Z));
+						hi = new Vector3(Math.Max(hi.X, p.X), Math.Max(hi.Y, p.Y), Math.Max(hi.Z, p.Z));
+						if ((p - on[0]).NormSquared() > furthest.NormSquared()) furthest = p - on[0];
+					}
+					foreach (Vector3 p in on)
+					{
+						Vector3 n = Vector3.Cross(furthest, p - on[0]);
+						if (n.NormSquared() > square.NormSquared()) square = n;
+					}
+					if (square.NormSquared() > 1e-10)
+					{
+						square = Vector3.Normalize(square);
+						// up and back, as a display in a desk does; one that stands sideways faces the driver
+						double front = square.Y - square.Z;
+						if (Math.Abs(front) < 0.2) front = Vector3.Dot(square, car.Driver - on[0]);
+						glassFacing = front < 0.0 ? -1.0 * square : square;
+						glassMiddle = 0.5 * (lo + hi);
+						glass = on.TrueForAll(p => Math.Abs(Vector3.Dot(p - on[0], glassFacing)) < 0.02);
+					}
+				}
+			}
+			middle = glassMiddle;
+			facing = glassFacing;
+			return glass;
 		}
 
 		private static bool Corners(XmlElement e, string name, out Vector3[] corners)
@@ -338,6 +412,7 @@ namespace OpenBve.Graphics
 				parts.Add(c);
 			}
 			VrCabKit.AddTo(train, -1, parts);
+			Pages.AddRange(parts);
 			return parts.Count;
 		}
 

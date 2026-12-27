@@ -99,7 +99,8 @@ reader turn it the way the model is turned, and lower it with a model that stand
 
 - `index` is the station's number in the route (0 is the first `Track.Sta`).
 - `name` is there to check against.
-- `monitors="off"` turns off the platform CCTV monitors OpenBVE VR would put at that station; `auto` keeps them.
+- `monitors="off"` turns off the platform CCTV monitors OpenBVE VR would put at that station; `auto` keeps them. A player
+  only sees them with *OPTO cameras* turned on in Settings (off by default).
 
 ### `Interactable`
 

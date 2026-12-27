@@ -234,7 +234,7 @@ namespace OpenBve.Graphics
 		{
 			if (string.IsNullOrEmpty(sound)) return null;
 			string path = Path.Combine(train.TrainFolder, sound.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar));
-			if (File.Exists(path)) return Program.Sounds.RegisterBuffer(path, 10.0);
+			if (File.Exists(path)) return Program.Sounds.RegisterNow(path, 10.0);
 			Program.FileSystem.AppendToLogFile("VR: " + what + " " + path + " not found; " + without + ".");
 			return null;
 		}

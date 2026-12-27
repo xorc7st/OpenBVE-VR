@@ -6,8 +6,8 @@
 //   - a square escutcheon plate on the wall, over the painted switch (vr.xml lockplate=, its side in metres; 0: none);
 //   - a chrome rosette (lockdisc=, its radius) with the switch's three positions marked on it: OFF at the top, a step
 //     (45 degrees) either side for ON and CREW (VrKey.Step);
-//   - the barrel in the middle with a square keyway for the Vapor key's square tip, turned 45 degrees. The barrel turns
-//     with the key.
+//   - the barrel in the middle with a square keyway for the Vapor key's square end (3/8 inch, DESIGN §17.53), turned 45
+//     degrees. The barrel turns with the key.
 // The wall is found by looking along the keyhole into the panel's own model; the keyhole's mouth moves out onto the
 // barrel's face, so the key goes into the barrel. The faces carry the panel's own photo, projected straight out from the
 // wall triangle behind the keyhole (the owner: "make it use the texture of the existing door panel aswell"), so the
@@ -32,7 +32,9 @@ namespace OpenBve.Graphics
 		internal const double DefaultPlate = 0.055, DefaultDisc = 0.021;
 		/// <summary>Plate, rosette and barrel: each this far out from the one behind it (metres).</summary>
 		private const double PlateT = 0.003, DiscT = 0.003, BarrelT = 0.003;
-		private const double BarrelR = 0.0085, Keyway = 0.0032, KeywayDepth = 0.0085;
+		/// <summary>Keyway: from the middle to a corner. The key's own square is 6.5 mm there, 4.8 mm to its sides.</summary>
+		internal const double BarrelR = 0.0085, Keyway = 0.0070;
+		private const double KeywayDepth = 0.0085;
 		/// <summary>How far out of the wall the barrel's face (the keyhole's mouth) is.</summary>
 		internal const double Proud = PlateT + DiscT + BarrelT;
 

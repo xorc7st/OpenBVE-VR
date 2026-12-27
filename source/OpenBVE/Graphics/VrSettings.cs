@@ -105,9 +105,21 @@ namespace OpenBve.Graphics
 			},
 			new Setting
 			{
-				Name = "Platform monitors", Note = "OPTO CCTV at stations (driver)",
+				Name = "OPTO cameras", Note = "CCTV screens at stations (driver)",
 				Value = () => VrPlatformMonitor.Enabled ? "On" : "Off",
 				Step = d => VrPlatformMonitor.Enabled = !VrPlatformMonitor.Enabled
+			},
+			new Setting
+			{
+				Name = "Radio", Note = "on your belt; nobody is on the air yet",
+				Value = () => VrRadio.Enabled ? "On" : "Off",
+				Step = d => VrRadio.Enabled = !VrRadio.Enabled
+			},
+			new Setting
+			{
+				Name = "Camera", Note = "on your chest; photos go to your Pictures",
+				Value = () => VrPhoto.Enabled ? "On" : "Off",
+				Step = d => VrPhoto.Enabled = !VrPhoto.Enabled
 			},
 			new Setting
 			{
@@ -123,6 +135,12 @@ namespace OpenBve.Graphics
 			},
 			new Setting
 			{
+				Name = "Tunnel echo", Note = "and the train louder with a window open",
+				Value = () => VrAcoustics.Enabled ? "On" : "Off",
+				Step = d => VrAcoustics.Enabled = !VrAcoustics.Enabled
+			},
+			new Setting
+			{
 				Name = "Frame times", Note = "shown in the headset",
 				Value = () => VrRenderer.ShowStats ? "On" : "Off",
 				Step = d => { StatsFromCommandLine = false; VrRenderer.ShowStats = !VrRenderer.ShowStats; }
@@ -132,6 +150,12 @@ namespace OpenBve.Graphics
 				Name = "Desktop window", Note = "how often it shows the left eye",
 				Value = () => VrRenderer.MirrorEvery <= 0 ? "Off" : VrRenderer.MirrorEvery == 1 ? "Every frame" : "Every " + VrRenderer.MirrorEvery + " frames",
 				Step = d => { MirrorFromCommandLine = false; VrRenderer.MirrorEvery = MirrorSteps[Next(Array.IndexOf(MirrorSteps, NearestInt(MirrorSteps, VrRenderer.MirrorEvery)), d, MirrorSteps.Length)]; }
+			},
+			new Setting
+			{
+				Name = "Desktop picture", Note = "steady: level and smooth, for videos",
+				Value = () => VrSteady.Enabled ? "Steady" : "As you see it",
+				Step = d => VrSteady.Enabled = !VrSteady.Enabled
 			},
 			new Setting
 			{
@@ -210,8 +234,14 @@ namespace OpenBve.Graphics
 						case "farscenery":
 							if (number) VrRenderer.FarScenery = value <= 0.0 ? 0.0 : Clamp(value, 100.0, 100000.0);
 							break;
-						case "platformmonitors":
+						case "optocameras":
 							VrPlatformMonitor.Enabled = Yes(v);
+							break;
+						case "radio":
+							VrRadio.Enabled = Yes(v);
+							break;
+						case "camera":
+							VrPhoto.Enabled = Yes(v);
 							break;
 						case "microphone":
 							VrIntercom.Microphone = v == "auto" ? "" : kv.Value;
@@ -219,11 +249,17 @@ namespace OpenBve.Graphics
 						case "pavolume":
 							if (number) VrIntercom.Volume = Clamp(value, 0.0, VrIntercom.MaxVolume);
 							break;
+						case "echo":
+							VrAcoustics.Enabled = Yes(v);
+							break;
 						case "stats":
 							if (!StatsFromCommandLine) VrRenderer.ShowStats = Yes(v);
 							break;
 						case "mirror":
 							if (number && !MirrorFromCommandLine && value >= 0) VrRenderer.MirrorEvery = (int)Clamp(value, 0, 1000);
+							break;
+						case "steady":
+							VrSteady.Enabled = Yes(v);
 							break;
 						case "msaa":
 							if (number && !MsaaFromCommandLine && value >= 0) VrRenderer.RequestedMsaa = (int)Clamp(value, 0, 32);
@@ -238,6 +274,10 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: could not read vr.cfg: " + ex.Message);
 			}
 		}
+
+		/// <summary>The OPTO cameras' line up to 1.5.1, when they were on by default. It isn't read any more: it was written as true with
+		/// any other setting, so it doesn't say that somebody wanted them (DESIGN §17.52).</summary>
+		private const string Gone = "platformmonitors";
 
 		/// <summary>Why the last Save couldn't write vr.cfg (empty: it could); the settings page says so.</summary>
 		internal static string SaveFailed = "";
@@ -257,11 +297,15 @@ namespace OpenBve.Graphics
 					{ "vignette", "; dark edges while a stick moves you: 0 off, 1 light, 2 strong\r\nvignette=" + VrComfort.Vignette.ToString(Inv) },
 					{ "fastdrawing", "; draw the scenery from texture arrays, faster but softer: 0 off, else 256 or 512 pixels; from the next start\r\nfastDrawing=" + FastDrawing.ToString(Inv) },
 					{ "farscenery", "; scenery farther than this (metres) isn't drawn in the headset, for frame rate (0 = the game's viewing distance)\r\nfarScenery=" + VrRenderer.FarScenery.ToString("0", Inv) },
-					{ "platformmonitors", "; OPTO platform CCTV monitors at stations (driver mode)\r\nplatformMonitors=" + (VrPlatformMonitor.Enabled ? "true" : "false") },
+					{ "optocameras", "; OPTO: CCTV screens at stations with the platform cameras' pictures (driver mode)\r\noptoCameras=" + (VrPlatformMonitor.Enabled ? "true" : "false") },
+					{ "radio", "; the crew's radio on your belt\r\nradio=" + (VrRadio.Enabled ? "true" : "false") },
+					{ "camera", "; the camera on your chest: its photos go to your Pictures, in the folder OpenBVE VR\r\ncamera=" + (VrPhoto.Enabled ? "true" : "false") },
 					{ "microphone", "; the PA's microphone: auto, off, or (part of) a recording device's name\r\nmicrophone=" + (VrIntercom.Microphone.Length == 0 ? "auto" : VrIntercom.Microphone) },
 					{ "pavolume", "; how loud your voice is in the train's speakers, 0 to 2\r\npaVolume=" + VrIntercom.Volume.ToString("0.0", Inv) },
+					{ "echo", "; tunnels echo, and what's outside the car is louder with a window open\r\necho=" + (VrAcoustics.Enabled ? "true" : "false") },
 					{ "stats", "; frame times in the headset\r\nstats=" + (VrRenderer.ShowStats ? "true" : "false") },
 					{ "mirror", "; the desktop window shows the left eye every this many frames (0 = never)\r\nmirror=" + VrRenderer.MirrorEvery.ToString(Inv) },
+					{ "steady", "; the desktop window's picture is level and smooth, for videos\r\nsteady=" + (VrSteady.Enabled ? "true" : "false") },
 					{ "msaa", "; anti-aliasing samples per eye (0, 2, 4 or 8), from the next start\r\nmsaa=" + VrRenderer.RequestedMsaa.ToString(Inv) },
 					{ "graphics", "; how the eyes reach the headset's runtime: auto, opengl or d3d11\r\ngraphics=" + VrRenderer.Graphics },
 				};
@@ -277,7 +321,8 @@ namespace OpenBve.Graphics
 					{
 						int eq = line.IndexOf('=');
 						if (eq <= 0 || line.TrimStart().StartsWith(";")) continue;
-						if (!known.ContainsKey(line.Substring(0, eq).Trim().ToLowerInvariant())) lines.Add(line);
+						string key = line.Substring(0, eq).Trim().ToLowerInvariant();
+						if (!known.ContainsKey(key) && key != Gone) lines.Add(line);
 					}
 				}
 				File.WriteAllText(VrCfg, string.Join("\r\n", lines) + "\r\n");

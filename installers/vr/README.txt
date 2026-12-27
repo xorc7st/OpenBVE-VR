@@ -34,8 +34,9 @@ LATER
   Anything else in its folder (trains, routes, packages you added) stays.
 
 Trains and routes are not included: they belong to their authors. Your train files are never changed.
-VR-ready trains (by exact folder name):
+VR-ready trains (in a folder of any name: they are known by their cab):
   R142 Route System Update v1.0.1     (driver + conductor)
+  R142 [Unionport Yard]               (driver + conductor)
   R142A (Pre-2020)                    (driver + conductor)
   2025 Kawasaki R142A by Apex         (driver + conductor)
   Kawasaki R211A 2025                 (driver + conductor)

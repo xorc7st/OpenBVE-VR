@@ -1,0 +1,14 @@
+; The crew's radio: the screen.
+; Made by vr-dev/tools/make_radio.py; metres, seen from its front: x right, y up, z into it.
+CreateMeshBuilder
+AddVertex, -0.026500, 0.027500, -0.017200, 0.000, 0.000, -1.000
+AddVertex, 0.026500, 0.027500, -0.017200, 0.000, 0.000, -1.000
+AddVertex, 0.026500, 0.069500, -0.017200, 0.000, 0.000, -1.000
+AddVertex, -0.026500, 0.069500, -0.017200, 0.000, 0.000, -1.000
+AddFace, 3, 2, 1, 0
+SetEmissiveColor, 255, 255, 255
+LoadTexture, RadioScreen.png
+SetTextureCoordinates, 0, 0.00000, 1.00000
+SetTextureCoordinates, 1, 1.00000, 1.00000
+SetTextureCoordinates, 2, 1.00000, 0.00000
+SetTextureCoordinates, 3, 0.00000, 0.00000

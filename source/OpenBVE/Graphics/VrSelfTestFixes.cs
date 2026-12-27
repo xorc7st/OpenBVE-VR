@@ -52,6 +52,7 @@ namespace OpenBve.Graphics
 			Check(VrGuard.Armed && noMemory.Contains("enough memory") && noMemory.Length < 250, "a crash in a driver or memory running out would be said on the start menu: \"" + noMemory + "\".");
 			PaChecks(train);
 			DesktopPauseChecks();
+			NotesCheck();
 			ScreenPageCheck(train);
 			OtherTrainCheck(train);
 			SortCheck();
@@ -619,6 +620,7 @@ namespace OpenBve.Graphics
 			for (int i = 0; i < 160; i++) Go(0.05); // the doors shut
 			double fastest = VrCabHandle.DriveTest(Go, out double last, out double after, out string how);
 			Check(fastest > 1.0 && last < 0.1, string.Format(Inv, "made-up hands drive it: {0}. {1:0.0} km/h at the most, {2:0.0} km/h {3:0} s after braking.", how, fastest * 3.6, last * 3.6, after));
+			RadioRides(train);
 		}
 
 		/// <summary>A door panel's lamps are lit by its own keyhole's key, and dark without.</summary>
@@ -653,7 +655,7 @@ namespace OpenBve.Graphics
 			HandOnLock(hole, inward, up, VrKey.OnTurn, 0.0, 0.0);
 			Frame();
 			HandOnLock(hole, inward, up, VrKey.OnTurn, 0.0, 1.0);
-			string busy = VrCabHandle.Holds(1) ? "a cab handle" : VrGrip.Busy(1) ? "a cord, a window or a key" : "nothing";
+			string busy = VrCabHandle.Holds(1) ? "a cab handle" : VrGrip.Busy(1) ? "a cord, a window, a key or the radio" : "nothing";
 			Frame();
 			bool held = VrKey.Holder == 1;
 			if (!held) Log("the hand didn't take the key in the lock: it had " + busy + ", the keyhole at " + hole + ".");
@@ -701,6 +703,27 @@ namespace OpenBve.Graphics
 				VrWindow.Fake = null;
 			}
 			Check(what.Length == 0, "with the conductor's car uncoupled the windows leave the game running" + what + ".");
+		}
+
+		/// <summary>A train's plugin that writes dozens of notes at once (the R142's, when it has read a route in): only the first few go on
+		/// the desktop window's picture while the headset is on. Its rate fell for as long as they stood there.</summary>
+		private static void NotesCheck()
+		{
+			const string note = "Mapped Station: Somewhere at position 1234.56 meters\nProgram Station: Somewhere Absolute Location: 1234.56 meters";
+			var list = MessageManager.TextualMessages;
+			int were = list.Count;
+			for (int i = 0; i < 28; i++)
+			{
+				MessageManager.AddMessage(note, RouteManager2.MessageManager.MessageDependency.Plugin, OpenBveApi.GameMode.Expert, OpenBveApi.Colors.MessageColor.Orange, 10.0, null);
+			}
+			MessageManager.UpdateMessages(0.0); // (their words come with it)
+			int written = list.Count, desktop = VrRenderer.MessagesShown();
+			AsInHeadset = true;
+			int headset = VrRenderer.MessagesShown();
+			AsInHeadset = false;
+			list.RemoveAll(m => m.MessageToDisplay as string == note);
+			Check(written >= 28 && desktop == written && headset >= 1 && headset <= were + 3 && list.Count <= were,
+				"a train's plugin that writes " + written + " notes at once gets " + headset + " of them on the desktop window while the headset is on (" + desktop + " without it).");
 		}
 
 		/// <summary>The game stopped at the desktop, by its Pause key or its Esc menu: the headset's panel comes up over it, and Resume ends
@@ -771,8 +794,12 @@ namespace OpenBve.Graphics
 			double volume = VrIntercom.Volume;
 			AL.GetListener(ALListener3f.Velocity, out float vx, out float vy, out float vz);
 			bool opened;
-			double behind;
+			double behind, heldUp;
 			ALError error;
+			int tries = 0;
+			again:
+			tries++;
+			heldUp = 0.0;
 			try
 			{
 				AL.Source(987654321, ALSourcef.Gain, 1f); // no such source: an error is left waiting
@@ -785,8 +812,10 @@ namespace OpenBve.Graphics
 				Stopwatch clock = Stopwatch.StartNew();
 				for (double was = 0.0; was < 1.5;)
 				{
+					double asleep = clock.Elapsed.TotalSeconds;
 					System.Threading.Thread.Sleep(10);
 					double now = clock.Elapsed.TotalSeconds;
+					heldUp = Math.Max(heldUp, now - asleep - 0.010); // (the PC was busy with something else: not the PA's doing)
 					VrIntercom.Hold(VrIntercom.Line.PA);
 					VrIntercom.Update(train, now - was);
 					was = now;
@@ -799,6 +828,11 @@ namespace OpenBve.Graphics
 				AL.Listener(ALListener3f.Velocity, vx, vy, vz);
 				VrIntercom.Volume = volume;
 				VrIntercom.Close();
+			}
+			if (heldUp > 0.030 && tries < 5)
+			{
+				Log("the PC held the sound test up by " + (1000 * heldUp).ToString("0", Inv) + " ms: once more.");
+				goto again;
 			}
 			Check(opened && error == ALError.NoError && behind < 0.25 && VrIntercom.RanDry + VrIntercom.LeftOut <= VrIntercom.MostSpeakers, string.Format(Inv,
 				"the PA opens after another sound's error, and at 72 km/h at full volume it keeps up ({0}, {1:0} ms behind, {2} gap(s), {3} piece(s) left out, {4}).", opened ? "open" : "shut", 1000 * behind, VrIntercom.RanDry, VrIntercom.LeftOut, error));

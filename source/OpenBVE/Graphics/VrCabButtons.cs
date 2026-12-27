@@ -406,7 +406,7 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: button click sound " + path + " not found.");
 				return null;
 			}
-			return Program.Sounds.RegisterBuffer(path, 5.0);
+			return Program.Sounds.RegisterNow(path, 5.0);
 		}
 
 		private static void Output(TrainBase train, Button b)

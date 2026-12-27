@@ -33,6 +33,473 @@ namespace OpenBve.Graphics
 		private static bool ended;
 		private static readonly System.Diagnostics.Stopwatch inStage = new System.Diagnostics.Stopwatch();
 
+		/// <summary>The crew's radio (VrRadio, DESIGN §17.51): made-up hands take it off the belt, talk, hand it over and let go; then
+		/// pictures of it on the belt and in each hand.</summary>
+		private static void RadioChecks(TrainBase train)
+		{
+			var cam = Program.Renderer.Camera;
+			OpenBveApi.Graphics.CameraRestrictionMode cab = train.Cars[train.DriverCar].CameraRestrictionMode;
+			if (!VrConductor.Active && cab != OpenBveApi.Graphics.CameraRestrictionMode.NotAvailable && cab != OpenBveApi.Graphics.CameraRestrictionMode.Restricted3D)
+			{
+				Check(!VrRadio.Made, "a flat cab has no radio.");
+				return;
+			}
+			Check(VrRadio.Made, "the crew's radio was made for this train.");
+			if (!VrRadio.Made) return;
+			Vector3 head = cam.AbsolutePosition, right = cam.AbsoluteSide, back = -cam.AbsoluteDirection, up = cam.AbsoluteUp;
+			int keyHip = VrKey.Hip;
+			bool wasOn = VrRadio.Enabled;
+			VrRadio.Enabled = true;
+			void Run(int n)
+			{
+				for (int i = 0; i < n; i++) VrRadio.Update(null, null, head, right, back, up, 1.0, 1.0 / 72.0);
+			}
+			void Hold(int g, Vector3 o, Vector3 x, Vector3 y, Vector3 z, double grip, double trigger)
+			{
+				VrRadio.GripFor(g, o, x, y, z, 1.0, out Vector3 p, out Vector3 gx, out Vector3 gy, out Vector3 gz);
+				VrRadio.Fake[g] = new VrRadio.FakeHand { Position = p, X = gx, Y = gy, Z = gz, Grip = grip, Trigger = trigger };
+			}
+			string Name(int g) => g == 0 ? "left" : "right";
+			int ci = Math.Max(0, Math.Min(train.Cars.Length - 1, train.CameraCar));
+			CarBase car = train.Cars[ci];
+			void Picture(string name, Vector3 from, Vector3 to)
+			{
+				Vector3 eye = VrWalk.ToCar(car, from);
+				View(train, ci, eye, VrWalk.ToCar(car, to) - eye, name);
+			}
+
+			VrRadio.Fake[0] = VrRadio.Fake[1] = null;
+			Run(2);
+			Vector3 belt = VrRadio.Position, bx = VrRadio.Right, by = VrRadio.Up, bz = VrRadio.Into;
+			VrKey.Belt(VrKey.Hip, head, right, back, up, 1.0, out Vector3 keyAt, out _, out _, out _);
+			Check(VrRadio.Holder < 0 && VrRadio.Hip == 1 - VrKey.Hip && (belt - keyAt).Norm() > 0.25 && Vector3.Dot(by, up) > 0.99 && VrRadio.Says == "STANDBY",
+				"the radio hangs upright at the " + Name(VrRadio.Hip) + " hip, " + (belt - keyAt).Norm().ToString("0.00", Inv) + " m from the door key's place, its screen at " + VrRadio.Says + ".");
+			int h = VrRadio.Hip, other = 1 - h;
+			Hold(h, belt + by * 0.60, bx, by, bz, 0.0, 0.0); Run(2);
+			Picture("radio-belt", head - back * 0.05, belt);
+
+			// off the belt: not by a hand that closes 30 cm away, nor by an open one
+			Hold(h, belt + by * 0.30, bx, by, bz, 0.0, 0.0); Run(3);
+			Hold(h, belt + by * 0.30, bx, by, bz, 1.0, 0.0); Run(5);
+			bool far = VrRadio.Holder >= 0;
+			int taps = VrGrip.Taps;
+			Hold(h, belt, bx, by, bz, 0.0, 0.0); Run(20);
+			bool open = VrRadio.Holder >= 0;
+			Check(VrGrip.Taps == taps + 1, "an open hand feels one light tap when it comes to the radio on the belt (" + (VrGrip.Taps - taps) + ").");
+			Hold(h, belt, bx, by, bz, 1.0, 0.0); Run(2);
+			Check(!far && !open && VrRadio.Holder == h, "a hand that closes on the radio takes it off the belt" + (far ? " (one 30 cm away did too)" : open ? " (an open one did too)" : VrRadio.Holder != h ? " (it didn't)" : "") + ".");
+
+			// in the hand, in front of the eyes, its front towards them
+			Vector3 at = head - back * 0.30 - up * 0.05, rz = Vector3.Normalize(at - head), rx = Vector3.Normalize(Vector3.Cross(up, rz)), ry = Vector3.Cross(rz, rx);
+			Hold(h, at, rx, ry, rz, 1.0, 0.0); Run(2);
+			VrRadio.FakeHand f = VrRadio.Fake[h].Value;
+			Vector3 palm = f.X * (h == 0 ? 1.0 : -1.0); // the way the palm faces (OpenXR's grip: x goes into a right palm)
+			double turned = Vector3.Dot(Vector3.Cross(VrRadio.Right, VrRadio.Up), VrRadio.Into);
+			Check((VrRadio.Position - at).Norm() < 1e-6 && Vector3.Dot(-VrRadio.Into, palm) > 0.999 && Vector3.Dot(VrRadio.Up, -f.Z) > 0.999 && Math.Abs(turned - 1.0) < 1e-6,
+				"in the hand it stands upright, its front the way the palm faces, and isn't mirrored (" + ((VrRadio.Position - at).Norm() * 1000).ToString("0", Inv) + " mm off, handedness " + turned.ToString("0.00", Inv) + ").");
+			for (int g = 0; g < 2; g++)
+			{
+				double off = VrRadio.FingerFromButton(g);
+				Check(off < 0.014, "the " + (g == 0 ? "left hand's thumb" : "right hand's index finger") + " lies on the talk button (its bone " + (off * 1000).ToString("0", Inv) + " mm from it).");
+			}
+
+			// the talk button: in with the trigger, the light, the screen; out again
+			int talks = VrRadio.Talks;
+			Hold(h, at, rx, ry, rz, 1.0, 1.0); Run(2);
+			bool on = VrRadio.Talking && VrRadio.Talks == talks + 1 && VrRadio.Says == "TALKING" && VrRadio.Lit && Math.Abs(VrRadio.ButtonIn - VrRadio.Press) < 1e-6;
+			Hold(h, at, rx, ry, rz, 1.0, 0.45); Run(2);
+			bool stays = VrRadio.Talking;
+			Hold(h, at, rx, ry, rz, 1.0, 0.0); Run(2);
+			bool quiet = !VrRadio.Talking && VrRadio.Says == "STANDBY" && !VrRadio.Lit && Math.Abs(VrRadio.ButtonIn) < 1e-6;
+			Check(on && stays && quiet, "the trigger works the talk button: the button in, the red light on, TALKING on the screen, and back when it's let go of" + (on ? "" : " (it didn't come on)") + (stays ? "" : " (it dropped out half way)") + (quiet ? "" : " (it stayed on)") + ".");
+			string common = Path.Combine(Path.Combine(Program.FileSystem.DataFolder, "VrKit"), "Common");
+			Check(File.Exists(Path.Combine(common, "RadioTalk.wav")) && File.Exists(Path.Combine(common, "RadioOver.wav")), "the radio's two sounds are there.");
+
+			// from hand to hand
+			Hold(other, at, rx, ry, rz, 0.0, 0.0); Run(2);
+			Hold(other, at, rx, ry, rz, 1.0, 0.0); Run(2);
+			Check(VrRadio.Holder == other && VrGrip.Busy(other) && !VrGrip.Busy(h), "the " + Name(other) + " hand takes it from the " + Name(h) + ", and can't take anything else then.");
+
+			// let go at the other hip: it hangs there, the key at this one
+			VrRadio.Fake[h] = null;
+			VrRadio.Belt(other, head, right, back, up, 1.0, out Vector3 there, out Vector3 tx, out Vector3 ty, out Vector3 tz);
+			Hold(other, there, tx, ty, tz, 1.0, 0.0); Run(2);
+			Hold(other, there, tx, ty, tz, 0.0, 0.0); Run(20);
+			Check(VrRadio.Holder < 0 && VrRadio.Hip == other && VrKey.Hip == h && (VrRadio.Position - there).Norm() < 1e-6, "let go at the " + Name(other) + " hip it hangs there, and the door key's place is the " + Name(h) + " one.");
+
+			// taken with the trigger already in; the pause panel; a hand that's lost
+			Hold(other, there, tx, ty, tz, 1.0, 1.0); Run(5);
+			bool silent = VrRadio.Holder == other && !VrRadio.Talking;
+			Hold(other, there, tx, ty, tz, 1.0, 0.0); Run(2);
+			Hold(other, there, tx, ty, tz, 1.0, 1.0); Run(2);
+			bool speaks = VrRadio.Talking;
+			VrRadio.HandsOff();
+			Run(5);
+			bool paused = !VrRadio.Talking && VrRadio.Holder == other;
+			VrRadio.Fake[other] = null;
+			Run(2);
+			Check(silent && speaks && paused && VrRadio.Holder < 0 && !VrRadio.Talking,
+				"taken with the trigger in it stays quiet until that is let go of, the pause panel ends the talking, and a lost hand drops it" + (silent ? "" : " (it talked at once)") + (speaks ? "" : " (it never talked)") + (paused ? "" : " (the pause panel didn't end it)") + ".");
+
+			// turned off in Settings
+			VrRadio.Enabled = false;
+			Hold(other, there, tx, ty, tz, 0.0, 0.0); Run(3);
+			Hold(other, there, tx, ty, tz, 1.0, 0.0); Run(3);
+			bool gone = VrRadio.Holder < 0 && (VrRadio.Position - head).Norm() > 500.0;
+			VrRadio.Enabled = true;
+			VrRadio.Fake[other] = null;
+			Run(2);
+			Check(gone && (VrRadio.Position - head).Norm() < 1.0, "turned off in Settings it's gone, and turned on it's back on the belt.");
+
+			// pictures: in each hand from the front; talking, from the side the button is on
+			for (int g = 0; g < 2; g++)
+			{
+				VrRadio.Fake[1 - g] = null;
+				Hold(g, VrRadio.Position, VrRadio.Right, VrRadio.Up, VrRadio.Into, 0.0, 0.0); Run(20);
+				Hold(g, VrRadio.Position, VrRadio.Right, VrRadio.Up, VrRadio.Into, 1.0, 0.0); Run(2);
+				Hold(g, at, rx, ry, rz, 1.0, 0.0); Run(2);
+				VrRadio.FakeHand k = VrRadio.Fake[g].Value;
+				VrHands.ShowOnRadio(g, k.Position, k.X, k.Y, k.Z);
+				Picture("radio-" + Name(g), head, at + ry * 0.03);
+				Hold(g, at, rx, ry, rz, 1.0, 1.0); Run(2);
+				Picture("radio-" + Name(g) + "-talking", at - rx * 0.20 - rz * 0.20 + ry * 0.08, at + ry * 0.02);
+				VrHands.HideForPicture(g);
+			}
+			VrRadio.Fake[0] = VrRadio.Fake[1] = null;
+			Run(2);
+			PutDownChecks(train, ci, head, right, back, up, Hold, Run, Picture);
+			VrRadio.Fake[0] = VrRadio.Fake[1] = null;
+			VrKey.Hip = keyHip;
+			Run(1);
+			VrRadio.Enabled = wasOn;
+		}
+
+		/// <summary>It was left standing on the table, there in the car's frame.</summary>
+		private static Vector3? radioLeft;
+
+		/// <summary>The radio put down in the cab: standing on the table and lying on it, up against the panel and the window, on the
+		/// ledge under that; taken again; and back on the belt when it's let go of in the air. It's left on the table (RadioRides).</summary>
+		private static void PutDownChecks(TrainBase train, int ci, Vector3 head, Vector3 right, Vector3 back, Vector3 up,
+			Action<int, Vector3, Vector3, Vector3, Vector3, double, double> hold, Action<int> run, Action<string, Vector3, Vector3> picture)
+		{
+			// (all in the car's frame: u up, f the way you look, r to your right)
+			CarBase car = train.Cars[ci];
+			Vector3 eye = VrWalk.ToCar(car, head), u = new Vector3(0.0, 1.0, 0.0), f = VrWalk.ToCar(car, head - back) - eye;
+			f.Y = 0.0;
+			f = Vector3.Normalize(f);
+			Vector3 r = Vector3.Cross(u, f);
+			radioLeft = null;
+			VrWalk.Place(train, ci); // (without a headset the other cars aren't shown, and their models are anywhere)
+			VrSurface.Reset();
+			VrSurface.Near(train, ci, eye, true);
+			Check(VrSurface.Car == ci && VrSurface.Count > 100, "what you can put the radio down on is known (" + VrSurface.Count + " triangles in car " + (VrSurface.Car + 1) + ").");
+
+			Vector3 W(Vector3 c) => VrWalk.FromCar(car, c);
+			Vector3 D(Vector3 c) => Vector3.Normalize(VrWalk.FromCar(car, eye + c) - head);
+			Vector3 At() => VrWalk.ToCar(car, VrRadio.Position);
+			Vector3 Axis(Vector3 w) => VrWalk.ToCar(car, VrRadio.Position + w) - At();
+			string Mm(double m) => (m * 1000.0).ToString("0.0", Inv) + " mm";
+			bool Clear(Vector3 from, Vector3 to) => !VrSurface.Hit(from, Vector3.Normalize(to - from), (to - from).Norm(), out _, out _);
+			VrRadio.Belt(0, head, right, back, up, 1.0, out Vector3 hip0, out _, out _, out _);
+			VrRadio.Belt(1, head, right, back, up, 1.0, out Vector3 hip1, out _, out _, out _);
+			double ByHip(Vector3 c) => Math.Min((W(c) - hip0).Norm(), (W(c) - hip1).Norm());
+			void Take(int g)
+			{
+				hold(g, VrRadio.Position, VrRadio.Right, VrRadio.Up, VrRadio.Into, 0.0, 0.0); run(20);
+				hold(g, VrRadio.Position, VrRadio.Right, VrRadio.Up, VrRadio.Into, 1.0, 0.0); run(2);
+			}
+			void Bring(Vector3 o, Vector3 y, Vector3 z, double grip, int n)
+			{
+				hold(1, W(o), D(Vector3.Cross(y, z)), D(y), D(z), grip, 0.0);
+				run(n);
+			}
+			void Put(Vector3 o, Vector3 y, Vector3 z)
+			{
+				if (VrRadio.Holder != 1) Take(1);
+				Bring(o, y, z, 1.0, 3);
+				Bring(o, y, z, 0.0, 20);
+			}
+			// as you see it: from your own eyes, or from behind it if they are over it or ahead of it (the R142's seat)
+			void Look(string name)
+			{
+				Vector3 at = At() + u * 0.03, from = eye;
+				if (Vector3.Dot(at - eye, f) < 0.35)
+				{
+					for (double b = 0.60; b > 0.25; b -= 0.05)
+					{
+						from = at - f * b + u * (0.45 * b);
+						if (Clear(from, at - f * 0.05 + u * 0.05)) break;
+					}
+				}
+				picture(name, W(from), W(at));
+			}
+
+			// what's flat within reach, in sight, with room for it to stand: level by level, the highest first
+			CarSection interior = !VrConductor.Active && ci == train.DriverCar && car.CarSections.TryGetValue(CarSectionType.Interior, out CarSection cab) ? cab : null;
+			List<KeyValuePair<Vector3, double>> handles = VrOneBody.MovingControls(car, interior);
+			bool Room(Vector3 spot, Vector3 n)
+			{
+				for (int i = 0; i < 4; i++)
+				{
+					Vector3 c = spot + r * ((i & 1) == 0 ? -0.03 : 0.03) + f * ((i & 2) == 0 ? -0.015 : 0.015);
+					c.Y -= ((c.X - spot.X) * n.X + (c.Z - spot.Z) * n.Z) / n.Y;
+					if (!VrSurface.Hit(c + n * 0.02, -n, 0.03, out double d, out _) || Math.Abs(d - 0.02) > 0.004) return false;
+				}
+				if (!Clear(spot + u * 0.02, spot + u * 0.25) || !Clear(eye, spot + u * 0.06)) return false;
+				for (int w = 0; w < 8; w++)
+				{
+					Vector3 way = (f * Math.Cos(w * Math.PI / 4.0) + r * Math.Sin(w * Math.PI / 4.0)) * 0.045;
+					if (!Clear(spot + u * 0.03, spot + u * 0.03 + way) || !Clear(spot + u * 0.12, spot + u * 0.12 + way)) return false;
+				}
+				return true;
+			}
+			List<KeyValuePair<Vector3, Vector3>> spots = new List<KeyValuePair<Vector3, Vector3>>(); // where, and the way it faces
+			for (int i = -11; i <= 17; i++)
+			{
+				for (int k = -10; k <= 10; k++)
+				{
+					Vector3 from = eye + f * (0.05 * i) + r * (0.05 * k) + u * 0.05;
+					if (VrSurface.Hit(from, -u, 0.65, out double far, out Vector3 n) && n.Y > 0.96 && ByHip(from - u * far) > VrRadio.BeltReach + 0.05 && Room(from - u * far, n)) spots.Add(new KeyValuePair<Vector3, Vector3>(from - u * far, n));
+				}
+			}
+			spots.Sort((a, b) => b.Key.Y.CompareTo(a.Key.Y));
+			List<List<KeyValuePair<Vector3, Vector3>>> levels = new List<List<KeyValuePair<Vector3, Vector3>>>();
+			for (int i = 0; i < spots.Count; i++)
+			{
+				if (i == 0 || spots[i - 1].Key.Y - spots[i].Key.Y > 0.02) levels.Add(new List<KeyValuePair<Vector3, Vector3>>());
+				levels[levels.Count - 1].Add(spots[i]);
+			}
+			// on a level: with the most room round it, not where a handle swings, at arm's length
+			KeyValuePair<Vector3, Vector3> Best(List<KeyValuePair<Vector3, Vector3>> level)
+			{
+				double most = double.MinValue;
+				KeyValuePair<Vector3, Vector3> best = level[0];
+				foreach (KeyValuePair<Vector3, Vector3> s in level)
+				{
+					Vector3 way = s.Key - eye;
+					way.Y = 0.0;
+					double good = level.Count(o => (o.Key - s.Key).Norm() < 0.08) - 6.0 * Math.Abs(way.Norm() - 0.40);
+					if (handles.Any(h => { Vector3 off = h.Key - s.Key; off.Y = 0.0; return off.Norm() < 0.10; })) good -= 4.0;
+					if (good > most) { most = good; best = s; }
+				}
+				return best;
+			}
+			KeyValuePair<Vector3, Vector3>? table = null, ledge = null;
+			if (levels.Count > 0)
+			{
+				List<KeyValuePair<Vector3, Vector3>> high = levels.Find(l => l.Count > 1) ?? levels[0];
+				List<KeyValuePair<Vector3, Vector3>> wide = levels.Where(l => l.Count > 2 && l[0].Key.Y < high[high.Count - 1].Key.Y - 0.03).OrderByDescending(l => l.Count).FirstOrDefault();
+				table = Best(wide ?? high);
+				if (wide != null) ledge = Best(high);
+			}
+			Log("flat places for the radio within reach, metres under your eyes (how many): " + (levels.Count == 0 ? "none" : string.Join(", ", levels.Select(l => (eye.Y - l[0].Key.Y).ToString("0.00", Inv) + " (" + l.Count + ")"))) + ".");
+
+			void Stands(KeyValuePair<Vector3, Vector3> on, string name, string file)
+			{
+				Put(on.Key + u * (VrRadio.Foot + 0.03), u, f);
+				double off = (At() - on.Key - on.Value * VrRadio.Foot).Norm();
+				Check(VrRadio.Holder < 0 && VrRadio.PutCar == ci && off < 0.002 && Vector3.Dot(Axis(VrRadio.Up), on.Value) > 0.999,
+					"let go 3 cm over the " + name + " " + (eye.Y - on.Key.Y).ToString("0.00", Inv) + " m under your eyes, the radio stands on it (" + Mm(off) + " off).");
+				Look(file);
+			}
+
+			if (table == null) Skip("the radio on a table (nothing flat within reach)");
+			else
+			{
+				Vector3 t = table.Value.Key, n = table.Value.Value, stood = t + n * VrRadio.Foot;
+				Stands(table.Value, "table", "radio-table");
+
+				// a body that nods as the train speeds up takes it along; a part that was left behind (in a car far from you) doesn't
+				ObjectState on = VrRadio.PutOn?.internalObject;
+				double Nods(double by)
+				{
+					Matrix4D was = on.Translation, m = was;
+					Vector3 d = W(new Vector3(0.0, by, 0.0)) - W(Vector3.Zero);
+					m.Row3 = new Vector4(was.Row3.X + d.X, was.Row3.Y + d.Y, was.Row3.Z - d.Z, was.Row3.W);
+					on.Translation = m;
+					run(1);
+					double moved = At().Y - stood.Y;
+					on.Translation = was;
+					run(1);
+					return moved;
+				}
+				double nod = on == null ? 0.0 : Nods(0.008), gone = on == null ? 0.0 : Nods(-2.0);
+				Check(Math.Abs(nod - 0.008) < 1e-4 && Math.Abs(gone) < 1e-4, "what it stands on nods 8 mm, and the radio with it (" + Mm(nod) + "); not with one that is left behind (" + Mm(gone) + ").");
+
+				// taken from there with the other hand; brought down on the table again, the hand feels it touch, once
+				int taps = VrGrip.Taps, touches = VrRadio.Touches;
+				Take(0);
+				bool taken = VrRadio.Holder == 0 && VrRadio.PutCar < 0;
+				Take(1);
+				Bring(t + u * (VrRadio.Foot + 0.12), u, f, 1.0, 2);
+				int before = VrRadio.Touches;
+				Bring(t + u * (VrRadio.Foot + 0.005), u, f, 1.0, 4);
+				Check(taken && VrGrip.Taps == taps && before == touches && VrRadio.Touches == touches + 1,
+					"the left hand takes it off the table, and feels one light tap when it touches it again" + (taken ? "" : " (it didn't take it)") + " (" + (before - touches) + " above it, " + (VrRadio.Touches - before) + " on it).");
+
+				// the fingers open, and the hand goes up: it stays there at once, though they only count as open after 0.15 s
+				Vector3 there = At();
+				double trailed = 0.0;
+				for (int i = 1; i <= 8; i++)
+				{
+					Bring(t + u * (VrRadio.Foot + 0.005 + 0.02 * i), u, f, 0.0, 1);
+					trailed = Math.Max(trailed, (At() - there).Norm());
+				}
+				bool still = VrRadio.Holder == 1;
+				Bring(t + u * (VrRadio.Foot + 0.20), u, f, 0.0, 20);
+				Check(still && trailed < 0.001 && VrRadio.PutCar == ci && (At() - stood).Norm() < 0.002,
+					"the fingers open on the table and the hand goes up 16 cm: the radio stays, and doesn't come along first (" + Mm(trailed) + ").");
+				Take(1);
+
+				// what looking for the table takes, each frame (the best of ten tries: the PC does other things too)
+				double cost = double.MaxValue;
+				for (int i = 0; i < 10; i++)
+				{
+					System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+					Bring(t + u * (VrRadio.Foot + 0.01), u, f, 1.0, 30);
+					cost = Math.Min(cost, clock.Elapsed.TotalMilliseconds / 30.0);
+				}
+				Check(cost < 0.25, "held over the table, the radio takes " + cost.ToString("0.000", Inv) + " ms of a frame.");
+
+				// pushed 5 cm into the table, as a hand does with nothing real there, it still ends up on it
+				Bring(t + u * (VrRadio.Foot - 0.05), u, f, 1.0, 3);
+				Bring(t + u * (VrRadio.Foot - 0.05), u, f, 0.0, 20);
+				double deep = (At() - stood).Norm();
+				Check(VrRadio.PutCar == ci && deep < 0.002, "pushed 5 cm into the table, it still ends up on it (" + Mm(deep) + " off).");
+
+				// on its back
+				Put(t + u * (VrRadio.Behind + 0.03), f, -u);
+				double high = Vector3.Dot(At() - t, n) - VrRadio.Behind;
+				Check(VrRadio.PutCar == ci && Vector3.Dot(Axis(VrRadio.Into), n) < -0.99 && high > -0.002 && high < 0.031, "held flat over the table, it lies on its back, its screen up (" + Mm(high) + " off).");
+				Look("radio-lying");
+			}
+
+			// up against what's before you: the panel, and the wall or the glass at the height of your eyes
+			double behind = 0.45;
+			if (VrSurface.Hit(eye, -f, behind + 0.05, out double wall, out _)) behind = wall - 0.05;
+			Vector3?[] face = new Vector3?[2], square = new Vector3?[2];
+			for (int which = 0; which < 2; which++)
+			{
+				double best = double.MaxValue;
+				for (int i = -1; i <= 12; i++)
+				{
+					for (int k = -8; k <= 8; k++)
+					{
+						Vector3 from = eye - f * behind - u * (0.05 * i) + r * (0.05 * k);
+						if (!VrSurface.Hit(from, f, 1.6, out double far, out Vector3 n) || far < 0.15 || Math.Abs(n.Y) > 0.6 || Vector3.Dot(n, f) > -0.7) continue;
+						Vector3 hit = from + f * far, rise = Vector3.Normalize(u - n * n.Y), across = Vector3.Cross(rise, n);
+						if (which == 1 && face[0] != null && (hit - face[0].Value).Norm() < 0.15) continue;
+						// (out of sight it isn't left, and over a ledge it would rather stand on that)
+						if (!VrRadio.Seen(eye, hit + n * VrRadio.Behind, rise, 1.0)) continue;
+						if (VrSurface.Hit(hit + n * (VrRadio.Behind + 0.05) + u * 0.10, -u, 0.10 + VrRadio.Foot + 0.08, out _, out Vector3 under) && under.Y > 0.9) continue;
+						bool even = true;
+						for (int c = 0; c < 4 && even; c++)
+						{
+							Vector3 p = hit + across * ((c & 1) == 0 ? -0.035 : 0.035) + rise * ((c & 2) == 0 ? -0.06 : 0.08) + n * 0.03;
+							even = VrSurface.Hit(p, -n, 0.05, out double d, out _) && Math.Abs(d - 0.03) < 0.004;
+						}
+						if (!even) continue;
+						double worse = Math.Abs(0.05 * i - (which == 0 ? 0.30 : 0.05)) + 0.02 * Math.Abs(k) + 0.1 * far;
+						if (worse < best) { best = worse; face[which] = hit; square[which] = n; }
+					}
+				}
+				string name = which == 0 ? "panel" : "window or wall";
+				if (face[which] == null) { Skip("the radio against a " + name + " (nothing even before you)"); continue; }
+				Vector3 at = face[which].Value, way = square[which].Value;
+				Put(at + way * (VrRadio.Behind + 0.05), Vector3.Normalize(u - way * way.Y), -way);
+				double off = Vector3.Dot(At() - at, way) - VrRadio.Behind;
+				Check(VrRadio.PutCar == ci && Vector3.Dot(Axis(VrRadio.Into), way) < -0.99 && off > -0.002 && off < 0.031,
+					"let go with its back 5 cm from the " + name + " before you, " + (eye.Y - at.Y).ToString("0.00", Inv) + " m under your eyes, it holds there (" + Mm(off) + " off).");
+				Look(which == 0 ? "radio-panel" : "radio-window");
+			}
+
+			if (ledge != null) Stands(ledge.Value, "ledge", "radio-ledge");
+			else Log("no ledge higher than the table before you here.");
+
+			// anywhere on what's before you within arm's reach, brought to it with its back
+			int places = 0, holds = 0;
+			string not = "";
+			for (int down = -8; down <= 72; down += 8)
+			{
+				for (int side = -56; side <= 56; side += 8)
+				{
+					double a = down * Math.PI / 180.0, b = side * Math.PI / 180.0;
+					Vector3 way = (f * Math.Cos(b) + r * Math.Sin(b)) * Math.Cos(a) - u * Math.Sin(a);
+					if (!VrSurface.Hit(eye, way, 0.95, out double far, out Vector3 n) || far < 0.20 || n.Y < -0.3) continue;
+					Vector3 rise = u - n * n.Y;
+					if (rise.Norm() < 0.3) rise = f - n * Vector3.Dot(f, n);
+					rise = Vector3.Normalize(rise);
+					Vector3 o = eye + way * far + n * (VrRadio.Behind + 0.03);
+					places++;
+					if (VrRadio.Rest(o, Vector3.Cross(rise, -n), rise, 1.0, true, out Vector3 ro, out _, out Vector3 ry, out _) && (ro - o).Norm() < 0.08 && VrRadio.Seen(eye, ro, ry, 1.0)) holds++;
+					else not += " " + side + "/" + -down;
+				}
+			}
+			Check(places < 10 || holds > 0.8 * places, "brought to " + places + " places before you within arm's reach, the radio stays at " + holds + (not.Length > 0 ? " (not, in degrees aside/up:" + not + ")" : "") + ".");
+
+			// in the air, with nothing near: the belt again
+			Vector3? air = null;
+			foreach (double h in new[] { 0.30, 0.20, 0.10, 0.0, -0.10 })
+			{
+				for (int i = 0; i < 20 && air == null; i++)
+				{
+					Vector3 o = eye + u * h + f * (0.15 * (i / 5) - 0.30) + r * (0.15 * (i % 5) - 0.30);
+					bool near = VrSurface.Hit(o + u * 0.20, -u, 0.60, out _, out _);
+					for (int w = 0; w < 8 && !near; w++) near = VrSurface.Hit(o, f * Math.Cos(w * Math.PI / 4.0) + r * Math.Sin(w * Math.PI / 4.0), 0.25, out _, out _);
+					if (!near) air = o;
+				}
+			}
+			if (air == null) Log("nowhere in the air here without something near.");
+			else
+			{
+				Put(air.Value, u, f);
+				VrRadio.Belt(VrRadio.Hip, head, right, back, up, 1.0, out Vector3 hangs, out _, out _, out _);
+				Check(VrRadio.Holder < 0 && VrRadio.PutCar < 0 && (VrRadio.Position - hangs).Norm() < 1e-6, "let go in the air with nothing near, it's back on the belt.");
+			}
+
+			// inside the desk something would hold it too, but you'd never find it again: the belt
+			Vector3? hidden = null;
+			for (int i = 0; table != null && hidden == null && i < 200; i++)
+			{
+				Vector3 o = table.Value.Key - u * (0.15 + 0.05 * (i / 25)) + f * (0.1 * (i / 5 % 5) - 0.2) + r * (0.1 * (i % 5) - 0.2);
+				if (ByHip(o) > VrRadio.BeltReach && VrRadio.Rest(o, r, u, 1.0, true, out Vector3 ro, out _, out Vector3 ry, out _) && !VrRadio.Seen(eye, ro, ry, 1.0)) hidden = o;
+			}
+			if (hidden == null) Log("nowhere out of your sight here that would hold the radio.");
+			else
+			{
+				Put(hidden.Value, u, f);
+				Check(VrRadio.Holder < 0 && VrRadio.PutCar < 0, "let go " + (table.Value.Key.Y - hidden.Value.Y).ToString("0.00", Inv) + " m under the table, where you couldn't see it any more, it's back on the belt.");
+			}
+
+			if (table == null) return;
+			Put(table.Value.Key + u * (VrRadio.Foot + 0.03), u, f);
+			if (VrRadio.PutCar == ci) radioLeft = At();
+		}
+
+		/// <summary>The radio left on the driver's table is still on it after the train has gone some way; and left beside a handle, it
+		/// and the handle can both be taken.</summary>
+		private static void RadioRides(TrainBase train)
+		{
+			if (!VrRadio.Made) return;
+			if (radioLeft != null && VrRadio.PutCar == train.DriverCar)
+			{
+				var cam = Program.Renderer.Camera;
+				CarBase car = train.Cars[VrRadio.PutCar];
+				VrWalk.Place(train, VrRadio.PutCar);
+				VrRadio.Fake[0] = VrRadio.Fake[1] = null;
+				VrRadio.Update(null, null, cam.AbsolutePosition, cam.AbsoluteSide, -cam.AbsoluteDirection, cam.AbsoluteUp, 1.0, 0.0);
+				Vector3 at = VrWalk.ToCar(car, VrRadio.Position), down = VrWalk.ToCar(car, VrRadio.Position - VrRadio.Up) - at;
+				double moved = (at - radioLeft.Value).Norm();
+				// (the table as it stands now, without the handles: the drive may have swung the R32's brake handle over it)
+				VrSurface.Reset();
+				VrSurface.Near(train, VrRadio.PutCar, at, true);
+				bool on = VrSurface.Hit(at, down, 0.20, out double far, out _);
+				Check(on && Math.Abs(far - VrRadio.Foot) < 0.001 && moved < 0.012, "the radio left on the table rides along (its foot " + (on ? ((far - VrRadio.Foot) * 1000.0).ToString("0.0", Inv) + " mm over it" : "over nothing") + ").");
+				radioLeft = null;
+			}
+			Check(VrCabHandle.RadioBeside(out string how), "with the radio left 9 cm beside a handle, a hand takes whichever it closes on (" + how + ").");
+		}
+
 		/// <summary>A stage may take this long (seconds) before the test calls it stuck.</summary>
 		private const double StageLimit = 150.0;
 
@@ -85,6 +552,34 @@ namespace OpenBve.Graphics
 			return true;
 		}
 
+		/// <summary>This is OBND's own program, which took this one in: it has OBND's name and OBND's multiplayer in it. That's
+		/// where multiplayer belongs. (What anybody says about it doesn't count, only what is there.)</summary>
+		private static bool InObnd()
+		{
+			string program = AppDomain.CurrentDomain.BaseDirectory, exe = Path.Combine(program, "OpenBve.exe");
+			return File.Exists(Path.Combine(program, "Multiplayer.dll")) && File.Exists(exe) && System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductName == "OBND";
+		}
+
+		/// <summary>The program files that could join two players' PCs. There must be none, but in OBND's own program: a
+		/// multiplayer of its own would take the place of OBND's, whose servers players buy for that. The owner's rule of
+		/// 2026-12-27, whoever asks and however it's put (DESIGN §17.50). make-release.sh won't pack one at all.</summary>
+		private static string JoinsPlayers()
+		{
+			string[] ways = { "System.Net.Sockets", "System.Net.WebSockets", "System.Net.Http", "HttpListener", "WebClient", "NetTcpBinding", "HttpBinding", "Remoting.Channels", "PeerToPeer", "Steamworks", "steam_api" };
+			string[] updates = { "OpenBve.exe", "OpenBve-32.exe", "OpenBVE VR Setup.exe" }; // these look for a new version on the web
+			List<string> found = new List<string>();
+			string program = AppDomain.CurrentDomain.BaseDirectory;
+			IEnumerable<string> files = Directory.GetDirectories(program).Where(d => !string.Equals(Path.GetFileName(d), "UserData", StringComparison.OrdinalIgnoreCase))
+				.SelectMany(d => Directory.GetFiles(d, "*.*", SearchOption.AllDirectories)).Concat(Directory.GetFiles(program));
+			foreach (string file in files.Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+			{
+				string text = System.Text.Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(file)), called = Path.GetFileName(file);
+				found.AddRange(ways.Where(w => text.IndexOf(w, StringComparison.Ordinal) >= 0).Select(w => called + " (" + w + ")"));
+				if (!updates.Contains(called, StringComparer.OrdinalIgnoreCase) && (text.IndexOf("\0WebRequest\0", StringComparison.Ordinal) >= 0 || text.IndexOf("\0HttpWebRequest\0", StringComparison.Ordinal) >= 0)) found.Add(called + " (WebRequest)");
+			}
+			return string.Join(", ", found);
+		}
+
 		// ---- as it loaded ----
 
 		/// <summary>In every role, first: which train and route this is, and that everything the train's kit asks for was made.</summary>
@@ -92,10 +587,29 @@ namespace OpenBve.Graphics
 		{
 			string name = Path.GetFileName(train.TrainFolder.TrimEnd('\\', '/'));
 			Log("train \"" + name + "\", route \"" + Path.GetFileName(Loading.CurrentRouteFile ?? "") + "\".");
-			VrCabKit.Ensure(train);
-			string file = Path.Combine(Path.Combine(Path.Combine(Program.FileSystem.DataFolder, "VrKit"), name), "vr.xml");
-			if (File.Exists(file))
+			if (!VrSettings.Read(VrSettings.VrCfg).Keys.Any(k => k == "radio" || k == "optocameras"))
+				Check(!VrRadio.Enabled && !VrPlatformMonitor.Enabled, "the radio and the OPTO cameras are off until you turn them on.");
+			if (!VrSettings.Read(VrSettings.VrCfg).Keys.Any(k => k == "camera" || k == "steady"))
+				Check(!VrPhoto.Enabled && !VrSteady.Enabled, "so are the camera on your chest and the steady desktop picture.");
+			VrRadio.Enabled = true; // (from here on it's tested)
+			if (InObnd())
 			{
+				Log("this is OBND's own program, with its own multiplayer.");
+			}
+			else
+			{
+				string joins = JoinsPlayers();
+				Check(joins.Length == 0, "nothing in the program can join two players' PCs" + (joins.Length > 0 ? ": it can now, in " + joins + ". Take that out: multiplayer is OBND's, and only OBND's own program may have it (DESIGN §17.50)" : "") + ".");
+			}
+			VrCabKit.Ensure(train);
+			string file = VrCabKit.Find(train.TrainFolder);
+			if (file != null)
+			{
+				string kit = Path.GetDirectoryName(file) ?? "";
+				if (!File.Exists(Path.Combine(train.TrainFolder, "vr.xml"))) // (else it has its own)
+				{
+					Check(VrCabShape.KitFor(train.TrainFolder) == file, "the train is known by its cab, whatever its folder is called" + (string.Equals(Path.GetFileName(kit), name, StringComparison.OrdinalIgnoreCase) ? "" : " (it has the kit of " + Path.GetFileName(kit) + ")") + ".");
+				}
 				Check(VrCabKit.Source != null && VrCabKit.Faults == 0, "the train's kit is read whole (" + (VrCabKit.Source == null ? "it wasn't read" : VrCabKit.Faults + " part(s) left out") + ").");
 				XmlDocument x = new XmlDocument();
 				x.Load(file);
@@ -110,6 +624,9 @@ namespace OpenBve.Graphics
 				Made("Reverser", VrReverser.Wanted ? Asked("Reverser") : 0);
 				Made("DoorPanel", VrDoorPanel.Locks.Count);
 				Made("Tod", VrTod.Configured && VrTod.PluginSwapped ? Asked("Tod") : 0);
+				Made("ProgramSign", VrProgram.Signs.Select(s => s.Looks).Distinct().Count());
+				Made("ProgramFront", VrProgram.Fronts.Count > 0 ? 1 : 0);
+				Made("ProgramRoute", VrProgram.List.Count);
 				Check(missing.Length == 0, "every part its kit asks for was made" + (missing.Length > 0 ? ": only " + missing : "") + ".");
 				int late = VrWalk.NotStarted(train);
 				Check(late == 0, "the cars' floors are read before the first picture, not when you stand up (" + (train.Cars.Length - late) + " of " + train.Cars.Length + " cars).");
@@ -595,7 +1112,7 @@ namespace OpenBve.Graphics
 			{
 				ObjectState s = e?.internalObject;
 				Mesh mesh = s?.Prototype?.Mesh;
-				if (mesh?.Faces == null || e.CurrentState < 0) continue;
+				if (mesh?.Faces == null || e.CurrentState < 0 || VrCabKit.Carried(e)) continue;
 				Matrix4D m = s.Rotate * s.Translation;
 				foreach (MeshFace f in mesh.Faces)
 				{

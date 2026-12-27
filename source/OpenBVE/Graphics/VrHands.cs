@@ -288,6 +288,198 @@ namespace OpenBve.Graphics
 			keyAlong = Vector3.Normalize(along);
 		}
 
+		// ---- a hand round something it carries or turns: the crew's radio (VrRadio, DESIGN §17.51), the roll signs' key and the
+		// front sign's knob (VrRollsign, VrFrontSign, DESIGN §17.53), the camera (VrPhoto, DESIGN §17.56) ----
+
+		/// <summary>A hand round a thing: where that thing's own point is in a right hand's grip frame at real size (the left hand is
+		/// its mirror image), the bends of each finger at its three joints, and the thumb's four angles (PoseHand).</summary>
+		internal sealed class HandHold
+		{
+			internal Vector3 At;
+			internal double[][] Fingers;
+			internal double[] Thumb;
+		}
+
+		/// <summary>The left hand's hold and the right one's, found by laying the hand model round the radio's case (DESIGN §17.51).
+		/// The right's index finger lies on the talk button, just below the screen; the left holds the radio lower down, its thumb on
+		/// the button and its little finger under the radio's foot.</summary>
+		internal static readonly HandHold[] RadioHolds =
+		{
+			new HandHold
+			{
+				At = new Vector3(-0.025, 0.004, -0.031),
+				Fingers = new[] { new[] { 1.35, 0.59, 0.95 }, new[] { 1.38, 0.54, 0.95 }, new[] { 1.26, 0.54, 0.95 }, new[] { 1.25, 1.35, 0.75 } },
+				Thumb = new[] { 0.20, -1.24, 0.80, 1.20 }
+			},
+			new HandHold
+			{
+				At = new Vector3(-0.025, 0.004, -0.016),
+				Fingers = new[] { new[] { 1.35, 0.59, 0.95 }, new[] { 1.38, 0.54, 0.95 }, new[] { 1.26, 0.54, 0.95 }, new[] { 0.95, 0.55, 0.68 } },
+				Thumb = new[] { 0.02, -1.46, 0.80, 1.20 }
+			}
+		};
+
+		/// <summary>The roll signs' key: a fist closed on its sleeve as on the power handle, found by closing the hand model on it
+		/// (DESIGN §17.53). At: the middle of the sleeve. CrankAlong: the way it goes through the fist, from the thumb to the little
+		/// finger, where the bar comes out.</summary>
+		internal static readonly HandHold CrankHold = new HandHold
+		{
+			At = new Vector3(-0.0080, -0.0140, 0.0008),
+			Fingers = new[] { new[] { 1.62, 1.85, 1.15 }, new[] { 1.55, 1.44, 0.92 }, new[] { 1.19, 1.70, 0.49 }, new[] { 0.80, 1.72, 1.07 } },
+			Thumb = new[] { -0.21, 0.40, 0.16, 0.99 }
+		};
+		internal static readonly Vector3 CrankAlong = Vector3.Normalize(new Vector3(-0.0254, -0.2820, 0.9591));
+
+		/// <summary>The camera (VrPhoto, DESIGN §17.56): its grip is as thick as the key's sleeve, so it's the same fist. (One of its
+		/// own: Holding tells the two apart by it.)</summary>
+		internal static readonly HandHold CameraHold = new HandHold { At = CrankHold.At, Fingers = CrankHold.Fingers, Thumb = CrankHold.Thumb };
+
+		/// <summary>The front sign's knob: the fingertips and the thumb round it. At: the middle of its face. KnobInto: the way into the
+		/// wall it's on.</summary>
+		internal static readonly HandHold KnobHold = new HandHold
+		{
+			At = new Vector3(-0.0379, -0.0303, -0.0092),
+			Fingers = new[] { new[] { 1.07, 0.82, 0.32 }, new[] { 0.55, 1.20, 0.27 }, new[] { 0.40, 1.20, 0.66 }, new[] { 0.95, 0.80, 0.00 } },
+			Thumb = new[] { -0.30, 0.30, 0.88, 0.28 }
+		};
+		internal static readonly Vector3 KnobInto = Vector3.Normalize(new Vector3(-0.9782, -0.1588, 0.1340));
+
+		/// <summary>What each hand is round (null: nothing); the hold it's drawn in, which goes over into another one little by little;
+		/// and how far the hand has closed on it (0 to 1).</summary>
+		private static readonly HandHold[] holding = new HandHold[2];
+		private static readonly HandHold[] drawnHold = { NoHold(), NoHold() };
+		private static readonly double[] held = new double[2];
+		/// <summary>It holds something that stays where it is: it's drawn at this grip pose, not at the controller's.</summary>
+		private static readonly bool[] fixedHold = new bool[2];
+		private static readonly Vector3[] fixedP = new Vector3[2], fixedX = new Vector3[2], fixedY = new Vector3[2], fixedZ = new Vector3[2];
+
+		private static HandHold NoHold() => new HandHold { Fingers = new[] { new double[3], new double[3], new double[3], new double[3] }, Thumb = new double[4] };
+
+		/// <summary>This hand is round something (on), or not round that any more: it's drawn holding it, and its index finger doesn't
+		/// point. With `p` it's drawn at that grip pose instead of the controller's (a crank in its hole leads the hand round); at
+		/// once, for this frame too.</summary>
+		internal static void Holding(int hand, HandHold hold, bool on, Vector3? p = null, Vector3 gx = default(Vector3), Vector3 gy = default(Vector3), Vector3 gz = default(Vector3), double scale = 1.0)
+		{
+			if (!on && holding[hand] != hold) return; // (it's round something else)
+			bool was = fixedHold[hand];
+			holding[hand] = on ? hold : null;
+			fixedHold[hand] = on && p != null;
+			if (!fixedHold[hand])
+			{
+				if (was) BackToOwn(hand);
+				return;
+			}
+			fixedP[hand] = p.Value; fixedX[hand] = gx; fixedY[hand] = gy; fixedZ[hand] = gz;
+			if (visible[hand] && placement[hand] != null && !locked[hand]) Place(hand, p.Value, gx, gy, gz, scale);
+		}
+
+		/// <summary>Where the controllers are this frame, and the player's size.</summary>
+		private static readonly Vector3[] ownP = new Vector3[2], ownX = new Vector3[2], ownY = new Vector3[2], ownZ = new Vector3[2];
+		private static double ownScale = 1.0;
+
+		/// <summary>It has let go of what it was drawn on: back to its controller, in this frame. (It was drawn once more where that was a
+		/// frame ago, and a moving train had left that place behind.)</summary>
+		private static void BackToOwn(int hand)
+		{
+			if (visible[hand] && placement[hand] != null && !locked[hand]) Place(hand, ownP[hand], ownX[hand], ownY[hand], ownZ[hand], ownScale);
+		}
+
+		/// <summary>Self-test: where a hand that holds something that stays where it is is drawn.</summary>
+		internal static Vector3? FixedAt(int hand) => fixedHold[hand] ? fixedP[hand] : (Vector3?)null;
+
+		/// <summary>This hand has the radio.</summary>
+		internal static void OnRadio(int hand, bool on) => Holding(hand, RadioHolds[hand], on);
+
+		/// <summary>The drawn hold goes over into the one the hand has now, as fast as its fingers move.</summary>
+		private static void EaseHold(int h, double k)
+		{
+			HandHold to = holding[h], drawn = drawnHold[h];
+			if (to == null) return;
+			if (held[h] < 0.05) k = 1.0;
+			for (int f = 0; f < 4; f++) for (int c = 0; c < 3; c++) drawn.Fingers[f][c] += (to.Fingers[f][c] - drawn.Fingers[f][c]) * k;
+			for (int i = 0; i < 4; i++) drawn.Thumb[i] += (to.Thumb[i] - drawn.Thumb[i]) * k;
+		}
+
+		/// <summary>A point in a right hand's grip frame at real size, in the world, for a hand at this grip pose (the left hand: the
+		/// mirror image).</summary>
+		internal static Vector3 InGrip(int hand, Vector3 at, Vector3 p, Vector3 gx, Vector3 gy, Vector3 gz, double scale) =>
+			p + (gx * (hand == 0 ? -at.X : at.X) + gy * at.Y + gz * at.Z) * scale;
+
+		/// <summary>The grip axes of a hand for which two directions of its own, square to each other (l1, l2), lie along these two in
+		/// the world.</summary>
+		internal static void AxesFrom(Vector3 l1, Vector3 l2, Vector3 w1, Vector3 w2, out Vector3 gx, out Vector3 gy, out Vector3 gz)
+		{
+			// (as GripForKeyPinch: the world is left-handed and the hand's own space isn't, so the third goes the other way round)
+			Vector3 l3 = Vector3.Cross(l1, l2), w3 = Vector3.Cross(w2, w1);
+			gx = w1 * l1.X + w2 * l2.X + w3 * l3.X;
+			gy = w1 * l1.Y + w2 * l2.Y + w3 * l3.Y;
+			gz = w1 * l1.Z + w2 * l2.Z + w3 * l3.Z;
+		}
+
+		/// <summary>A pose part of the way (0 to 1) from one to another: straight across, and turned the short way round.</summary>
+		internal static void Between(Vector3 p0, Vector3 x0, Vector3 y0, Vector3 z0, Vector3 p1, Vector3 x1, Vector3 y1, Vector3 z1, double t, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z)
+		{
+			p = p0 + (p1 - p0) * t;
+			// the turn that takes the first one's axes to the second's: its angle from the trace, its axis from the cross products
+			double angle = Math.Acos(Math.Max(-1.0, Math.Min(1.0, 0.5 * (Vector3.Dot(x0, x1) + Vector3.Dot(y0, y1) + Vector3.Dot(z0, z1) - 1.0)))) * t;
+			Vector3 axis = Vector3.Cross(x0, x1) + Vector3.Cross(y0, y1) + Vector3.Cross(z0, z1);
+			if (axis.NormSquared() < 1e-10)
+			{
+				if (Vector3.Dot(x0, x1) + Vector3.Dot(y0, y1) + Vector3.Dot(z0, z1) > 0.0) { x = x1; y = y1; z = z1; return; }
+				Vector3 a = x0 + x1, b = y0 + y1, c = z0 + z1; // half a turn: the axis is what stays where it was
+				axis = a.NormSquared() > b.NormSquared() ? a : b;
+				if (c.NormSquared() > axis.NormSquared()) axis = c;
+			}
+			axis = Vector3.Normalize(axis);
+			double cos = Math.Cos(angle), sin = Math.Sin(angle);
+			Vector3 Turn(Vector3 v) => v * cos + Vector3.Cross(axis, v) * sin + axis * (Vector3.Dot(axis, v) * (1.0 - cos));
+			x = Turn(x0);
+			y = Turn(y0);
+			z = Turn(z0);
+		}
+
+		/// <summary>Self-test: a hand at this grip pose holding the radio, for a picture (HideForPicture puts it away).</summary>
+		internal static bool ShowOnRadio(int hand, Vector3 p, Vector3 gx, Vector3 gy, Vector3 gz) => ShowHolding(hand, RadioHolds[hand], p, gx, gy, gz);
+
+		/// <summary>Self-test: the same with anything else; without a pose, at the one it has now (a hand on a crank in its hole).</summary>
+		internal static bool ShowHolding(int hand, HandHold hold, Vector3 p, Vector3 gx, Vector3 gy, Vector3 gz)
+		{
+			if (!EnsureModel()) return false;
+			visible[hand] = true;
+			PoseHand(skin[hand], 0.0, 0.0, 0.0, null, hold, 1.0);
+			Place(hand, p, gx, gy, gz, 1.0);
+			return true;
+		}
+
+		internal static bool ShowHolding(int hand, HandHold hold) => fixedHold[hand] && holding[hand] == hold && ShowHolding(hand, hold, fixedP[hand], fixedX[hand], fixedY[hand], fixedZ[hand]);
+
+		/// <summary>Self-test: how far the finger that talks (the right hand's index finger, the left hand's thumb) is from a point
+		/// in the right-hand grip frame, along its bones (metres), in the radio hold.</summary>
+		internal static double TalkFingerFrom(int hand, Vector3 point)
+		{
+			if (!EnsureModel()) return double.NaN;
+			double[][] scratch = new double[jointCount][];
+			for (int j = 0; j < jointCount; j++) scratch[j] = new double[16];
+			PoseHand(scratch, 0.0, 0.0, 0.0, null, RadioHolds[hand], 1.0);
+			Vector3 P(int j)
+			{
+				double[] m = posedSet[j] ? posed[j] : identity, b = jointPosition[j];
+				return new Vector3(
+					m[0] * b[0] + m[4] * b[1] + m[8] * b[2] + m[12] + ModelOffset[0],
+					m[1] * b[0] + m[5] * b[1] + m[9] * b[2] + m[13] + ModelOffset[1],
+					m[2] * b[0] + m[6] * b[1] + m[10] * b[2] + m[14] + ModelOffset[2]);
+			}
+			int[] chain = hand == 0 ? thumbChain : fingerChains[0];
+			double best = double.MaxValue;
+			for (int c = 1; c + 1 < chain.Length; c++)
+			{
+				Vector3 a = P(chain[c]), d = P(chain[c + 1]) - a;
+				double along = Math.Max(0.0, Math.Min(1.0, Vector3.Dot(point - a, d) / Math.Max(1e-12, d.NormSquared())));
+				best = Math.Min(best, (a + d * along - point).Norm());
+			}
+			return best;
+		}
+
 		private static double[] KeyThumb()
 		{
 			KnowKeyGrip();
@@ -330,9 +522,14 @@ namespace OpenBve.Graphics
 		/// of the controller's (a key in the lock turns the hand with it). Placed at once, for this frame too.</summary>
 		internal static void OnKey(int hand, bool on, Vector3? p = null, Vector3 gx = default(Vector3), Vector3 gy = default(Vector3), Vector3 gz = default(Vector3), double scale = 1.0)
 		{
+			bool was = onKey[hand];
 			keyPosed[hand] = on;
 			onKey[hand] = on && p != null;
-			if (!onKey[hand]) return;
+			if (!onKey[hand])
+			{
+				if (was) BackToOwn(hand);
+				return;
+			}
 			keyP[hand] = p.Value; keyX[hand] = gx; keyY[hand] = gy; keyZ[hand] = gz;
 			if (visible[hand] && placement[hand] != null && !locked[hand]) Place(hand, p.Value, gx, gy, gz, scale);
 		}
@@ -440,6 +637,33 @@ namespace OpenBve.Graphics
 				if (apart > 0.006) failures++;
 				log((apart <= 0.006 ? "ok   " : "FAIL ") + "without the hand model the " + (h == 0 ? "left" : "right") + " fingertip is " + (apart * 1000).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " mm from where the model has it.");
 			}
+			// let go of a crank or the key in its lock, a hand is at its controller again in that same frame (it was drawn once more where
+			// that had been, and a moving train had left the place behind)
+			for (int h = 0; h < 2; h++)
+			{
+				bool shown = visible[h];
+				double[] at = (double[])placement[h].Clone();
+				Vector3 x = new Vector3(1, 0, 0), y = new Vector3(0, 1, 0), z = new Vector3(0, 0, -1), here = new Vector3(5.0, 0.0, 0.0);
+				visible[h] = true;
+				ownP[h] = here; ownX[h] = x; ownY[h] = y; ownZ[h] = z;
+				string far = "";
+				for (int k = 0; k < 2; k++)
+				{
+					Place(h, here, x, y, z, ownScale);
+					IndexTip(h, out Vector3 own, out _);
+					if (k == 0) Holding(h, CrankHold, true, Vector3.Zero, x, y, z, ownScale);
+					else OnKey(h, true, Vector3.Zero, x, y, z, ownScale);
+					IndexTip(h, out Vector3 on, out _);
+					if (k == 0) Holding(h, CrankHold, false);
+					else OnKey(h, false);
+					IndexTip(h, out Vector3 off, out _);
+					if (Math.Abs((on - own).Norm() - 5.0) > 1e-6 || (off - own).Norm() > 1e-6) far = (k == 0 ? "a crank" : "the key") + ", " + (off - own).Norm().ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " m away";
+				}
+				visible[h] = shown;
+				Array.Copy(at, placement[h], 16);
+				if (far.Length > 0) failures++;
+				log((far.Length == 0 ? "ok   " : "FAIL ") + "the " + (h == 0 ? "left" : "right") + " hand is back at its controller in the frame it lets go" + (far.Length > 0 ? " (not of " + far + ")" : "") + ".");
+			}
 			// through IndexTip: a pointing right hand placed at the origin, unscaled
 			bool wasVisible = visible[1];
 			double[] wasPlacement = (double[])placement[1].Clone();
@@ -475,7 +699,7 @@ namespace OpenBve.Graphics
 			if (bare[hand])
 			{
 				tip = bareTip[hand];
-				pointing = barePointing[hand] && !locked[hand];
+				pointing = barePointing[hand] && !locked[hand] && holding[hand] == null;
 				return true;
 			}
 			if (!visible[hand] || fingerChains == null)
@@ -489,7 +713,7 @@ namespace OpenBve.Graphics
 			double y = k[1] * b[0] + k[5] * b[1] + k[9] * b[2] + k[13];
 			double z = k[2] * b[0] + k[6] * b[1] + k[10] * b[2] + k[14];
 			tip = new Vector3(w[0] * x + w[4] * y + w[8] * z + w[12], w[1] * x + w[5] * y + w[9] * z + w[13], w[2] * x + w[6] * y + w[10] * z + w[14]);
-			pointing = !locked[hand] && curlIndex[hand] < 0.35;
+			pointing = !locked[hand] && holding[hand] == null && curlIndex[hand] < 0.35;
 			return true;
 		}
 
@@ -510,6 +734,7 @@ namespace OpenBve.Graphics
 			}
 			lightDirection = Vector3.Normalize(up * 0.85 - forward * 0.35 + Vector3.Cross(up, forward) * 0.25);
 			double k = 1.0 - Math.Exp(-Math.Max(0.0, Math.Min(dt, 0.1)) / 0.035);
+			ownScale = playerScale;
 			for (int h = 0; h < 2; h++)
 			{
 				VrHandState s = input != null && input.Ready ? input.Hand(h) : default(VrHandState);
@@ -518,6 +743,7 @@ namespace OpenBve.Graphics
 					continue;
 				}
 				visible[h] = true;
+				gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out ownP[h], out ownX[h], out ownY[h], out ownZ[h]);
 				// Grip closes the lower three fingers, the trigger curls the index, a finger off the trigger points,
 				// and the thumb lies on the controller face while it touches it (thumbs up when it doesn't).
 				double index = s.TriggerTouch ? 0.30 + 0.70 * s.Trigger : 0.0;
@@ -541,7 +767,9 @@ namespace OpenBve.Graphics
 				curlFingers[h] += (fingers - curlFingers[h]) * k;
 				thumbRest[h] += (thumb - thumbRest[h]) * k;
 				// the door key, or a reverser key on a cab handle (VrCabHandle), takes the key pinch's thumb
-				PoseHand(skin[h], curlIndex[h], curlFingers[h], thumbRest[h], keyPosed[h] && !locked[h] || locked[h] && lockPose[h] == KeyPinch ? KeyThumb() : null);
+				EaseHold(h, k);
+				held[h] += ((holding[h] != null && !locked[h] ? 1.0 : 0.0) - held[h]) * k;
+				PoseHand(skin[h], curlIndex[h], curlFingers[h], thumbRest[h], keyPosed[h] && !locked[h] || locked[h] && lockPose[h] == KeyPinch ? KeyThumb() : null, drawnHold[h], held[h]);
 
 				Vector3 p, gx, gy, gz;
 				if (locked[h])
@@ -552,9 +780,13 @@ namespace OpenBve.Graphics
 				{
 					p = keyP[h]; gx = keyX[h]; gy = keyY[h]; gz = keyZ[h];
 				}
+				else if (fixedHold[h])
+				{
+					p = fixedP[h]; gx = fixedX[h]; gy = fixedY[h]; gz = fixedZ[h]; // (as it was: what it holds puts it right in a moment)
+				}
 				else
 				{
-					gripToWorld(s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, out p, out gx, out gy, out gz);
+					p = ownP[h]; gx = ownX[h]; gy = ownY[h]; gz = ownZ[h];
 				}
 				Place(h, p, gx, gy, gz, playerScale);
 			}
@@ -601,8 +833,10 @@ namespace OpenBve.Graphics
 		/// <summary>Joint skinning matrices (model space) for the given finger positions (0 = open, 1 = closed).</summary>
 		/// <param name="thumbAngles">If given, the thumb is set by these instead (radians): its lift and its swing round the
 		/// palm's normal at the base, then the bends at the next two joints (the key pinch, KnowKeyGrip).</param>
-		private static void PoseHand(double[][] result, double index, double fingers, double thumb, double[] thumbAngles = null)
+		/// <param name="hold">The hand goes this far (`held`, 0 to 1) into this hold instead (the radio, a crank).</param>
+		private static void PoseHand(double[][] result, double index, double fingers, double thumb, double[] thumbAngles = null, HandHold hold = null, double held = 0.0)
 		{
+			if (hold == null || held < 0.005) { hold = null; held = 0.0; }
 			for (int j = 0; j < jointCount; j++)
 			{
 				posedSet[j] = false;
@@ -616,12 +850,20 @@ namespace OpenBve.Graphics
 				{
 					if (c <= 3)
 					{
-						Bend(jointPosition[chain[c]], fingerBendAxis[f], BendOpen[c - 1] + (BendFist[c - 1] - BendOpen[c - 1]) * curl);
+						double bend = BendOpen[c - 1] + (BendFist[c - 1] - BendOpen[c - 1]) * curl;
+						if (hold != null) bend += (hold.Fingers[f][c - 1] - bend) * held;
+						Bend(jointPosition[chain[c]], fingerBendAxis[f], bend);
 					}
 					SetPosed(chain[c]);
 				}
 			}
 			Array.Copy(identity, accumulated, 16);
+			if (hold != null)
+			{
+				double[] from = thumbAngles ?? new[] { ThumbLift * (1.0 - thumb), 0.0, 0.15 * thumb, 0.35 * thumb }, to = new double[4];
+				for (int i = 0; i < 4; i++) to[i] = from[i] + (hold.Thumb[i] - from[i]) * held;
+				thumbAngles = to;
+			}
 			if (thumbAngles != null)
 			{
 				Bend(jointPosition[thumbChain[0]], thumbLiftAxis, thumbAngles[0]);

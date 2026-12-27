@@ -108,6 +108,12 @@ namespace OpenBve.Graphics
 				SavePicture("monitor-camera-" + k, p, VrPlatformMonitor.PictureWidth, VrPlatformMonitor.PictureHeight);
 				Check(sd > 12.0, string.Format(inv, "platform camera {0} draws a picture (mean {1:0}, contrast {2:0}).", k + 1, mean, sd));
 			}
+			// (a train's moving adverts went on a picture for each of them: milliseconds, for something nobody can see on that screen)
+			long asked = LibRender2.Textures.TextureManager.UploadCount, took = LibRender2.Textures.TextureManager.UploadMs;
+			if (m.Cameras.Count > 0) VrPlatformMonitor.Render(r, m.Cameras[0]);
+			asked = LibRender2.Textures.TextureManager.UploadCount - asked;
+			took = LibRender2.Textures.TextureManager.UploadMs - took;
+			Check(asked == 0, "a platform camera's next picture puts nothing on the graphics card that's there already (" + asked + " asked for, " + took + " ms).");
 			(r.VrCullLeft, r.VrCullRight, r.VrCullUp, r.VrCullDown) = edges;
 			// pictures: the monitors from the driver's seat, from the cab's side window on the platform's side, and close up
 			LibRender2.Cameras.CameraAlignment was = cam.Alignment;
@@ -214,6 +220,7 @@ namespace OpenBve.Graphics
 			var snap = (VrRenderer.PlayerScale, VrRenderer.WalkSpeed, VrRenderer.SnapTurnDegrees, VrRenderer.FarScenery, VrPlatformMonitor.Enabled,
 				VrRenderer.ShowStats, VrRenderer.MirrorEvery, VrRenderer.RequestedMsaa, VrRenderer.Graphics, VrSettings.UpdateCheck);
 			var snap2 = (VrComfort.LeftHanded, VrComfort.SeatHeight, VrComfort.Vignette, VrSettings.FastDrawing, VrIntercom.Microphone, VrIntercom.Volume);
+			var offFirst = (VrRadio.Enabled, VrPhoto.Enabled, VrSteady.Enabled);
 			try
 			{
 				bool inRange = true;
@@ -232,10 +239,14 @@ namespace OpenBve.Graphics
 					if (values.Count < 2 || values.Any(string.IsNullOrEmpty) || !fits) inRange = false;
 					seen.Add(st.Name + " " + values.Count + (fits ? "" : " OUT OF RANGE"));
 				}
+				Check(VrMenu.SettingsFit, "the settings page has a place for each of its " + VrSettings.All.Count + " settings.");
 				Check(inRange && VrSettings.All.Count >= 14, "every setting on the settings page steps both ways and stays in range (" + string.Join(", ", seen) + ").");
 
-				System.IO.File.WriteAllText(vrCfg, "playerSize=0.9\r\nsomethingElse=42\r\n");
+				System.IO.File.WriteAllText(vrCfg, "playerSize=0.9\r\nplatformMonitors=true\r\nsomethingElse=42\r\n");
 				VrPlatformMonitor.Enabled = false;
+				VrSettings.Load();
+				bool old = VrPlatformMonitor.Enabled;
+				VrPlatformMonitor.Enabled = VrRadio.Enabled = VrPhoto.Enabled = VrSteady.Enabled = true;
 				VrRenderer.PlayerScale = 0.85;
 				VrSettings.UpdateCheck = false;
 				VrComfort.LeftHanded = true;
@@ -251,13 +262,14 @@ namespace OpenBve.Graphics
 				VrComfort.Vignette = 0;
 				VrRenderer.SetSeatHeight(0.0);
 				VrSettings.FastDrawing = 0;
-				VrPlatformMonitor.Enabled = true;
+				VrPlatformMonitor.Enabled = VrRadio.Enabled = VrPhoto.Enabled = VrSteady.Enabled = false;
 				VrRenderer.PlayerScale = 1.0;
 				VrSettings.UpdateCheck = true;
 				VrSettings.Load();
 				string text = System.IO.File.ReadAllText(vrCfg);
-				Check(!VrPlatformMonitor.Enabled && Math.Abs(VrRenderer.PlayerScale - 0.85) < 1e-6 && !VrSettings.UpdateCheck && text.Contains("somethingElse=42"),
-					"saving the settings keeps every one (platform monitors off, player size, no update check) and a line it doesn't know.");
+				Check(VrPlatformMonitor.Enabled && VrRadio.Enabled && VrPhoto.Enabled && VrSteady.Enabled && Math.Abs(VrRenderer.PlayerScale - 0.85) < 1e-6 && !VrSettings.UpdateCheck && text.Contains("somethingElse=42"),
+					"saving the settings keeps every one (OPTO cameras, radio, camera and steady desktop picture on, player size, no update check) and a line it doesn't know.");
+				Check(!old && !text.Contains("platformMonitors"), "the platformMonitors=true that 1.5.1 wrote with any other setting doesn't turn the OPTO cameras on, and goes" + (old ? " (it does)." : "."));
 				Check(VrComfort.LeftHanded && VrComfort.WalkHand == 1 && VrComfort.TurnHand == 0 && VrComfort.Vignette == 2 && Math.Abs(VrComfort.SeatHeight - 0.08) < 1e-6 && VrSettings.FastDrawing == 512,
 					"the comfort settings are kept too: right stick walks, strong vignette, seat 8 cm up, faster drawing at 512.");
 				Check(VrIntercom.Microphone == "Some microphone" && Math.Abs(VrIntercom.Volume - 1.4) < 1e-6, "so are the PA's microphone and volume.");
@@ -321,6 +333,7 @@ namespace OpenBve.Graphics
 					VrRenderer.ShowStats, VrRenderer.MirrorEvery, VrRenderer.RequestedMsaa, VrRenderer.Graphics, VrSettings.UpdateCheck) = snap;
 				VrRenderer.SetSeatHeight(snap2.Item2);
 				(VrComfort.LeftHanded, _, VrComfort.Vignette, VrSettings.FastDrawing, VrIntercom.Microphone, VrIntercom.Volume) = snap2;
+				(VrRadio.Enabled, VrPhoto.Enabled, VrSteady.Enabled) = offFirst;
 				if (keepVr != null) System.IO.File.WriteAllText(vrCfg, keepVr); else System.IO.File.Delete(vrCfg);
 				if (keepUpdate != null) System.IO.File.WriteAllText(updateCfg, keepUpdate); else System.IO.File.Delete(updateCfg);
 			}
@@ -532,7 +545,10 @@ namespace OpenBve.Graphics
 		/// <summary>One frame's part of the test (Frame, in VrSelfTestMore.cs, watches it). True when finished.</summary>
 		private static bool Stages(double dt)
 		{
-			t += dt;
+			// (the time the last stage took to look and to save its pictures isn't waiting time: it was, and now and then a
+			// check came before the button it waits for was out)
+			if (fresh) fresh = false;
+			else t += dt;
 			TrainBase train = TrainManager.PlayerTrain;
 			VrRenderer.PlainCabView(Program.Renderer.Camera);
 			// /vrquestbudget=1: only the Quest budget run (docs/standalone-study.md §7, S0)
@@ -600,6 +616,13 @@ namespace OpenBve.Graphics
 					if (!VrConductor.Requested && !VrAiConductor.Requested)
 					{
 						failures += VrCabHandle.HandTest(Log); // made-up controllers through the headset's own path (DESIGN §17.44)
+						RadioChecks(train);
+						PhotoChecks(train);
+						SteadyChecks(train);
+						SignChecks(train);
+						KeyLook(train);
+						ProgramChecks(train);
+						SoundRoute();
 					}
 					if (VrTod.Configured)
 					{
@@ -628,6 +651,7 @@ namespace OpenBve.Graphics
 						return false;
 					}
 					VrCabTouch.FakeTip = far;
+					VrRouteSystem.Held = true; // (up to stage 10 the test turns the screens itself)
 					Next(2);
 					break;
 				case 2:
@@ -673,7 +697,7 @@ namespace OpenBve.Graphics
 					}
 					break;
 				case 7:
-					// pulled back out towards the driver's eye, a few millimetres a frame: a tap, the screen changes
+					// pulled back out from the glass, a few millimetres a frame: a tap, the screen changes
 					VrCabTouch.FakeTip = centre + (FrontOf(zone) - centre) * Math.Min(1.0, t / 0.25);
 					beeped |= Beeping(train);
 					if (t > 0.4)
@@ -705,11 +729,13 @@ namespace OpenBve.Graphics
 							// pictures of the fitted TOD: the operating screen, and the route selection screen
 							int was = cab.CurrentAdditionalGroup;
 							cab.CurrentAdditionalGroup = 0;
+							if (VrProgram.Pages) Settled(train, () => VrProgram.Page.Shown != null && VrProgram.Page.Shown[0] == '0');
 							View(train, train.DriverCar, VrTod.Middle + VrTod.Facing * 0.35, -1.0 * VrTod.Facing, "tod");
 							View(train, train.DriverCar, VrTod.Middle + VrTod.Facing * 0.9 + new Vector3(-0.35, 0.25, 0), VrTod.Middle - (VrTod.Middle + VrTod.Facing * 0.9 + new Vector3(-0.35, 0.25, 0)), "tod-in-cab");
 							cab.CurrentAdditionalGroup = was;
 						}
-						Next(20);
+						VrRouteSystem.Held = false;
+						Next(VrProgram.Signs.Count > 0 && VrTod.Configured || VrRouteSystem.PageNow(train) != null ? 11 : 20);
 						break;
 					}
 					if (t < 0.15)
@@ -734,6 +760,9 @@ namespace OpenBve.Graphics
 					screenIndex++;
 					t = 0;
 					break;
+				case 11:
+					if (ProgramStage(train, dt)) Next(20); // a program set by a finger, and the signs that follow (DESIGN §17.54)
+					break;
 				case 20:
 					// Pictures of the one-space view (D17): the cab and the car bodies together, as the headset draws them.
 					VrCabTouch.FakeTip = null;
@@ -744,6 +773,7 @@ namespace OpenBve.Graphics
 					{
 						Program.Renderer.Camera.Alignment = new LibRender2.Cameras.CameraAlignment();
 						if (!VrFlatCab.Flat) Around(train, train.DriverCar, VrWalk.AnchorOffset(train, train.DriverCar), "around-seat");
+						Outside(train);
 						Next(30);
 						break;
 					}
@@ -1540,6 +1570,8 @@ namespace OpenBve.Graphics
 			return false;
 		}
 
+		private static int tapsBefore;
+
 		/// <summary>A fake right hand whose thumb and finger pinch at `at`, a key held there pointing along `forward`, its bow's
 		/// flat across `side` (the grip pose comes from the hand model's pinch, VrHands.GripForKeyPinch).</summary>
 		private static void HandAt(Vector3 at, Vector3 forward, Vector3 side, double grip)
@@ -1624,6 +1656,7 @@ namespace OpenBve.Graphics
 					if (Push(button, dt))
 					{
 						Check(!DoorsOpen(train, 0), "without the key, the driver's left OPEN does nothing (doors " + (DoorsOpen(train, 0) ? "open" : "shut") + ").");
+						tapsBefore = VrGrip.Taps;
 						Next(45);
 					}
 					return false;
@@ -1634,6 +1667,7 @@ namespace OpenBve.Graphics
 					HandAt(VrKey.HoldAt, cam.AbsoluteDirection, cam.AbsoluteSide, t < 0.1 ? 0.0 : 1.0);
 					if (t > 0.3)
 					{
+						Check(VrGrip.Taps == tapsBefore + 1, "an open hand feels one light tap when it comes to the door key on the belt (" + (VrGrip.Taps - tapsBefore) + ").");
 						Check(VrKey.At == VrKey.Where.Hand && VrKey.Holder == 1, "gripping at the hip takes the door key (" + VrKey.At + ").");
 						Next(46);
 					}
@@ -1959,6 +1993,10 @@ namespace OpenBve.Graphics
 					EndDoorCheck(train);
 					conductorPost = VrWalk.ToCar(train.Cars[VrConductor.Car], cam.AbsolutePosition);
 					Snapshot("conductor-post", true);
+					RadioChecks(train);
+					PhotoChecks(train);
+					SignChecks(train);
+					ProgramChecks(train);
 					Around(train, VrConductor.Car, conductorPost, "around-post");
 					// what a frame costs at the post: every car shown (you look down the train), the near ones in full
 					VrRenderer.NearCars(true, cam.AbsolutePosition);
@@ -1972,7 +2010,10 @@ namespace OpenBve.Graphics
 						RouteManager2.ConductorBoard here = VrZebra.Expected;
 						if (here == null)
 						{
-							Check(false, "the route has conductor's boards, but none within 25 m of the conductor's window at this stop.");
+							// (the A's hang at the middle of a ten-car train: 20 m past the end of the R32's four cars)
+							if (VrZebra.Boards.Exists(b => b.TrackPosition < train.FrontCarTrackPosition && b.TrackPosition > train.RearCarTrackPosition))
+								Check(false, "a conductor's board hangs beside the train at this stop, but none within 25 m of the conductor's window.");
+							else Skip("the route's conductor's boards (none beside these " + train.Cars.Length + " cars: they're for a longer train)");
 						}
 						else
 						{
@@ -2078,6 +2119,7 @@ namespace OpenBve.Graphics
 					if (Push(button, dt, 1.0))
 					{
 						Check(VrConductor.Presses == 0, "with the key not turned, the conductor's BUZZER doesn't buzz (" + VrConductor.Presses + " buzz(es)).");
+						tapsBefore = VrGrip.Taps;
 						Next(63);
 					}
 					return false;
@@ -2086,6 +2128,7 @@ namespace OpenBve.Graphics
 					HandAt(VrKey.HoldAt, cam.AbsoluteDirection, cam.AbsoluteSide, t < 0.1 ? 0.0 : 1.0);
 					if (t > 0.3)
 					{
+						Check(VrGrip.Taps == tapsBefore + 1, "an open hand feels one light tap when it comes to the key on the belt (" + (VrGrip.Taps - tapsBefore) + ").");
 						Check(VrKey.At == VrKey.Where.Hand && VrKey.Holder == 1, "gripping at the hip takes the key (" + VrKey.At + ").");
 						Next(64);
 					}
@@ -2591,6 +2634,7 @@ namespace OpenBve.Graphics
 						}
 					}
 					if (testWindows.Count == 0) { Next(99); return false; }
+					SoundStart(train);
 					Next(81);
 					return false;
 				case 81:
@@ -2603,11 +2647,12 @@ namespace OpenBve.Graphics
 						Check(w.BarLeft == 0, "nothing of the wall behind is left in the window (" + w.BarLeft + " triangle(s)).");
 					}
 					WindowHand(train, w, handle, t < 0.1 ? 0.0 : 1.0);
-					if (t > 0.25)
+					if (t > (windowIndex == 0 && SoundComing ? 3.0 : 0.25))
 					{
 						Check(w.Holder == 1, "gripping the top bar takes hold of the " + w.Name + ".");
 						windowStart = Local(train, w, handle);
 						windowOpenAtGrab = w.Open;
+						if (windowIndex == 0) SoundShut();
 						Next(82);
 					}
 					return false;
@@ -2627,6 +2672,7 @@ namespace OpenBve.Graphics
 					if (t > 0.2)
 					{
 						Check(w.Holder < 0 && Math.Abs(w.Open - w.Travel) < 0.001, "let go, it stays down.");
+						SoundDown(w);
 						WindowPicture(train, w, handle, down, outward, "down");
 						windowIndex++;
 						Next(windowIndex < testWindows.Count ? 81 : 84);
@@ -2635,11 +2681,12 @@ namespace OpenBve.Graphics
 				case 84:
 				{
 					// lean out of the window on the platform side: a picture looking back along the train
+					VrAcoustics.Enabled = false;
 					VrWindow.Fake = null;
 					VrWindow.FakeCar = -1;
 					int side = train.Station >= 0 && Program.CurrentRoute.Stations[train.Station].OpenRightDoors && !Program.CurrentRoute.Stations[train.Station].OpenLeftDoors ? 1 : 0;
 					VrWindow.Window lean = testWindows.Find(x => x.Side == side) ?? testWindows[0];
-					if (!VrWindow.Where(train, lean, out Vector3 hd, out Vector3 dn, out Vector3 ow)) { Next(85); return false; }
+					if (!VrWindow.Where(train, lean, out Vector3 hd, out Vector3 dn, out Vector3 ow)) { SoundOff(); Next(85); return false; }
 					int ci = lean.Car < 0 ? train.DriverCar : lean.Car;
 					var car = train.Cars[ci];
 					// the opening's middle: 40 cm below where the top bar is when shut (it is down now, by Open)
@@ -2670,7 +2717,7 @@ namespace OpenBve.Graphics
 					Vector3 to = Vector3.Normalize(testBoard.Position - eye);
 					Vector3 across = Vector3.Normalize(Vector3.Cross(to, cam.AbsoluteUp));
 					// first aimed 20 degrees off, then at it
-					bool onIt = t >= 0.5;
+					bool onIt = t - dt >= 0.5;
 					Vector3 dir = onIt ? to : Vector3.Normalize(to * Math.Cos(0.35) + across * Math.Sin(0.35));
 					VrZebra.Fake = new VrZebra.FakePoint { Eye = eye, Tip = eye + dir * 0.6 };
 					VrZebra.Update(null, eye, dt);
@@ -2683,6 +2730,7 @@ namespace OpenBve.Graphics
 						Check(VrZebra.Acknowledged == 1, "pointing at the conductor's board acknowledges it (" + VrZebra.Acknowledged + ").");
 						Program.CurrentRoute.ConductorBoards.Remove(testBoard);
 						VrZebra.Fake = null;
+						SoundOff();
 						windowIndex = 0;
 						Next(86);
 					}
@@ -2751,6 +2799,42 @@ namespace OpenBve.Graphics
 			}
 		}
 
+		/// <summary>The train's front from outside (F2): whole, though the cab's view needs the body cut (DESIGN §17.48: the R142
+		/// had no face there). Two pictures: outside-cut as it was, outside-whole as it has to be.</summary>
+		private static void Outside(TrainBase train)
+		{
+			System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+			var cam = Program.Renderer.Camera;
+			var car = train.Cars[train.DriverCar];
+			var mode = cam.CurrentMode;
+			var restriction = cam.CurrentRestriction;
+			CarSectionType[] sections = train.Cars.Select(c => c.CurrentCarSection).ToArray();
+			global::TrainManager.Car.CarBase.VrTrainVisible = false;
+			foreach (var c in train.Cars) c.ChangeCarSection(CarSectionType.Exterior);
+			cam.CurrentMode = OpenBveApi.Runtime.CameraViewMode.Exterior;
+			Program.TrainManager.UpdateTrainObjects(0.0, true);
+			Vector3 front = VrWalk.FromCar(car, new Vector3(0.0, 1.9, car.Driver.Z)), eye = VrWalk.FromCar(car, new Vector3(2.4, 3.0, car.Driver.Z + 6.5));
+			Vector3 look = Vector3.Normalize(front - eye), up = car.Up;
+			Vector3 side = VrPlatformMonitor.SideOf(look, up);
+			cam.SetEyePose(eye, look, Vector3.Normalize(Vector3.Cross(look, side)), side);
+			double cut = VrOneBody.BodyArea(train);
+			Snapshot("outside-cut", false);
+			VrOneBody.ShowCut(false);
+			double whole = VrOneBody.BodyArea(train);
+			Snapshot("outside-whole", false);
+			string differs = VrOneBody.Differs(train);
+			Check(whole > 0 && differs.Length == 0, string.Format(inv, "from outside the train is whole: {0:0.00} m² of body, {1:0.00} in its files ({2:0.00} with what lies on the cab cut away). {3}", whole, VrOneBody.WholeArea, cut, differs));
+			VrOneBody.ShowCut(true);
+			for (int c = 0; c < train.Cars.Length; c++) train.Cars[c].ChangeCarSection(sections[c]);
+			cam.CurrentMode = mode;
+			cam.CurrentRestriction = restriction;
+			World.UpdateAbsoluteCamera(0.0);
+			global::TrainManager.Car.CarBase.VrTrainVisible = true;
+			Program.TrainManager.UpdateTrainObjects(0.0, true);
+			double back = VrOneBody.BodyArea(train);
+			Check(Math.Abs(back - cut) < 1e-3, string.Format(inv, "back in the cab the body is cut again: {0:0.00} m², {1:0.00} before.", back, cut));
+		}
+
 		private static byte[] View(TrainBase train, int ci, Vector3 eye, Vector3 look, string name)
 		{
 			var cam = Program.Renderer.Camera;
@@ -2767,8 +2851,12 @@ namespace OpenBve.Graphics
 			cam.Alignment.Position.X += eye.X - landed.X;
 			cam.Alignment.Position.Z += eye.Z - landed.Z;
 			World.UpdateAbsoluteCamera(0.0);
+			viewedFrom = cam.AbsolutePosition;
 			Program.TrainManager.UpdateTrainObjects(0.0, true);
 			VrCabButtons.Update(null, true, 0.0);
+			if (VrRadio.Fake[0] != null || VrRadio.Fake[1] != null) VrRadio.Again();
+			if (VrPhoto.Fake[0] != null || VrPhoto.Fake[1] != null) VrPhoto.Again();
+			if (VrRollsign.Fake[0] != null || VrRollsign.Fake[1] != null) VrRollsign.Again();
 			byte[] pixels = Snapshot(name, true);
 			cam.Alignment = was;
 			train.CameraCar = wasCar;
@@ -3375,7 +3463,11 @@ namespace OpenBve.Graphics
 			stage = s;
 			t = 0;
 			frames = 0;
+			fresh = true;
 		}
+
+		/// <summary>The stage has only just begun: its first frame.</summary>
+		private static bool fresh;
 
 		private static int Screen(TrainBase train) =>
 			train.Cars[train.DriverCar].CarSections.TryGetValue(CarSectionType.Interior, out CarSection cab) ? cab.CurrentAdditionalGroup : -99;
@@ -3432,10 +3524,10 @@ namespace OpenBve.Graphics
 		}
 
 		private static Matrix4D M(TouchElement z) => z.Element.internalObject.Rotate * z.Element.internalObject.Translation;
-		private static Vector3 Centre(TouchElement z) => VrCabTouch.ModelToWorld(M(z), Vector3.Zero);
+		internal static Vector3 Centre(TouchElement z) => VrCabTouch.ModelToWorld(M(z), Vector3.Zero);
 
 		/// <summary>A point just past the zone's widest edge, level with the screen.</summary>
-		private static Vector3 SideOf(TouchElement z)
+		internal static Vector3 SideOf(TouchElement z)
 		{
 			VertexTemplate[] v = z.Element.internalObject.Prototype.Mesh.Vertices;
 			double sx = 0;
@@ -3443,11 +3535,14 @@ namespace OpenBve.Graphics
 			return VrCabTouch.ModelToWorld(M(z), new Vector3(sx + 0.02, 0, 0));
 		}
 
-		/// <summary>A point 6 cm out from the zone towards the driver's head.</summary>
-		private static Vector3 FrontOf(TouchElement z)
+		/// <summary>A point 6 cm out from the zone, square to the glass. (It was towards the driver's head. That's over the display on the R142s: the
+		/// finger came down along the glass, over the buttons above.)</summary>
+		internal static Vector3 FrontOf(TouchElement z)
 		{
-			Vector3 c = Centre(z);
-			return c + Vector3.Normalize(Program.Renderer.Camera.AbsolutePosition - c) * 0.06;
+			TrainBase train = TrainManager.PlayerTrain;
+			var car = train.Cars[train.DriverCar];
+			return Glass(train, out _, out Vector3 facing) ? VrWalk.FromCar(car, VrWalk.ToCar(car, Centre(z)) + 0.06 * facing)
+				: Centre(z) + 0.06 * Vector3.Normalize(Program.Renderer.Camera.AbsolutePosition - Centre(z));
 		}
 	}
 }

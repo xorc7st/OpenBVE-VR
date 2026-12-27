@@ -67,6 +67,14 @@ namespace TrainManager.SafetySystems
 		/// <summary>OpenBVE VR: what the plugin has failed at so far (each is written to the log once).</summary>
 		private readonly HashSet<string> refused = new HashSet<string>();
 
+		/// <summary>OpenBVE VR: an error came out of a plugin's update: may the game go on? (VrRouteSystem: a touch the plugin had
+		/// kept for later, which it has dropped now.)</summary>
+		public static Func<object, Exception, bool> VrGoesOn;
+
+		/// <summary>OpenBVE VR: a plugin's update that takes seconds may go on beside the game (VrRouteSystem: a route it reads in).
+		/// True: it has been done.</summary>
+		public static Func<IRuntime, ElapseData, bool> VrBeside;
+
 		/// <summary>OpenBVE VR: an error in the train's plugin over a key, a touch or the horn doesn't end the trip: the log
 		/// says what it was, and the game goes on. (The R142's plugin fails at "raise pantograph", the P key.)</summary>
 		/// <param name="what">What the plugin was told.</param>

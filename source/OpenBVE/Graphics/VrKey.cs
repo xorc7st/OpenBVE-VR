@@ -1,7 +1,7 @@
 // OpenBVE VR: the door panel key, the Vapor key (step 10b, DESIGN §17.13; the driver's since §17.17).
 //
-// The key (Data\VrKit\Common\VaporKey.csv, made in Blender by vr-dev\tools\vapor_key_blender.py from a photo of the
-// WESI-CODE key) hangs on your belt, at either hip (it starts on the right): in conductor mode for the conductor's
+// The key (Data\VrKit\Common\VaporKey.csv, made in Blender by vr-dev\tools\vapor_key_blender.py from the user's photos of
+// a real one, DESIGN §17.53) hangs on your belt, at either hip (it starts on the right): in conductor mode for the conductor's
 // panel, else for the driver's door panels if the kit gives them keyholes (VrDoorPanel; one on each wall of the R142's
 // cab, DESIGN §17.19).
 //   - Grip near it with either hand to take it: you hold it as you hold a key, its bow pinched between the thumb pad
@@ -84,12 +84,12 @@ namespace OpenBve.Graphics
 		private const double SquareTolerance = 35.0 * Math.PI / 180.0, PointTolerance = 30.0 * Math.PI / 180.0;
 		/// <summary>The tip must come this close to the keyhole's mouth to go in (metres).</summary>
 		private const double InsertReach = 0.03;
-		/// <summary>How deep the tip sits in the lock (metres): the 10 mm square, less a millimetre.</summary>
+		/// <summary>How deep the tip sits in the lock (metres): its 10.5 mm of straight square, less a little.</summary>
 		private const double InsertDepth = 0.009;
 		private const double GrabReach = 0.10, LetGoReach = 0.15, PullOut = 0.05;
-		/// <summary>Where the thumb and finger pinch it, in the key's own coordinates (the middle of the bow, the plate's
-		/// mid-plane; vr-dev/tools/vapor_key_blender.py: the bow is z -0.027 to -0.055, x -0.021 to 0.030).</summary>
-		internal static readonly Vector3 HoldPoint = new Vector3(0.004, 0.0, -0.039);
+		/// <summary>Where the thumb and finger pinch it, in the key's own coordinates (the bow's mid-plane; it is z -0.017 to
+		/// -0.050 and x -0.026 to 0.029): over the ring hole at the back, so the thumb leaves the VAPOR diamond in sight.</summary>
+		internal static readonly Vector3 HoldPoint = new Vector3(0.002, 0.0, -0.043);
 		/// <summary>How far in front of the grip a closed hand holds things (metres, along the controller's pointing
 		/// direction): the cords and window sashes use it (the key itself is pinched, VrHands.KeyPinchAt).</summary>
 		internal const double HandReach = 0.035;
@@ -158,6 +158,7 @@ namespace OpenBve.Graphics
 		internal static void Update(VrInput input, VrHands.GripToWorld gripToWorld, Vector3 headPosition, Vector3 headRight, Vector3 headBack, Vector3 up, double playerScale, double dt = 0.0)
 		{
 			TrainBase train = TrainManager.PlayerTrain;
+			if (Shown != null) { Shown(); return; }
 			VrKeySwitch.Update(); // the barrel turns with the key (last frame's turn)
 			if (!InUse || part?.internalObject == null || train == null)
 			{
@@ -211,7 +212,9 @@ namespace OpenBve.Graphics
 					Vector3 at = o + kx * HoldPoint.X + ky * HoldPoint.Y + kz * HoldPoint.Z;
 					for (int h = 0; h < 2; h++)
 					{
-						if (valid[h] && rising[h] && (hold[h] - at).Norm() < GrabReach)
+						double away = (hold[h] - at).Norm();
+						if (valid[h]) grips[h].Feel(input, h, away, GrabReach);
+						if (valid[h] && rising[h] && away < GrabReach)
 						{
 							At = Where.Hand;
 							Holder = h;
@@ -502,20 +505,19 @@ namespace OpenBve.Graphics
 
 		/// <summary>Writes the key's matrix: model x, y, z go to the given world axes, its origin (the tip) to o. The
 		/// objects' world has z mirrored (VrCabTouch.ModelToWorld), hence the flips.</summary>
-		private static void Place(Vector3 o, Vector3 x, Vector3 y, Vector3 z)
+		internal static void Place(Vector3 o, Vector3 x, Vector3 y, Vector3 z)
 		{
-			ObjectState s = part.internalObject;
-			s.Rotate = Matrix4D.Identity;
-			s.Scale = Matrix4D.Identity;
-			s.Translation = new Matrix4D(
-				new Vector4(x.X, x.Y, -x.Z, 0),
-				new Vector4(y.X, y.Y, -y.Z, 0),
-				new Vector4(-z.X, -z.Y, z.Z, 0),
-				new Vector4(o.X, o.Y, -o.Z, 1));
+			VrCabKit.Put(part, o, x, y, z);
 			Position = o;
 			Axis = z;
 			HoldAt = o + x * HoldPoint.X + y * HoldPoint.Y + z * HoldPoint.Z;
 		}
+
+		/// <summary>Held up for a picture (self-test): this puts the key somewhere, in place of the frame's own work.</summary>
+		internal static Action Shown;
+
+		/// <summary>Its model (self-test).</summary>
+		internal static StaticObject Model => part?.internalObject?.Prototype;
 
 		/// <summary>The tip, the shank's direction and where the fingers hold it, as last drawn (self-test).</summary>
 		internal static Vector3 Position, Axis, HoldAt;

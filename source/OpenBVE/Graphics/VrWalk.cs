@@ -1015,7 +1015,7 @@ namespace OpenBve.Graphics
 				{
 					ObjectState state = o?.internalObject;
 					StaticObject proto = state?.Prototype;
-					if (proto?.Mesh?.Vertices == null || proto.Mesh.Faces == null) continue;
+					if (proto?.Mesh?.Vertices == null || proto.Mesh.Faces == null || VrCabKit.Carried(o)) continue;
 					Matrix4D m = state.Rotate * state.Translation;
 					VertexTemplate[] v = proto.Mesh.Vertices;
 					Vector3[] local = new Vector3[v.Length];

@@ -29,6 +29,7 @@ namespace OpenBve
 				listenerPosition = Graphics.VrRenderer.EarAt;
 				listenerOrientation = Graphics.VrRenderer.EarsTurned;
 			}
+			Graphics.VrAcoustics.Update(listenerPosition, timeElapsed); // OpenBVE VR: open windows, echoes (DESIGN §17.55)
 			Vector3 listenerVelocity;
 			if (Program.Renderer.Camera.CurrentMode == CameraViewMode.Interior || Program.Renderer.Camera.CurrentMode == CameraViewMode.InteriorLookAhead || Program.Renderer.Camera.CurrentMode == CameraViewMode.Exterior) {
 				CarBase car = TrainManager.PlayerTrain.Cars[TrainManager.PlayerTrain.DriverCar];
@@ -163,7 +164,9 @@ namespace OpenBve
 							double distance = positionDifference.Norm();
 							double radius = Sources[i].Radius;
 							if (Program.Renderer.Camera.CurrentMode == CameraViewMode.Interior || Program.Renderer.Camera.CurrentMode == CameraViewMode.InteriorLookAhead) {
-								if (Sources[i].Parent != TrainManager.PlayerTrain.Cars[TrainManager.PlayerTrain.DriverCar]) {
+								if (Graphics.VrAcoustics.On) {
+									radius *= Graphics.VrAcoustics.Reach(Sources[i]); // OpenBVE VR: from the car your head is in, through its windows
+								} else if (Sources[i].Parent != TrainManager.PlayerTrain.Cars[TrainManager.PlayerTrain.DriverCar]) {
 									radius *= 0.5;
 								}
 							}
@@ -173,7 +176,7 @@ namespace OpenBve
 							} else {
 								gain = radius / distance;
 							}
-							gain *= Sources[i].Volume;
+							gain *= Sources[i].Volume * Graphics.VrAcoustics.Loudness(Sources[i]); // OpenBVE VR: what's outside is quieter in a shut car
 							if (gain <= 0.0) {
 								/*
 								 * The gain is too low. Stop the sound if playing,
@@ -217,7 +220,7 @@ namespace OpenBve
 				toBePlayed[i].Gain += clampFactor * toBePlayed[i].Distance * toBePlayed[i].Distance;
 			}
 			double desiredLogClampFactor;
-			int index = Math.Min(SystemMaxSounds, Interface.CurrentOptions.SoundNumber);
+			int index = Math.Min(SystemMaxSounds, Graphics.VrAcoustics.AtOnce(Interface.CurrentOptions.SoundNumber)); // OpenBVE VR: more of them
 			if (toBePlayed.Count <= index) {
 				desiredLogClampFactor = MinLogClampFactor;
 			} else {
@@ -281,6 +284,7 @@ namespace OpenBve
 						{
 							case SoundBufferState.Loaded:
 								AL.GenSources(1, out source.OpenAlSourceName);
+								Graphics.VrAcoustics.Fresh(source.OpenAlSourceName); // OpenBVE VR
 								AL.Source(source.OpenAlSourceName, ALSourcei.Buffer, source.Buffer.OpenAlBufferName);
 								break;
 							case SoundBufferState.Invalid:
@@ -316,6 +320,7 @@ namespace OpenBve
 					AL.Source(source.OpenAlSourceName, ALSource3f.Velocity, (float)velocity.X, (float)velocity.Y, (float)velocity.Z);
 					AL.Source(source.OpenAlSourceName, ALSourcef.Pitch, (float)source.Pitch);
 					AL.Source(source.OpenAlSourceName, ALSourcef.Gain, (float)gain);
+					Graphics.VrAcoustics.Through(source); // OpenBVE VR
 					if (source.State != SoundSourceState.Playing && source.State != SoundSourceState.Paused && source.State != SoundSourceState.PausePending) {
 						AL.Source(source.OpenAlSourceName, ALSourceb.Looping, source.Looped);
 						AL.SourcePlay(source.OpenAlSourceName);

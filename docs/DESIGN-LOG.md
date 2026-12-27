@@ -1244,7 +1244,7 @@ the rest:
 - `SignalSent` gives out each signal the conductor gives (how many buzzes, and whether all were long);
 - `OperatorBuzz(n)` plays the remote T/O's buzzes.
 
-No networking is written yet.
+No networking is written, and none is to be made here (§17.50).
 
 **Self-test** (`/vrselftest=1 /vrrole=conductor`; it runs only the conductor checks, because the AI has the handle):
 - the panel is copied, mirrored, with 10 buttons and 3 lamps;
@@ -2751,3 +2751,331 @@ as they did in the runs before 1.5.0. The two R142As have the most pictures of a
 After publishing: GitHub's checksum of the zip is the tested one's, and what an installed copy asks GitHub for gives
 1.5.1.
 **Not tried in a real headset**, and only on an NVIDIA card; the release notes say so.
+
+### 17.48 The train has its face again from outside (2026-12-26)
+
+The owner's picture: the R142 [Unionport Yard] on the Franklin Avenue shuttle, played at the desktop with no headset, seen
+from outside. No front, no cab, spikes on the roof, the headlights in the air. The cause was §17.17: what of the driver
+car's body lies on the 3D cab is cut out of it (here 1,033 m² of 1,667, all its states together), and it stayed cut in
+every view, also where the cab isn't drawn. Every train with a cab of its own in its body had it, in 1.5.1 and before.
+
+- **No headset: nothing is cut** (`VrCabKit.Ensure`). The two are never drawn together there. If a headset turns up after
+  all, the cut is made at its first frame in the cab.
+- **With a headset** both shapes of each cut part are kept, and `VrOneBody.ShowCut` puts the whole one back for any view
+  from outside, and the cut one in the cab.
+- New in the self-test: the front from outside, cut and whole (`outside-cut.png`, `outside-whole.png`); no part may be
+  smaller than in the train's files, and back in the cab the body is cut as before.
+
+Self-tests on that route: this train (89 checks) and the R142 Route System Update (398). All passed but one, on both: "made-up
+hands drive it" is still at 25.4 km/h 40 s after B5. 1.5.1 gives the same numbers there, so it isn't this change; not looked
+into. **Not tried in the headset**, and not released.
+
+### 17.49 A train known by its cab (2026-12-27)
+
+The R142 [Unionport Yard], the owner's train of the Franklin shuttle, was the last of their trains with a modelled cab and no
+kit: no buttons, door panel, key, PA or conductor. Its cab is the R142 Route System Update's, model for model. Only the folder
+is called something else, and a kit was picked by that name. So a player who had renamed a train's folder had no kit either.
+
+- **The cab decides now.** A kit lists the train's own parts it works on (`<Cab part= shape= />`). A train whose folder has no
+  kit of its name gets the one whose parts it has, all of them. A part's shape is what its lines come to without the pictures it
+  loads, so a cab painted another way counts as the same. The folder's own `vr.xml` and its name still come first.
+- **The same part under another name.** The R142's desk carries its car's number, so there is a file for each yard: the kit's
+  train has `Jerome.b3d`, this one `239 St.b3d`. With the kit alone the PA buttons and the reverser's arrow would have been
+  missing, as they would on the kit's own train set to the other yard. The kit is now read with the name the train uses.
+- The start menu, Setup's list, the R142's second panel picture and the TOD of the other new trains (which comes out of the
+  R142's folder) go by the same rule.
+- `vr-dev/tools/kit_cab.py` writes the lines, for a new kit or a changed one.
+
+Of the 17 trains here each of the eight with a kit is known by its cab as well, the Unionport Yard gets the R142's, and the
+other eight none.
+
+Tested: the Unionport Yard R142 with its new kit (49 buttons, 12 lamps, both door panels, the conductor's panel in car 5) as
+driver and as conductor, the eight kit trains, the start menu (it lists the Unionport as VR + conductor), Setup's own checks (63,
+three of them new), and the TOD of the R142A (Pre-2020) with no other R142 in the Train folder: it comes out of the Unionport's
+then, with its 48 touch zones. Everything passes but what 1.5.1 has as well: "made-up hands drive it" on the Franklin shuttle's
+route (§17.48). The brakes stay as they are: the owner's word.
+
+### 17.50 No multiplayer here (2026-12-27)
+
+The owner's decision: this program gets no multiplayer of its own. OBND has one, and players buy its servers; a second one
+here would compete with it, whatever the reason given for it. It isn't left to a note. The self-test and `make-release.sh`
+look through the program files for anything that can join two PCs (network sockets, web servers and clients, Steam), and the
+release script through the source as well: such a build fails its test and isn't packed. Only OpenBVE's own look for a new
+version may use the web, and Setup's. There was nothing of the kind in the 120 program files.
+
+**OBND's own program is the exception.** OBND means to fork this project and take it into theirs, and there multiplayer
+belongs. The self-test knows it by what is there, not by what anybody says: `OpenBve.exe` carries OBND's name and OBND's
+`Multiplayer.dll` lies beside it. The hooks for a player in the T/O's place (`LocalOperator`, `SignalSent`, `OperatorBuzz` in
+`VrConductor.cs`, step 16) stay for that. The release script packs none at all: OBND has a setup of its own.
+
+Tried five ways on a copy of the program. As it is, it passes. With a library in it that uses network sockets, with one that
+only calls itself `Multiplayer.dll`, and with OBND's name on the program but not its multiplayer, the test fails and names the
+file. With OBND's name and its `Multiplayer.dll` both there, it says this is OBND's own program and goes on.
+
+It is no lock on somebody's own copy: the source is public, and who changes the program can change its tests. It keeps
+multiplayer out of this project and what it releases.
+
+### 17.51 The crew's radio (2026-12-27)
+
+The owner wants a handheld radio, later with a screen and real transmissions: OBND has a radio, and this one is to work
+with it once this project is in OBND's program. So the thing itself is made now, and the talking waits (§17.50).
+
+- **On the belt**, at the hip the door key isn't at, in every train with a 3D cab and at the conductor's post. Either hand
+  grips it there, or out of the other hand. It stands upright in the fist with its front the way the palm faces, so you
+  see the screen when you look at your palm. Let go of it at a hip and it hangs there again; the key, if it hung there,
+  changes to the other one.
+- **The trigger is its talk button**, where the right hand's index finger lies, or the left hand's thumb: the button goes
+  in, the red light comes on, the screen says TALKING, and letting go gives the open channel's hiss. Taken with the
+  trigger already in, it stays quiet until that is let go of; the pause panel ends the talking.
+- **You find it by feel**: an open, empty hand that comes within reach of it gets one light tap (`VrGrip.Feel`), and the
+  door key on the belt does the same now. The test's picture of the belt showed why that's needed: at the R142's own seat
+  the eye is 20 cm over the console, so both your hips are inside it, and none of 15 lines from the eye to the radio got
+  through. In the R32 you see it at the hip.
+- **Put it down anywhere in the cab** (the owner's wish: on the table, on the window over the TOD, anywhere on the panel).
+  Let go of it away from your hips and it stays on what's near (`VrRadio.Rest`): on its foot if it's held upright over
+  something flat within 25 cm; with its back against a panel, a wall or the glass within 10 cm, its top the way you held
+  it and straight up if it nearly was; else lying on its back. Of all these it takes the one it has to move and turn least
+  for. A hand goes through a table, so a radio let go of 5 cm inside one still ends up on it. The hand feels one light tap
+  when it touches, and from there it stays the moment the fingers open: they only count as open after 0.15 s (§17.44), and
+  the hand would have taken it along. It belongs to that car and rides along, on the very part it stands on (`PutOn`): the
+  bodies of the R142, the R142A and the R211A nod as they speed up and brake, up to 9 mm at the conductor's post. Either
+  hand takes it again, also right beside the controller, where the hand takes whichever is nearer (`VrRadio.Nearer`; a
+  handle takes hold from 12 cm away).
+  Let go of in the air, within 25 cm of a hip (where the R62a's seat is), or where you couldn't see it any more (inside
+  the desk), it's back on the belt.
+- **What there is to put it on** comes out of the train's own models (`VrSurface`), so it's there in every cab without a
+  line in a kit: the triangles within 2.5 m of the head, not those of parts that go somewhere (doors, handles, sashes,
+  fans) nor those that are only light. Leaving out all parts with a movement in the train's files left nothing at the
+  R142's conductor's post: every piece of its bodies nods by a hair as the train speeds up. They're read on another
+  thread, once a hand has the radio and again after every 1.25 m, into the memory of the time before last (it made
+  megabytes of garbage each time), and found by a 5 cm grid: held over a table it takes under a hundredth of
+  a millisecond of a frame. (With a 10 cm one it was 0.26 ms beside a finely modelled part of the R32 Phase I.)
+- **The screen is live**, drawn by `VrRadio.Draw`: the clock, a battery, STANDBY or TALKING, and NOBODY ON THE AIR,
+  because nobody is. Nothing is sent and the microphone stays shut.
+- Settings has it as *Radio* (`radio=` in `vr.cfg`), off until it's turned on (§17.52).
+
+**What waits for OBND.** `VrRadio.Holder` and `Talking` say what the player does with it; a screen of channels goes in
+`Draw`, and MENU and the two arrows are on the case for it. OBND's own radio has named channels, a primary and a monitored
+one, a push-to-talk key and an emergency request; its sounds and pictures are OBND's and weren't copied.
+
+**The model is our own** (`vr-dev/tools/make_radio.py`: 1,348 triangles, one picture, no maker's name; its two sounds are
+made there too). The owner had found a free one on CGTrader, but its licence (royalty free, no AI) doesn't let the files
+stand open in a public repository. If its author allows that, `Radio.csv` can be swapped for it: the origin is the middle
+of the grip, x to the right, y up, z into it, in metres.
+
+**The hold** was found by laying the hand's model round the radio's: each finger's bends turned until its skin touches the
+case, for the place in the palm where most of it touches and none of it is inside, the talking finger on the button. The
+left hand isn't the right one's mirror image here, since the button is on one side only: it holds the radio 15 mm lower,
+so that its thumb reaches. The right hand then went 12 mm down, or its index finger would lie on a corner of the screen.
+
+**Tested** at the desktop with made-up hands, as driver and at the conductor's post. It hangs at the hip the key isn't at. An
+open hand, or one that closes 30 cm away, doesn't take it. In the hand it stands upright, its front out of the palm, and
+isn't mirrored; each hand's talking finger lies on the button. The button, the light and the screen go with the trigger. It
+goes from hand to hand, and hangs at the hip where it's let go of. A lost hand drops it, and Settings takes it away and
+brings it back. Put down, in places the test looks for in each cab (in sight, with room for it): it stands on the table and
+on the ledge under the window, square to them; it lies on its back; it holds against the panel and against the window; let go
+of 5 cm inside the table it's on it; in the air, or inside the desk where you couldn't see it any more, it goes to the belt.
+Brought to every place before you within arm's reach, 8 degrees apart, it stays at 1,570 of 1,627 over all runs, about 96 in
+100; the others are edges and corners. When the part it stands on nods 8 mm, it goes along. Fingers that open on the table
+and go up 16 cm at once don't take it along. The hand feels one tap as it touches the table and none before. Left on the
+table it's still on it after made-up hands have driven the train a way, and 9 cm beside a handle each is taken by the hand
+that closes on it. Pictures: `radio-belt`, `radio-left`, `radio-right`, both talking, `radio-table`, `radio-lying`,
+`radio-panel`, `radio-window`, `radio-ledge`. The stress test's hands take it, talk and let go too. All 13 runs pass, nine
+trains as driver and four as conductor, 4,102 checks, and two minutes of busy hands on the pretend headset show no fault.
+**Not tried in the headset.**
+
+**Settings** had room for 16 rows and the radio is the 17th: two columns of nine now, and the self-test checks that each
+row has a place of its own.
+
+**The self-test's own faults.** Three checks failed now and then with nothing wrong in the game. A stage's clock started
+with the length of the frame before, so a step could be over before its button was in (the PA, the conductor's board): it
+starts at the stage's own first frame now. The PA's sound check runs in real time and failed when the PC was busy with
+something else for a moment: it notices that, and starts again. And the four-car R32's conductor has no zebra board
+beside the train on the A line, where they hang at the middle of a ten-car one: that isn't a failure any more.
+
+### 17.52 The radio and the OPTO cameras are off by default (2026-12-27)
+
+The owner's wish. Settings → *Radio* puts the crew's radio on your belt (§17.51), and *OPTO cameras*, which was called
+*Platform monitors*, puts the CCTV screens at the stations (§17.28); each works at once, in the train too.
+
+The cameras' line in `vr.cfg` has a new name, `optoCameras=`. Saving writes every setting, so whoever had changed anything
+up to 1.5.1 has `platformMonitors=true` in that file without having asked for it, and would have kept them. The old line
+isn't read any more and goes at the next saving. The monitors also read the file a second time by themselves; that's gone.
+
+The self-test checks that both are off when `vr.cfg` says nothing about them, that the old line doesn't turn the cameras on,
+and that both stay on once they're turned on. It and the stress test turn on what they try, the cameras in the stress test
+for the first time.
+
+**Tested**: the R32 as driver and as conductor and both stress runs again, all passed. In the R142's stress run each camera
+picture took 5 to 7 ms of a frame's 13.9, about ten times a second: one more reason to leave them off. **Not tried in the
+headset.**
+
+### 17.53 Roll signs wound by hand, and the door key made after a real one (2026-12-27)
+
+The owner's wish: change the older trains' roll signs by hand, as the crew does. No menu does it: you go to the passenger
+car with the key, wind one sign, and every car's sign follows.
+
+- **The key** is the crews' crank: a quarter-inch six-sided bar bent twice, with a loose steel sleeve for the hand, after the
+  owner's photo of a real one (`make_signkey.py`; the photo was only measured). It hangs at the front of your belt while you
+  stand. Its end goes into a hole of the sign box by the window, one on each side of every car (`VrRollsign`).
+- **The hold** is the owner's correction. The first one had the fingertips along the sleeve. Now it's the closed fist of the
+  power handle, but from in front: the thumb nearest you, the wrist turned to the right, and the left hand's to the left.
+- **Winding**: a third of a turn is one reading, clockwise for the next one, with a click and a tap at each. The roll stops at
+  its first and last reading. Let go and it settles on the nearest one, the key still in the hole; the other hand can take
+  over or pull it out.
+- **What there is**: the R32s' and the R62a's north and south destinations and their route sign, 16 to 43 readings each,
+  on the trains' own rolls; the places come from the kit (`<RollSign>`). The R62a's front sign is a roll too: its lock is
+  beside the end door, inside. The R32s' front sign is flip dots, set by a **knob on the cab's Luminator dial**
+  (`<FrontSign>`, `VrFrontSign`): put your hand round it, grip, turn your wrist. Both ends of the train show what it points
+  at.
+- One R32 Phase I car has an older route roll with other readings: the kit says which of them goes with which.
+
+**The door key** is made anew after the owner's two photos of real ones (`vapor_key_blender.py`; `make_vapor_key.py`, which
+§17.13 names, is gone): the bow with its sunk diamond and VAPOR raised in it, the stamped box, the ring hole, the collar and
+the square end, in worn steel. The keyholes' switches take the 3/8 inch square now, and the thumb pinches the key further
+back, so that the diamond stays in sight.
+
+**Found on the way**: the first press of a button, and the first buzz, were silent: a sound was only read from the disk when
+it was first played. They're read as the train loads now (`Sounds.RegisterNow`). And read over by a second pair of eyes: pulled
+out of its hole on a moving train, the key took the drawn hand off into the distance (where it had been was kept as a place in the
+world), and a hand that let go of the crank, the knob or the door key was drawn there for one frame more (`VrHands.BackToOwn`).
+
+**Tested** with made-up hands on the four older trains, as driver and as conductor: the key is taken by either hand, only when
+it closes on it; wound 1.3 turns the sign goes on 4 readings with 4 clicks, and back; it stops at the roll's end and comes back at
+once; every car shows the reading, and both ends the front sign's 40 places. Pictures of the key, the crank and the knob in both
+hands. The stress test's hands wind signs too. **Not tried in the headset.**
+
+### 17.54 Programs on the New Technology Trains (2026-12-27)
+
+The other half of the wish. Their signs were dark: each train's own plugin lights them, and those don't run here (the R142's
+does, for the operator display: §17.15).
+
+- **The signs light up**, inside and out, on both R142As and the R211A: side signs, front signs, the ceiling signs, and the
+  R211A's strip maps over the doors. Each kind is one picture, drawn as the train goes by our own code
+  (`VrSignDrawing`, `VrSignFont`: dots of our own; no picture of a train's maker is copied) and put on the train's own plates.
+  Another thread draws them; the game only hands one a frame to the graphics card (`VrLivePicture`).
+- **They say this route from the start**: its line and how it goes from the route file's name, its last stop, and the next stop
+  as you go. So they are right before anybody sets anything.
+- **Set another program on the operator display**, with your finger: DESTINATION, the line, the route, ACCEPT. On the R142As
+  the display is the R142's own route system, and the signs show what it has running (lines 1 to 6). That system doesn't know
+  the lettered lines, so the R211A has pages of ours over it: the same screens with the same buttons, and a list of 46 programs of its
+  own in the kit, from the A to the Z (`<ProgramRoute>`, `VrTodDrawing`).
+- **The display goes with your finger.** The page changed at once, but the plugin behind it 3 seconds later, and the page's
+  picture up to 2: whoever pressed the next button sooner pressed it on the page before (`VrRouteSystem`).
+- **Two buttons ended the game**, or stopped it behind a message box on the desktop, while no program was set. They do
+  nothing then. An error in a touch the plugin kept for later drops that touch, and the game goes on
+  (`Plugin.VrGoesOn`).
+- **Setting a route stopped the picture** for three to four seconds: the plugin reads in every stop's announcements. In a headset
+  that is an hourglass or a black room. That one update of the plugin runs on a thread of its own now, and the headset is given its
+  last picture again and again, where it was, with a line that says so (`Plugin.VrBeside`, `VrRenderer.Meanwhile`,
+  `VrSession.ShowAgain`).
+
+**What reading it over found** (by a second pair of eyes, each looked up in the plugin's code; each has its check in the self-test now):
+
+- The buttons under the finger could belong to another page than the one you saw, for good: after a finger slid off a button's edge,
+  after "not in service" and "cancel route", and after OPERATING SCREEN on the routes' page, which stayed on "please wait". They
+  come to the plugin's page a quarter of a second later now, whatever parted them (`Together`).
+- A program whose first stop is still ahead put a message box on the desktop, once a frame, and so did an arrow pressed off
+  either end of the list of stops (`Somewhere`, `Fits`).
+- Its list has far more routes than it has programs. One it hasn't got threw you out to another page: you stay on the list now, and are
+  told (`Accepted`). ACCEPT AND MODIFY goes on to the stops, as its name says.
+- Our signs took a program only once the plugin had found the train's place in it, which on most routes it never does, and
+  dropped it at the first stop with another name. They take its line and where it goes at once, and the next stop from the game until the
+  plugin knows it (`Reads`).
+
+**What the tests for all that found:**
+
+- **The R142As never showed the display's pages.** Their cab's model hangs 7 cm higher than its own file says
+  (`Position = 0,0.07,0`), and the corners in the two kits were the file's: since §17.15 the pages and their buttons were down in the
+  console, and what you saw was the photo of a display behind them. No check looked at the glass: they asked the plugin which page
+  it was on. Now a picture of each page is held against the operating screen's.
+- **OPERATING SCREEN on "please wait"**, which is there to call the route off, ended the game: the plugin called it off, and in the
+  same breath asked the program it no longer had how its signs go (`CalledOff`).
+- **A tap could be lost with your head over the display**, which is where the R142s' own driver's place puts it. Which side of the glass
+  is the front went by the head, so a finger pulled straight out of it had slid off, or was still on it. Where the touch zones lie says it
+  now (`VrTod.Glass`), and the finger is measured square to the glass, not to the upright boxes. It showed when the test's finger
+  came square to the glass, as a hand does, and no longer from the driver's head.
+- The Apex R142A writes its own stop and distance on the photo, up to 2.7 mm out of it, and the pages are 2 mm out: half of the digits
+  came through. They are 4 mm out there, and a check looks for anything else that does.
+- **For ten seconds after a route was read in, the headset fell to 40 pictures a second.** The plugin puts 59 notes of two lines each
+  among the game's own messages, and OpenBVE draws every letter of them with four draw calls, on each of the desktop window's
+  pictures: the headset waited for those. While the headset is on, that window gets 250 letters of messages at most
+  (`VrRenderer.MessagesShown`). And whatever else makes the game wait for the window, it gets fewer pictures then, down to about one
+  a second, until it takes them at once again (`ShowWindow`; a line in the log says that it happened).
+- **An OPTO camera's picture moved the R211A's adverts on**, which are moving pictures: 4 ms each time, for something nobody can
+  see on a platform's screen. 24 to 47 of every 720 pictures in the headset came too late. The adverts hold still in such a picture now
+  (`TextureManager.VrHoldMoving`), and it's 0 to 17.
+- (For whoever picks a program for a test: the plugin follows one only if it goes this route's way, from this stop or one of the
+  next four. Any other still gives the signs its line and where it goes, with the game's next stop.)
+
+**Tested**: every sign of each train has its picture and says where the route goes; a finger sets another line and route, and
+calls one off; the signs, the display and the plugin agree, on every page; the buttons. On the pretend headset a fingertip sets a route
+on the R142's display while the headset goes on, and the stress test's hands press whatever is on the displays now.
+**Not tried in the headset.**
+
+### 17.55 Tunnels echo, and a window open lets the noise in (2026-12-27)
+
+The owner's pick from the list of ideas. Everything used to be as loud and as clear with the window shut as with your head
+out of it, and a tunnel sounded like open country (`VrAcoustics`, hooked in where `Sounds.Update.cs` sets each sound).
+
+- **Shut in, or not.** What is outside your car (wheels, motors, compressor, other trains, stations) comes in quieter and
+  without its high notes while the car is shut. Pull a window down, open the doors or put your head out, and it's loud and
+  clear, by how far it's open. What's in the car with you stays as it is: buttons, buzzers, announcements, the PA.
+- **An echo where the place has one.** Once in every ten metres of line, on a thread of their own, rays go up and to both
+  sides from your ears against the route's own objects: a roof with two walls echoes, a platform's roof a little, open track
+  not. It's faint in a shut car and strong through an open window. It is OpenAL's own reverb; a sound card without it
+  still has the rest. What the route doesn't have doesn't echo: a tunnel that is only a black background is open country.
+- **The horn echoes too**, and with its echo is as loud as it was: at full strength both together went over the top.
+- **Up to 32 sounds at once** in VR instead of OpenBVE's 16 (`AtOnce`): with a window open more of the train is heard, and
+  the seventeenth sound used to be dropped.
+- Settings → *Tunnel echo* (`echo=`), on.
+- **Two faults found by the test.** The echo never came on: OpenTK's own way to it only works with OpenTK's own
+  sound device, and the game opens its device itself, so its functions are loaded by hand now. And the first blow of the horn came half a second late: a horn
+  was read from the disk when it was first blown.
+- **Two more found by reading the code over.** The search for walls went by an object's range along the track, which only
+  says which block it was put in: a tunnel or a station in one piece echoed only near that block, and on a route with
+  quad-tree visibility (its objects have no range) nothing echoed at all. And what a camera outside the train found was
+  kept for the cab: after looking at the train from beyond the tunnel's wall that whole stop had no echo.
+
+How much was tried on the game's own `OpenAL32.dll` without a loudspeaker, with the wheels of the R211A and the R32: a
+shut car is 3 dB quieter than before and 8 dB in the high notes, an open window about as loud as before, and in a tunnel
+half a dB louder.
+
+**Tested**: every known tunnel and platform of both test routes against a list made by hand; the sounds outside go down with the
+window up and come back with it down; the horn, the voice and the buttons keep their loudness; the setting. **Not listened
+to by anybody yet**, and not tried in the headset. Some of the tunnel walls of the test routes aren't found on the dev machine, and there only the stations echo:
+the Lexington's between its stations are missing (`Tracks and Tunnel New 2020`), and the A's from 207th to 145th Street were
+unpacked one folder too deep (`Object/IND 8th Avenue/IND 8th Avenue`). Tried with that folder where the route looks for it, 207th
+Street has its tunnel, and it echoes: 0.20 in a shut car, 0.60 through an open window.
+
+### 17.56 A camera in your hand, and a steady desktop picture (2026-12-27)
+
+The other pick: something to show people.
+
+- **The camera** (`VrPhoto`, our own model by `make_camera.py`) hangs on your chest once it's turned on in Settings
+  (`camera=`, off). Close either hand on it: a fist round the grip, the lens the way your knuckles point. Its screen shows
+  what the lens sees, a new picture every third frame. The trigger takes a photo: the button goes down, the shutter clicks,
+  the screen holds the picture for a second, and it's in your Pictures, in the folder `OpenBVE VR`, 1920 x 1080 and smooth.
+  Held on its side it takes an upright one. Let go of it and it's back on your chest.
+- The photo is drawn between two frames, comes back from the graphics card a few frames later and is written on a thread of its
+  own. It's a file on your own PC, nothing is sent. A test's photos go to the test's folder.
+- **The steady desktop picture** (`VrSteady`, Settings → *Desktop picture*, `steady=`, off) is for recording the desktop window.
+  That window shows your left eye, with every nod and tremble. Steady, a camera of its own looks into the eye's picture: where
+  you look, a moment later, smoothly and level with the car's floor. It never leaves what the eye saw, so a quick turn brings it along
+  faster. Nothing is drawn twice.
+- The settings page has two columns of ten now, for 20 rows: it's full.
+
+**Tested** with made-up hands: off, it's nowhere; an open hand and one that closes 30 cm away don't take it; from hand to hand,
+not mirrored, the lens the way the knuckles point; one photo for one pull of the trigger, none if the hand took it with the
+trigger in or after the pause panel. The photo, the one on its side, the one upside down and the picture on its screen are held
+against the same view drawn the ordinary way (the photo with the scenery as far as the game has it, not only as far as the
+headset draws). The steady picture: a head that trembles a degree moves it 0.12, it's level
+with a head that leans 25, and a picture bent level is the scene drawn level. The stress test's hands take photos too,
+and every other run of it has the steady picture on. **Not tried in the headset.**
+
+**A fault the first pictures showed**: the camera's own screen had its picture upside down, and the test had passed it: it had
+looked at the picture's data and not at what you see on the screen. It looks at the screen now.
+
+**The whole round** with all four sections in: 13 runs, nine trains as driver and four as conductor, 4,853 checks, all passed. A
+minute of made-up hands on the pretend headset with the R142, the R32 as conductor and the R211A, and its basics with the R142,
+show no fault, at 72 pictures a second.

@@ -47,6 +47,10 @@ namespace OpenBve.Graphics
 			VrCord.ReleaseAll();
 			VrWindow.ReleaseAll();
 			VrKey.HandsOff();
+			VrRadio.HandsOff();
+			VrRollsign.HandsOff();
+			VrFrontSign.HandsOff();
+			VrPhoto.HandsOff();
 			ReleaseAll();
 			if (train == null) return;
 			// the paused game doesn't look at a key let go, so its horns are stopped here
