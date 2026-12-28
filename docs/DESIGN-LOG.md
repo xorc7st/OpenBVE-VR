@@ -3148,3 +3148,15 @@ cab was one model with photos on it, and nothing in it moved but the right-hand 
 **Tested** (nobody has tried it in a headset yet): the R160A driving, 455 checks, and as conductor, 212, all passed; with the
 pretend headset the basics and a minute of busy hands, no problems. Every other train with a kit passed too, driving, and the R142,
 the R211A, an R32 and the R62a as conductor; the last change (`HoldAcross`) was tested on the three trains it touches.
+
+### 17.59 Release 1.5.3 (2026-12-28)
+
+The owner: "release it". It is everything since 1.5.2, §17.58 (aeab02d).
+
+Released as 1.5.3 (tag v1.5.3, 3c899c1) from a clean clone, as 1.5.2 was (§17.57). Checked before publishing: the zip
+(1,021 files, 27.4 MB: no settings, logs, creator's pictures or names in it), Setup's own 63 checks, a silent install (10
+VR-ready trains, its files equal to the zip's), an installed 1.5.2, 1.5.1 and 1.3.0 that updated themselves to this very
+zip and kept their settings, and self-tests from that installed copy, one train at a time: the R160A as driver and as
+conductor, the R142 and the R142A (Pre-2020) (1,650 checks, all passed).
+After publishing: GitHub's checksum of the zip is the tested one's, and an installed copy that asks GitHub gets 1.5.3.
+**Not tried in a real headset**, and the release notes say so.
