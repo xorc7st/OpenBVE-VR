@@ -37,14 +37,14 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("OpenBVE VR Setup")]
 [assembly: AssemblyProduct("OpenBVE VR")]
-[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyVersion("1.5.3.0")]
 
 namespace OpenBveVrSetup
 {
 	internal static class Program
 	{
 		internal const string Product = "OpenBVE VR";
-		internal const string Version = "1.5.2";
+		internal const string Version = "1.5.3";
 		internal const string R142 = "R142 Route System Update v1.0.1";
 		private const string Busy = "OpenBVE VR's Setup is open and busy. Finish there first.";
 
