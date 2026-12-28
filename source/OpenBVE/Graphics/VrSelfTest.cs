@@ -612,9 +612,11 @@ namespace OpenBve.Graphics
 					{
 						failures += VrCabHandle.ReverserTest(Log);
 						ArrowPictures(train);
+						HandlePictures(train); // (VrReverser: the trains with one handle)
 					}
 					if (!VrConductor.Requested && !VrAiConductor.Requested)
 					{
+						failures += VrCabHandle.HandsTest(train, Log);
 						failures += VrCabHandle.HandTest(Log); // made-up controllers through the headset's own path (DESIGN §17.44)
 						RadioChecks(train);
 						PhotoChecks(train);
@@ -1831,7 +1833,7 @@ namespace OpenBve.Graphics
 						Check(DoorsOpen(train, 0), "the second panel's left OPEN opens the left doors (" + (DoorsOpen(train, 0) ? "open" : "shut") + ").");
 						VrKey.Fake = null;
 						CloseUp(train, "doorpanel2-close", hole1, inward1, 0.30, 0.0, train.DriverCar);
-						CloseUp(train, "doorpanel2-wide", hole1, inward1, 1.10, -0.25, train.DriverCar);
+						CloseUp(train, "doorpanel2-wide", hole1, inward1, 0.85, -0.25, train.DriverCar);
 						train.CloseDoors(true, true);
 						VrKey.TestPut(0); // back in the first panel, at ON, for the button checks
 						buttonIndex = -1;
@@ -1915,6 +1917,35 @@ namespace OpenBve.Graphics
 				"a speaker is louder nearer, and in your own car.");
 		}
 
+		/// <summary>The master controller in full brake, at rest and in full power, with a hand on it, from the driver's side.</summary>
+		private static void HandlePictures(TrainBase train)
+		{
+			var car = train.Cars[train.DriverCar];
+			int power = train.Handles.Power.Driver, brake = train.Handles.Brake.Driver;
+			bool emergency = train.Handles.EmergencyBrake.Driver;
+			// (a grip that has to be turned first: also as it lies, and with a hand that has just closed on it)
+			for (int i = VrCabHandle.TurnControl >= 0 ? -3 : -1; i <= 1; i++)
+			{
+				int where = i < -1 ? 0 : i;
+				double turned = i < -1 ? 0.0 : 1.0;
+				if (!VrCabHandle.ShowOnMain(train, where, -1, out Vector3 grip, turned)) return;
+				for (int k = 0; k < 24; k++) Program.TrainManager.UpdateTrainObjects(0.05, true); // (it swings over)
+				if (i > -3 && !VrCabHandle.ShowOnMain(train, where, 1, out grip)) break;
+				Vector3 at = VrWalk.ToCar(car, grip), eye = at + new Vector3(-0.26, 0.26, -0.24);
+				View(train, train.DriverCar, eye, at - new Vector3(0.0, 0.05, 0.0) - eye, i == -3 ? "handle-lying" : i == -2 ? "handle-taken" : i < 0 ? "handle-brake" : i == 0 ? "handle-rest" : "handle-power");
+				if (i != 0) continue;
+				eye = at + new Vector3(-0.42, 0.44, -0.50); // and as the driver sees it
+				View(train, train.DriverCar, eye, at - eye, "handle-driver");
+			}
+			VrHands.HideForPicture(1);
+			VrCabHandle.ShowOnMain(train, 0, -1, out _, 0.0);
+			train.Handles.Power.ApplyState(power, false);
+			train.Handles.Brake.ApplyState(brake, false);
+			if (emergency) train.Handles.EmergencyBrake.Apply();
+			else train.Handles.EmergencyBrake.Release();
+			for (int k = 0; k < 24; k++) Program.TrainManager.UpdateTrainObjects(0.05, true);
+		}
+
 		/// <summary>The reverser's arrow in its three positions, from the driver's side, and a hand on it.</summary>
 		private static void ArrowPictures(TrainBase train)
 		{
@@ -1929,7 +1960,7 @@ namespace OpenBve.Graphics
 			{
 				bool hand = i == 2; // the last: in forward, held
 				if (!hand) train.Handles.Reverser.ApplyState(i, false);
-				Vector3 eye = at + (hand ? new Vector3(0.12, 0.20, -0.26) : new Vector3(0.0, 0.20, -0.12));
+				Vector3 eye = at + (hand ? new Vector3(-0.16, 0.24, -0.22) : new Vector3(0.0, 0.20, -0.12));
 				for (int k = 0; k < 12; k++) Program.TrainManager.UpdateTrainObjects(0.05, true); // (it swings over)
 				if (hand && !VrCabHandle.ShowPinch(1)) continue;
 				View(train, train.DriverCar, eye, at - eye, hand ? "reverser-hand" : i < 0 ? "reverser-reverse" : i == 0 ? "reverser-neutral" : "reverser-forward");
@@ -2955,6 +2986,8 @@ namespace OpenBve.Graphics
 				int left = VrCabLift.Left(r);
 				Check(r.Triangles > 0 && left == 0, r.Name + " is out (" + r.Triangles + " triangle(s) taken out, " + left + " left).");
 			}
+			// and what's painted out of a photo isn't shown anywhere any more (VrCover)
+			foreach (VrCover.Made c in VrCover.All) Check(c.Painted > 0 && c.Left == 0 && System.IO.File.Exists(c.Picture), c.Name + " is painted out of " + c.Photo + " (" + c.Painted + " triangle(s), " + c.Left + " still show it).");
 		}
 
 		/// <summary>Every car's floor is at the same height, and the driver's cab is part of where you can walk: from by the

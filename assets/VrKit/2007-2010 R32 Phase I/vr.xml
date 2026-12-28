@@ -5,6 +5,7 @@
   <!-- What this cab is known by, whatever the train's folder is called (vr-dev/tools/kit_cab.py; DESIGN §17.49). -->
   <Cab part="3D Cab/Cab.b3d" shape="e0aa814545223ae925a3aa38e9990e5e" />
   <Cab part="Cars/R32 Exterior/Interior/Cab/Cab.b3d" shape="b9ce0fa40c59898ba12aa8f64ca58970" />
+  <Cab part="Cars/Rollsigns/RouteSide2.b3d" shape="a1c7bdea6a27b4492eba80fed4900a1b" />
   <!-- The horn is a pull cord over the windscreen (3D Cab/Cab.b3d, picture HornCord.png): take its handle and pull it
        down; it blows while it's down and springs back up when you let go. -->
   <Cord control="40" name="horn cord" from="3D Cab/Cab.b3d" texture="HornCord.png" travel="0.035" action="Command:HornPrimary" />

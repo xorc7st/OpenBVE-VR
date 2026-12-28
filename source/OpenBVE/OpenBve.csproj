@@ -257,6 +257,7 @@
     <Compile Include="Graphics\VrZebra.cs" />
     <Compile Include="Graphics\VrIntercom.cs" />
     <Compile Include="Graphics\VrReverser.cs" />
+    <Compile Include="Graphics\VrCover.cs" />
     <Compile Include="Graphics\VrRouteFile.cs" />
     <Compile Include="Graphics\VrRouteButtons.cs" />
     <Compile Include="Graphics\VrCarDoors.cs" />

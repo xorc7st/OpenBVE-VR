@@ -32,6 +32,11 @@ def meshes(path):
             cur['uv'][int(args[0])]=(float(args[1]),float(args[2]))
         elif k=='color':
             cur['color']=rest
+        elif k in('mirror','mirrorall'):
+            # (a number other than 0 mirrors that direction)
+            side=[-1.0 if a and float(a)!=0 else 1.0 for a in (args+['','',''])[:3]]
+            for m in [cur]+(out[:-1] if k=='mirrorall' else []):
+                m['v']=[(x*side[0],y*side[1],z*side[2]) for x,y,z in m['v']]
         elif k in('translate','translateall','scale','scaleall','rotate','rotateall'):
             nums=[float(a) if a else 0.0 for a in args]
             while len(nums)<4: nums.append(0.0)

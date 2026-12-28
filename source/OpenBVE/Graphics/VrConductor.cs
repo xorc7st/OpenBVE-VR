@@ -127,6 +127,7 @@ namespace OpenBve.Graphics
 			Wanted = false;
 			Car = -1;
 			Mirrored = false;
+			cabLater.Clear();
 			Panels.Clear();
 			keyModel = null;
 			buzzStart = buzzEnd = null;
@@ -166,6 +167,13 @@ namespace OpenBve.Graphics
 			// has too few corners near the panel to tell (a wall that is one big photo, as on the R142A; DESIGN §17.25)
 			bool? mirror = null;
 			if (e.HasAttribute("mirror")) mirror = string.Equals(e.GetAttribute("mirror"), "true", StringComparison.OrdinalIgnoreCase);
+			// cab="a.b3d;b.b3d": the car's body has no cab inside (the R160A's): it gets the driver's, these parts of it, under the same
+			// names, so that the rest here can name them (DESIGN §17.58)
+			foreach (string part in e.GetAttribute("cab").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+			{
+				if (VrCabButtons.FindPart(train, -1, part.Trim(), -1) == null) cabLater.Add(part.Trim()); // (one of the kit's own objects)
+				else CopyCab(train, part.Trim(), car, mirror == true);
+			}
 			Post first = AddPanel(train, e, car, onto, controls, buzzer, mirror, e.HasAttribute("name") ? e.GetAttribute("name") : "conductor's panel");
 			if (first == null)
 			{
@@ -218,6 +226,7 @@ namespace OpenBve.Graphics
 		internal static void Attached(TrainBase train, string file)
 		{
 			if (Car < 0) return;
+			if (cabLater.Remove(file)) CopyCab(train, file, Car, Mirrored);
 			for (int i = 0; i < Panels.Count; i++)
 			{
 				Post p = Panels[i];
@@ -247,6 +256,15 @@ namespace OpenBve.Graphics
 			{
 				Program.FileSystem.AppendToLogFile("VR: conductor's cab: " + Panels.Count + " door panel(s): " + string.Join(", ", Panels.ConvertAll(p => p.Name)) + ".");
 			}
+		}
+
+		/// <summary>Parts of the driver's cab for a car with none, that the kit hasn't attached yet.</summary>
+		private static readonly System.Collections.Generic.List<string> cabLater = new System.Collections.Generic.List<string>();
+
+		private static void CopyCab(TrainBase train, string part, int car, bool turn)
+		{
+			AnimatedObject cab = VrCabLift.CopyCab(train, part, car, turn);
+			if (cab != null) VrCabKit.AddTo(train, car, new System.Collections.Generic.List<AnimatedObject> { cab });
 		}
 
 		private static Post AddPanel(TrainBase train, XmlElement e, int car, string onto, int controls, string buzzer, bool? mirror, string name, int replace = -1)

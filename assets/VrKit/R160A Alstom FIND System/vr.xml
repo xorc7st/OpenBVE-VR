@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenBVE VR kit for the R160A Alstom FIND System. Nothing in the train's own folder is changed. DESIGN §17.58.
+     The cab is one part, R160 3D Cab/R160 Cab.b3d (the panel puts it at z + 0.5); its places below are that part's own. -->
+<VrCab version="1" division="B">
+  <!-- What this cab is known by, whatever the train's folder is called (vr-dev/tools/kit_cab.py; DESIGN §17.49). -->
+  <Cab part="R160 3D Cab/R160 Cab.b3d" shape="8035f4703637eabea7a659f78f68833a" />
+  <Cab part="R160 3D Cab/Right Window.b3d" shape="f602df8b326ad2074682e7c5f8a4c35c" />
+  <Cab part="Route System/LEDs/Front/Object Files/Circle.b3d" shape="67ed129c0167f9c7485fb24946d03b80" />
+  <!-- The console's strip left of the display (Main Panel.png): the large yellow HORN and the BUZZER over it. -->
+  <Button control="0" name="horn" from="R160 3D Cab/R160 Cab.b3d" at="0.7176,1.9892,8.1040" radius="0.028" push="-0.225,-0.410,0.884" travel="0.0035" action="Command:HornPrimary" mode="hold" />
+  <Button control="1" name="console BUZZER" from="R160 3D Cab/R160 Cab.b3d" at="0.6705,2.0165,8.1047" radius="0.0115" push="-0.225,-0.410,0.884" travel="0.003" action="Command:HornSecondary" mode="hold" />
+  <!-- The door panel on the right wall (Right Wall.png): the lamps, PARTIAL CLOSE and SHUTTLE face into the cab, the rest is
+       turned towards the driver. Caps and lenses are made from the photo where they are (in memory). Looking at it: left
+       column = left-side doors, right column = right-side doors. It works only with the door key (on your belt) in the
+       key switch and turned a quarter turn (DESIGN §17.17). -->
+  <Doors manual="true" warning="Sounds/Other/DoorWarning.flac" closedelay="3.5"
+         keyhole="1.3919,2.4330,8.1169" keypart="R160 3D Cab/R160 Cab.b3d" keyin="0.917,0.051,0.395" keyreach="0.3" key="../Common/VaporKey.csv" />
+  <Button control="10" name="left OPEN" from="R160 3D Cab/R160 Cab.b3d" at="1.3419,2.5283,8.1992" radius="0.0125" push="0.889,0.108,0.445" travel="0.003" action="Door:OpenLeft" />
+  <Button control="11" name="left CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="1.3467,2.4884,8.1992" radius="0.0125" push="0.889,0.108,0.445" travel="0.003" action="Door:CloseLeft" />
+  <Button control="12" name="right OPEN" from="R160 3D Cab/R160 Cab.b3d" at="1.4029,2.5348,8.0756" radius="0.0125" push="0.917,0.051,0.395" travel="0.003" action="Door:OpenRight" />
+  <Button control="13" name="right CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="1.4062,2.4965,8.0756" radius="0.0125" push="0.917,0.051,0.395" travel="0.003" action="Door:CloseRight" />
+  <Button control="14" name="BUZZER" from="R160 3D Cab/R160 Cab.b3d" at="1.3729,2.5314,8.1365" radius="0.0125" push="0.889,0.108,0.445" travel="0.003" action="Command:HornSecondary" mode="hold" />
+  <!-- PARTIAL CLOSE shuts one leaf of each doorway on its side; SHUTTLE, DEZONING and LOCAL RECYCLE can be pushed but do
+       nothing yet: the sim has no door zones, shuttle or recycle. -->
+  <Button control="15" name="left PARTIAL CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="1.4216,2.5920,8.2092" radius="0.0125" push="0.998,0.055,0" travel="0.003" action="Door:PartialLeft" />
+  <Button control="16" name="right PARTIAL CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="1.4215,2.5930,8.0830" radius="0.0125" push="0.998,0.055,0" travel="0.003" action="Door:PartialRight" />
+  <Button control="17" name="SHUTTLE" from="R160 3D Cab/R160 Cab.b3d" at="1.4216,2.5920,8.1480" radius="0.0125" push="0.998,0.055,0" travel="0.003" action="None" />
+  <Button control="18" name="DEZONING" from="R160 3D Cab/R160 Cab.b3d" at="1.3891,2.3744,8.1310" radius="0.0125" push="0.917,0.051,0.395" travel="0.003" action="None" />
+  <Button control="19" name="LOCAL RECYCLE" from="R160 3D Cab/R160 Cab.b3d" at="1.3780,2.4916,8.1358" radius="0.0125" push="0.889,0.108,0.445" travel="0.003" action="None" />
+  <Lamp control="20" name="left ZONE LIGHT" from="R160 3D Cab/R160 Cab.b3d" at="1.4194,2.6308,8.2092" radius="0.014" push="0.998,0.055,0" light="doorsleft" color="255,50,35" />
+  <Lamp control="21" name="DOOR ENABLE" from="R160 3D Cab/R160 Cab.b3d" at="1.4194,2.6308,8.1461" radius="0.014" push="0.998,0.055,0" light="doorenable" color="255,50,35" />
+  <Lamp control="22" name="right ZONE LIGHT" from="R160 3D Cab/R160 Cab.b3d" at="1.4194,2.6311,8.0833" radius="0.014" push="0.998,0.055,0" light="doorsright" color="255,50,35" />
+  <!-- The door panel in the front left corner (CBTC Box And MDC.png), for platforms on the left: laid out as the right one, with
+       its own keyhole. The key works whichever panel it's turned in, and only that one. -->
+  <DoorPanel name="left door panel" keyhole="-0.9758,2.4153,7.9731" keypart="R160 3D Cab/R160 Cab.b3d" keyin="-0.689,0,0.725" keyreach="0.20" lockplate="0.060" />
+  <Lamp control="60" name="left ZONE LIGHT" from="R160 3D Cab/R160 Cab.b3d" at="-1.0211,2.5434,7.9300" radius="0.0145" push="-0.689,0,0.725" light="doorsleft" color="255,50,35" />
+  <Lamp control="61" name="DOOR ENABLE" from="R160 3D Cab/R160 Cab.b3d" at="-0.9753,2.5454,7.9736" radius="0.0145" push="-0.689,0,0.725" light="doorenable" color="255,50,35" />
+  <Lamp control="62" name="right ZONE LIGHT" from="R160 3D Cab/R160 Cab.b3d" at="-0.9309,2.5457,8.0158" radius="0.0140" push="-0.689,0,0.725" light="doorsright" color="255,50,35" />
+  <Button control="50" name="left OPEN" from="R160 3D Cab/R160 Cab.b3d" at="-1.0203,2.3345,7.9308" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="Door:OpenLeft" />
+  <Button control="51" name="left CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="-1.0199,2.2840,7.9312" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="Door:CloseLeft" />
+  <Button control="52" name="right OPEN" from="R160 3D Cab/R160 Cab.b3d" at="-0.9298,2.3401,8.0168" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="Door:OpenRight" />
+  <Button control="53" name="right CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="-0.9298,2.2915,8.0168" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="Door:CloseRight" />
+  <Button control="54" name="BUZZER" from="R160 3D Cab/R160 Cab.b3d" at="-0.9744,2.3379,7.9745" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="Command:HornSecondary" mode="hold" />
+  <Button control="55" name="left PARTIAL CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="-1.0209,2.4926,7.9301" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="Door:PartialLeft" />
+  <Button control="56" name="right PARTIAL CLOSE" from="R160 3D Cab/R160 Cab.b3d" at="-0.9303,2.4961,8.0165" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="Door:PartialRight" />
+  <Button control="57" name="SHUTTLE" from="R160 3D Cab/R160 Cab.b3d" at="-0.9764,2.4941,7.9725" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="None" />
+  <Button control="58" name="DEZONING" from="R160 3D Cab/R160 Cab.b3d" at="-0.9309,2.4166,8.0158" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="None" />
+  <Button control="59" name="LOCAL RECYCLE" from="R160 3D Cab/R160 Cab.b3d" at="-0.9744,2.2875,7.9745" radius="0.0125" push="-0.689,0,0.725" travel="0.003" action="None" />
+  <!-- Talking to the passengers (DESIGN §17.43): hold PA in and speak, and your voice comes out of every car's speakers; ICS
+       only out of the other cabs'. On the communications panel ahead; the conductor's cab has them too. -->
+  <Button control="80" name="PA" from="R160 3D Cab/R160 Cab.b3d" at="0.7751,2.8474,8.2673" radius="0.0078" shape="square" push="-0.142,0,0.990" travel="0.003" action="Intercom:PA" mode="hold" lamp="pressed" color="70,255,150" conductor="R160 3D Cab/R160 Cab.b3d" />
+  <Button control="81" name="ICS" from="R160 3D Cab/R160 Cab.b3d" at="0.7751,2.8233,8.2673" radius="0.0078" shape="square" push="-0.142,0,0.990" travel="0.003" action="Intercom:IC" mode="hold" lamp="pressed" color="70,255,150" conductor="R160 3D Cab/R160 Cab.b3d" />
+
+  <!-- The panel left of the cab's door, behind you, that the cab has as a plain black block (vr-dev/tools/make_r160a.py). -->
+  <Attach object="BackWall.csv" position="0,0,0.5" />
+  <!-- The master controller. The cab only has it painted, on the console and on the wall behind it, and pulled back to EMERGENCY:
+       this is a real one (vr-dev/tools/make_r160a.py), that moves with the train's handle and is taken by hand. Its grip lies
+       fore and aft: turn it to the left, so that it stands across and your hand faces the front window, and it can be moved. -->
+  <Attach object="MasterController.animated" position="1.4013,1.7855,8.412" />
+  <Handle turn="40" />
+  <!-- The reverser arrow beside it (Master Controller.png; the console there is two sheets, the upper one is seen: top): made to
+       stand up and turn. Pinch it with the index trigger and twist, or slide it round. Neutral is to the left, forward is up. -->
+  <Reverser part="R160 3D Cab/R160 Cab.b3d" photo="Master Controller.png" size="1664,7334" top="1" pivot="1075,2890" shape="12,0 7,7 -17,7 -17,-7 7,-7" arrow="914,2866 975,2805 1320,2822 1320,2950 975,2935"
+            neutral="786,2890" forward="880,2730" cover="868,2893 905,2850 965,2795 1335,2808 1335,2955 1275,2985 930,2980" clean="-120,320" rise="0.012" />
+  <!-- The painted controllers, painted out with other pieces of the same photos (VrCover). -->
+  <Cover name="painted controller (console)" part="R160 3D Cab/R160 Cab.b3d" photo="Master Controller.png" size="1664,7334" rect="345,2190,700,3260"
+         patches="345,2190,600,2530,345,2190,600,1850; 600,2190,700,3260,760,2190,702,3260; 345,2530,600,2640,345,1575,560,1448; 590,2640,600,3260,590,3480,600,3262; 345,2640,590,3260,95,2640,335,3260" />
+  <Cover name="painted controller (wall)" part="R160 3D Cab/R160 Cab.b3d" photo="Right Wall.png" size="3435,6627" rect="1740,3548,2080,3812"
+         patches="1740,3548,2080,3600,2100,3548,2440,3600; 1740,3600,2080,3762,2084,3600,2104,3762,t; 1740,3762,2080,3812,2084,3762,2104,3812,bl" />
+
+  <!-- Conductor mode (/vrrole=conductor, DESIGN §17.25): the cab of car 5 (car 4 counting from 0: a reversed car, so all of it is
+       mirrored). That car's body has no cab inside, so it gets the driver's (cab), and both door panels' copies take the place of
+       that one's own (clear). Each panel works the doors on its own side of the train, each column the cars on that side of
+       you as you face it (DESIGN §17.42). The T/O (the AI) buzzes twice once the doors are shut; buzz back twice and the train leaves. -->
+  <Conductor car="4" mirror="true" cab="R160 3D Cab/R160 Cab.b3d;BackWall.csv" name="conductor's right panel" panel="R160 3D Cab/R160 Cab.b3d" onto="R160 3D Cab/R160 Cab.b3d" min="1.30,2.25,7.95" max="1.50,3.20,8.30" face="0.917,0.051,0.395"
+             only="Right Wall.png" clear="Right Wall.png" keyhole="1.3919,2.4330,8.1169" keyin="0.917,0.051,0.395" buzzerbutton="BUZZER" signal="2" controls="100"
+             buzzer="Sounds/Other/BuzzerStart.flac" buzzerend="Sounds/Other/BuzzerEnd.flac" key="../Common/VaporKey.csv">
+    <Panel name="conductor's left panel" panel="R160 3D Cab/R160 Cab.b3d" min="-1.20,2.05,7.88" max="-0.88,3.20,8.12" face="-0.689,0,0.725" only="CBTC Box And MDC.png" clear="CBTC Box And MDC.png" keyhole="-0.9758,2.4153,7.9731" lockplate="0.060" />
+  </Conductor>
+  <!-- The handhold on the outside of car 5's corner stuck into the conductor's cab, across the right door panel. -->
+  <Remove car="4" part="Exterior/Body/Front.csv" texture="Handhold Small.png" />
+  <!-- The cab's side windows (DESIGN §17.25): the right-hand drop sash is a part of its own, twice in the same place, and comes
+       down along the leaning wall (slide). The left-hand one is built into that wall, frame, rubber and all, and is lifted out of it
+       (min, max: the box round it, and nothing of the opening's own edges). -->
+  <Window part="R160 3D Cab/Right Window.b3d" slide="0.0325,-0.425,0" travel="0.426" control="30" other="none" conductor="R160 3D Cab/R160 Cab.b3d" />
+  <Window name="left" part="R160 3D Cab/R160 Cab.b3d" min="-1.215,2.384,7.370" max="-1.1355,2.8965,7.840" slide="-0.0241,-0.425,0" travel="0.426" control="34" other="none"
+          conductor="R160 3D Cab/R160 Cab.b3d" />
+
+  <!-- The TOD (DESIGN §17.15): this cab's display (TOD.png) is a photo of an operating screen. The R142's working one, with its route
+       system plugin in place of this train's own, is fitted onto it (to = its corners: bottom left; bottom right; top left, in the
+       car). Its programs are this train's own, at the end of this file (DESIGN §17.54). -->
+  <Tod source="..\R142 Route System Update v1.0.1" plugin="BVEC_ATS.dll" beep="Sounds/TOD/SelectionBeep.flac"
+       from="0.8734,2.0142,7.0545; 1.0841,2.0142,7.0545; 0.8734,2.1872,7.1476"
+       to="1.0951,2.0038,8.6269; 1.3472,2.0038,8.6269; 1.0951,2.1631,8.7008" lift="0.004" screen="0" />
+  <!-- The signs: pictures drawn as the train goes, on the train's own plates. Each of its signs is several plates one on
+       the other (the line, the text, the stations): one of them gets ours, the others are switched off (hide). -->
+  <ProgramSign look="r160-map" part="-FIND Structure.b3d" only="Main Layer.png;Electronic Layer.png" hide="FIND/Object Files/" />
+  <ProgramSign look="r160-front" part="LEDs/Front/Object Files/Circle.b3d" state="1" own="1" hide="LEDs/Front/" leave="Blank;Glass" />
+  <ProgramSign look="r160-side" part="LEDs/Side/*/Lines/" hide="LEDs/Side/" rows="3" every="4" />
+  <ProgramSign look="r160-inside" part="LEDs/Interior/*/Lines/" hide="LEDs/Interior/" rows="5" every="2" />
+
+  <!-- The programs to pick from on the display (DESTINATION, then the line). This route's own comes first by itself. -->
+  <ProgramRoute line="A" from="Far Rockaway" to="INWOOD|207 ST" by="8 AV EXPRESS|FULTON ST EXPRESS" />
+  <ProgramRoute line="A" from="Inwood-207 St" to="FAR ROCKAWAY" by="8 AV EXPRESS|VIA JFK AIRPORT" />
+  <ProgramRoute line="A" from="Inwood-207 St" to="OZONE PARK|LEFFERTS BLVD" by="8 AV EXPRESS|FULTON ST EXPRESS" />
+  <ProgramRoute line="A" from="Far Rockaway" to="168 ST" by="8 AV EXPRESS|FULTON ST EXPRESS" />
+  <ProgramRoute line="A" from="Inwood-207 St" to="HOWARD BEACH|JFK AIRTRAIN" by="8 AV EXPRESS|FULTON ST EXPRESS" />
+  <ProgramRoute line="A" from="Ozone Park" to="DYCKMAN ST" by="8 AV EXPRESS|FULTON ST EXPRESS" />
+  <ProgramRoute line="B" from="Bedford Pk Blvd" to="BRIGHTON BEACH" by="6 AV EXPRESS|BRIGHTON EXPRESS" />
+  <ProgramRoute line="B" from="Brighton Beach" to="BEDFORD PK BLVD" by="6 AV EXPRESS|CENTRAL PK W LOCAL" />
+  <ProgramRoute line="B" from="Brighton Beach" to="145 ST" by="6 AV EXPRESS|CENTRAL PK W LOCAL" />
+  <ProgramRoute line="C" from="168 St" to="EUCLID AV" by="8 AV LOCAL|FULTON ST LOCAL" />
+  <ProgramRoute line="C" from="Euclid Av" to="168 ST" by="8 AV LOCAL|FULTON ST LOCAL" />
+  <ProgramRoute line="D" from="Norwood-205 St" to="CONEY ISLAND" by="6 AV EXPRESS|VIA WEST END" />
+  <ProgramRoute line="D" from="Coney Island" to="NORWOOD|205 ST" by="6 AV EXPRESS|CONCOURSE LOCAL" />
+  <ProgramRoute line="D" from="Norwood-205 St" to="BAY 50 ST" by="6 AV EXPRESS|VIA WEST END" />
+  <ProgramRoute line="E" from="Jamaica Center" to="WORLD TRADE|CENTER" by="8 AV LOCAL|QUEENS BLVD EXP" />
+  <ProgramRoute line="E" from="World Trade Center" to="JAMAICA|CENTER" by="8 AV LOCAL|QUEENS BLVD EXP" />
+  <ProgramRoute line="F" from="Jamaica-179 St" to="CONEY ISLAND" by="63 ST 6 AV LOCAL|CULVER LOCAL" />
+  <ProgramRoute line="F" from="Coney Island" to="JAMAICA|179 ST" by="63 ST 6 AV LOCAL|QUEENS BLVD EXP" />
+  <ProgramRoute line="F" diamond="1" from="Jamaica-179 St" to="CONEY ISLAND" by="63 ST 6 AV LOCAL|CULVER EXPRESS" />
+  <ProgramRoute line="F" diamond="1" from="Coney Island" to="JAMAICA|179 ST" by="63 ST 6 AV LOCAL|CULVER EXPRESS" />
+  <ProgramRoute line="G" from="Court Sq" to="CHURCH AV" by="CROSSTOWN LOCAL|CULVER LOCAL" />
+  <ProgramRoute line="G" from="Church Av" to="COURT SQ" by="CROSSTOWN LOCAL|CULVER LOCAL" />
+  <ProgramRoute line="J" from="Jamaica Center" to="BROAD ST" by="NASSAU ST LOCAL|JAMAICA LOCAL" />
+  <ProgramRoute line="J" from="Broad St" to="JAMAICA|CENTER" by="NASSAU ST LOCAL|JAMAICA LOCAL" />
+  <ProgramRoute line="J" from="Broad St" to="BROADWAY|JUNCTION" by="NASSAU ST LOCAL|JAMAICA LOCAL" />
+  <ProgramRoute line="L" from="8 Av" to="CANARSIE|ROCKAWAY PKWY" by="14 ST LOCAL|CANARSIE LOCAL" />
+  <ProgramRoute line="L" from="Canarsie" to="8 AV|14 ST" by="14 ST LOCAL|CANARSIE LOCAL" />
+  <ProgramRoute line="M" from="Metropolitan Av" to="FOREST HILLS|71 AV" by="53 ST 6 AV LOCAL|QUEENS BLVD LOCAL" />
+  <ProgramRoute line="M" from="Forest Hills-71 Av" to="METROPOLITAN AV" by="53 ST 6 AV LOCAL|MYRTLE AV LOCAL" />
+  <ProgramRoute line="M" from="Metropolitan Av" to="145 ST" by="6 AV LOCAL|CENTRAL PK W LOCAL" />
+  <ProgramRoute line="M" from="Metropolitan Av" to="BAY PKWY" by="NASSAU ST LOCAL|VIA WEST END" />
+  <ProgramRoute line="N" from="Astoria" to="CONEY ISLAND" by="BROADWAY EXPRESS|VIA SEA BEACH" />
+  <ProgramRoute line="N" from="Coney Island" to="ASTORIA|DITMARS BLVD" by="BROADWAY EXPRESS|4 AV EXPRESS" />
+  <ProgramRoute line="Q" from="96 St-2 Av" to="CONEY ISLAND" by="BROADWAY EXPRESS|BRIGHTON LOCAL" />
+  <ProgramRoute line="Q" from="Coney Island" to="96 ST|2 AV" by="BROADWAY EXPRESS|BRIGHTON LOCAL" />
+  <ProgramRoute line="R" from="Forest Hills-71 Av" to="BAY RIDGE|95 ST" by="BROADWAY LOCAL|4 AV LOCAL" />
+  <ProgramRoute line="R" from="Bay Ridge-95 St" to="FOREST HILLS|71 AV" by="BROADWAY LOCAL|QUEENS BLVD LOCAL" />
+  <ProgramRoute line="S" from="Franklin Av" to="PROSPECT PARK" by="SHUTTLE" />
+  <ProgramRoute line="S" from="Prospect Park" to="FRANKLIN AV" by="SHUTTLE" />
+  <ProgramRoute line="S" from="Broad Channel" to="ROCKAWAY PARK" by="SHUTTLE" />
+  <ProgramRoute line="S" from="Rockaway Park" to="BROAD CHANNEL" by="SHUTTLE" />
+  <ProgramRoute line="W" from="Astoria" to="WHITEHALL ST" by="BROADWAY LOCAL|ASTORIA LOCAL" />
+  <ProgramRoute line="W" from="Whitehall St" to="ASTORIA|DITMARS BLVD" by="BROADWAY LOCAL|ASTORIA LOCAL" />
+  <ProgramRoute line="W" from="Astoria" to="86 ST" by="BROADWAY LOCAL|SEA BEACH LOCAL" />
+  <ProgramRoute line="Z" from="Jamaica Center" to="BROAD ST" by="JAMAICA EXPRESS|SKIP-STOP" />
+  <ProgramRoute line="Z" from="Broad St" to="JAMAICA|CENTER" by="JAMAICA EXPRESS|SKIP-STOP" />
+</VrCab>

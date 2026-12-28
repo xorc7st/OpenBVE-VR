@@ -451,6 +451,16 @@ namespace OpenBve.Graphics
 			return true;
 		}
 
+		/// <summary>Self-test: a fist at this grip pose, as on a cab handle, for a picture.</summary>
+		internal static bool ShowFist(int hand, Vector3 p, Vector3 gx, Vector3 gy, Vector3 gz)
+		{
+			if (!EnsureModel()) return false;
+			visible[hand] = true;
+			PoseHand(skin[hand], Fist[0], Fist[1], Fist[2]);
+			Place(hand, p, gx, gy, gz, 1.0);
+			return true;
+		}
+
 		internal static bool ShowHolding(int hand, HandHold hold) => fixedHold[hand] && holding[hand] == hold && ShowHolding(hand, hold, fixedP[hand], fixedX[hand], fixedY[hand], fixedZ[hand]);
 
 		/// <summary>Self-test: how far the finger that talks (the right hand's index finger, the left hand's thumb) is from a point

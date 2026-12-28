@@ -44,6 +44,9 @@ namespace OpenBve.Graphics
 		/// the trigger with the palm this near another handle's grip is a hand closing on that one, not a pinch; and how long
 		/// the trigger is in before it counts, as a hand closing on the handle can pull it first.</summary>
 		private const double KnobReach = 0.04, KnobPalm = 0.06, PinchWait = 0.08;
+		/// <summary>But on the R160A the arrow is so close to the handle that a palm pinching it is right beside the handle's grip: with
+		/// the pinch this much nearer to the arrow than the palm to the grip, it's the arrow all the same (DESIGN §17.58).</summary>
+		private const double KnobOn = 0.4;
 		/// <summary>One position of the arrow: this much twist of the wrist (radians), or this far round with the hand (metres).</summary>
 		private const double KnobTwist = 0.30, KnobSlide = 0.020;
 		private const float GripOn = 0.60f, GripOff = 0.20f;
@@ -57,6 +60,14 @@ namespace OpenBve.Graphics
 		/// Letting go of an SMEE master controller in P1-P3 springs it back to off: its deadman is built in (D20).
 		/// Brake handles and the reverser stay where they are let go.</summary>
 		internal static bool ReturnToNeutral = true;
+
+		/// <summary>vr.xml's &lt;Handle turn="n"/&gt;: the grip of this train's handle lies fore and aft until a hand has turned it across,
+		/// to face the front window; only then does it move, and let go it lies back (the real one's deadman). vrstate[n] is how far
+		/// it's turned, 0 to 1. -1: this train's doesn't turn (DESIGN §17.58).</summary>
+		internal static int TurnControl = -1;
+		/// <summary>How far the hand has to turn it (degrees): as far as it still points away from the window, but at least and at most
+		/// this; and how far to the side a hand on the lying grip is drawn.</summary>
+		private const double TurnLeast = 25.0, TurnMost = 60.0, LieLeast = 20.0, LieUsual = 45.0;
 
 		private enum Role { Combined, Power, Brake, Reverser }
 		private enum Motion { Push, Turn }
@@ -85,6 +96,16 @@ namespace OpenBve.Graphics
 			internal bool Knob;
 			internal Vector3 TailLocal, PinchLocal, FingersLocal; // its tail; where it's pinched; how the fingers point then
 			internal double SlideSense = 1;                       // -1: pinched behind its pivot
+			// a grip that has to be turned first
+			internal bool Turns => Role == Role.Combined && TurnControl >= 0;
+			internal bool Free => !Turns || Turned >= 1.0;
+			internal double Turned, Shown;                        // by the hand; as it's drawn (0 lying, 1 across)
+			internal double Need = LieUsual, Lie = LieUsual;      // degrees the hand has to turn; degrees off the window it's drawn at first
+			internal double Pushed;                               // how far it was pushed before it was free (metres)
+			internal bool Told;
+			// a cab whose own animation turns the grip fore and aft in emergency (the R142s, the older R142A): which rotation, and what it does
+			internal int LieAxis = -1;
+			internal AnimationScript LieFunction;
 			internal string Name => Role == Role.Combined ? "handle" : Role == Role.Power ? "master controller" : Role == Role.Brake ? "brake handle" : "reverser";
 		}
 
@@ -144,6 +165,7 @@ namespace OpenBve.Graphics
 			if (!inCab || train == null || input == null || !input.Ready)
 			{
 				LetGoAll();
+				ShowTurn(10.0);
 				ReleaseButtons();
 				ForgetHands();
 				return;
@@ -176,6 +198,7 @@ namespace OpenBve.Graphics
 			{
 				Work(train, input, h, input.Hand(h), forward, playerScale, dt);
 			}
+			ShowTurn(dt);
 
 			// Doors: X opens/closes the left side, A the right side (OpenBVE's door keys). Not with a conductor on the train,
 			// you or the AI: the doors are theirs, from the panel (VrConductor, VrAiConductor).
@@ -286,7 +309,8 @@ namespace OpenBve.Graphics
 			}
 			VrHands.KeyPinchAt(h, was[h].P, was[h].X, was[h].Y, was[h].Z, playerScale, out Vector3 pinchWas, out _, out _);
 			Vector3 moved = at - HandPoint(held, was[h].P, pinchWas);
-			double index = held.Motion == Motion.Push ? PushIndex(held, moved, forward) : held.Knob ? KnobIndex(held, m, was[h], now[h], moved, playerScale) : TurnIndex(held, train.Cars[train.DriverCar], moved);
+			if (!held.Free) TurnGrip(train, input, held, h, forward, moved, playerScale);
+			double index = !held.Free ? held.Position : held.Motion == Motion.Push ? PushIndex(held, moved, forward) : held.Knob ? KnobIndex(held, m, was[h], now[h], moved, playerScale) : TurnIndex(held, train.Cars[train.DriverCar], moved);
 			int target = held.Position;
 			if (index > held.Position + 0.6) target = (int)Math.Floor(index + 0.4);
 			else if (index < held.Position - 0.6) target = (int)Math.Ceiling(index - 0.4);
@@ -324,25 +348,234 @@ namespace OpenBve.Graphics
 			}
 		}
 
+		/// <summary>The hand turns the grip of a handle that has to be turned before it moves: the twist of the hand about the upright.</summary>
+		private static void TurnGrip(TrainBase train, VrInput input, CabHandle c, int h, Vector3 forward, Vector3 moved, double scale)
+		{
+			Vector3 up = train.Cars[train.DriverCar].Up, side = Vector3.Cross(up, forward) * FarSide(c, CurrentMatrix(c));
+			c.Turned = Math.Max(0.0, c.Turned + Twist(up, was[h], now[h]) * Vector3.Dot(up, Vector3.Cross(side, forward)) * 180.0 / Math.PI / c.Need);
+			c.Pushed += Vector3.Dot(moved, forward);
+			if (c.Turned >= 1.0)
+			{
+				c.Turned = 1.0;
+				input?.Vibrate(h, 0.75f, 0.03);
+				if (!clackLoaded)
+				{
+					clackLoaded = true;
+					clack = VrCabButtons.ClickSound("ButtonPress.wav");
+				}
+				if (clack != null) Program.Sounds?.PlaySound(clack, 0.7, 0.6, VrWalk.ToCar(train.Cars[train.DriverCar], ModelToWorld(CurrentMatrix(c), c.GripLocal)), train.Cars[train.DriverCar], false);
+				Log("VR: " + (h == 0 ? "left" : "right") + " hand has turned the " + c.Name + " to face the window: it moves now.");
+			}
+			else if (!c.Told && Math.Abs(c.Pushed) > 0.06 * scale && c.Turned < 0.7)
+			{
+				c.Told = true;
+				VrCabControls.Refused(input, h, "Turn the handle to the " + (FarSide(c, CurrentMatrix(c)) > 0.0 ? "left" : "right") + " first,\nthen push or pull it.");
+			}
+		}
+
+		private static OpenBveApi.Sounds.SoundHandle clack;
+		private static bool clackLoaded;
+
+		/// <summary>The grip as it's drawn follows the hand, and lies back when nobody has it.</summary>
+		private static void ShowTurn(double dt)
+		{
+			foreach (CabHandle c in handles)
+			{
+				if (!c.Turns) continue;
+				if (c.Holder < 0) c.Turned = 0.0;
+				double most = dt / (c.Holder < 0 ? 0.18 : 0.06);
+				c.Shown += Math.Max(-most, Math.Min(most, c.Turned - c.Shown));
+				VrVariables.State[TurnControl] = c.Shown;
+			}
+		}
+
 		/// <summary>The grip's axes with the palm down on the handle.</summary>
 		private static void Overhand(CabHandle c, Matrix4D m, int h, Vector3 forward, out Vector3 gx, out Vector3 gy, out Vector3 gz)
 		{
+			if (c.Turns)
+			{
+				Facing(c, m, h, forward, c.Lie * (1.0 - c.Shown), out gx, out gy, out gz);
+				return;
+			}
 			Vector3 up = Vector3.Normalize(DirectionToWorld(m, new Vector3(0, 1, 0)));
 			Vector3 bar = Vector3.Normalize(DirectionToWorld(m, c.BarLocal));
+			if (c.LieAxis >= 0)
+			{
+				// (its grip is across, or on its way there: HoldAcross)
+				bar = Vector3.Cross(TrainManager.PlayerTrain.Cars[TrainManager.PlayerTrain.DriverCar].Up, forward);
+				up = Vector3.Normalize(up - bar * Vector3.Dot(up, bar));
+			}
 			gx = h == 1 ? up : -up;
 			gz = h == 1 ? bar : -bar;
 			gy = Vector3.Cross(gx, gz);
-			if (Vector3.Dot(gy, forward) > 0)
+			// a bar that runs fore and aft (the R160A's, DESIGN §17.58): the arm comes from the driver's side of it
+			bool along = Math.Abs(Vector3.Dot(bar, forward)) > 0.7;
+			if (Vector3.Dot(gy, along ? Vector3.Cross(up, forward) * FarSide(c, m) : forward) > 0)
 			{
 				// fingers (-y) over the far side of the bar, away from the driver
 				gz = -gz;
 				gy = -gy;
+			}
+			if (along)
+			{
+				// and from behind too, as far as a wrist lets it
+				Vector3 ahead = Vector3.Normalize(forward - up * Vector3.Dot(forward, up));
+				gy = Vector3.Normalize(gy - gx * Vector3.Dot(gy, gx) - ahead * 0.6);
+				gz = Vector3.Cross(gy, gx);
+			}
+		}
+
+		/// <summary>The grip's axes with the palm down and the fingers this many degrees off the front window, towards the far side.</summary>
+		private static void Facing(CabHandle c, Matrix4D m, int h, Vector3 forward, double degrees, out Vector3 gx, out Vector3 gy, out Vector3 gz)
+		{
+			TrainBase train = TrainManager.PlayerTrain;
+			Vector3 up = train.Cars[train.DriverCar].Up, side = Vector3.Cross(up, forward) * FarSide(c, m);
+			double a = degrees * Math.PI / 180.0;
+			gx = h == 1 ? up : -up;
+			gy = -(forward * Math.Cos(a) + side * Math.Sin(a));
+			gz = Vector3.Cross(gy, gx);
+		}
+
+		/// <summary>Which side of a handle is away from the driver's seat: 1 its right (the handle is on the driver's right), -1 its left.</summary>
+		private static double FarSide(CabHandle c, Matrix4D m)
+		{
+			TrainBase train = TrainManager.PlayerTrain;
+			if (train == null || train.DriverCar < 0 || train.DriverCar >= train.Cars.Length) return 1.0;
+			CarBase car = train.Cars[train.DriverCar];
+			return VrWalk.ToCar(car, ModelToWorld(m, c.GripLocal)).X >= car.Driver.X ? 1.0 : -1.0;
+		}
+
+		/// <summary>Self-test: where a handle stands in each of its positions (a push lever's angles aren't kept). Null: it can't be told.</summary>
+		private static Matrix4D[] Stands(TrainBase train, CabHandle c)
+		{
+			double[] kept = c.Angle;
+			if (kept == null && !SampleAngles(train, c)) { c.Angle = null; return null; }
+			SplitMatrix(c, out Matrix4D before, out Matrix4D after);
+			Matrix4D[] all = Array.ConvertAll(c.Angle, a => before * RotationMatrix(c.Object, c.Axis, a) * after);
+			c.Angle = kept;
+			return all;
+		}
+
+		/// <summary>Self-test: in every position of a push lever, a hand on it faces the front window (on a bar that runs fore and
+		/// aft its arm is on the driver's side), and is a real hand, not a mirrored one. Returns the failures.</summary>
+		internal static int HandsTest(TrainBase train, Action<string> log)
+		{
+			int failures = 0;
+			Vector3 forward = CarForward(train), seat = VrWalk.FromCar(train.Cars[train.DriverCar], train.Cars[train.DriverCar].Driver);
+			foreach (CabHandle c in handles)
+			{
+				if (c.Motion != Motion.Push) continue;
+				if (c.Turns) { failures += FacingTest(train, c, forward, log); continue; }
+				int start = CurrentPosition(train, c);
+				bool lies = false;
+				if (c.LieAxis >= 0)
+				{
+					// (in emergency, where it lies back when nobody has it)
+					Apply(train, c, 0);
+					PoseCab(train);
+					lies = Math.Abs(Vector3.Dot(Vector3.Normalize(DirectionToWorld(CurrentMatrix(c), c.BarLocal)), forward)) > 0.7;
+				}
+				HoldAcross(c, true);
+				PoseCab(train);
+				Matrix4D[] stands = Stands(train, c);
+				HoldAcross(c, false);
+				if (c.LieAxis >= 0)
+				{
+					Apply(train, c, start);
+					PoseCab(train);
+				}
+				if (stands == null) { failures++; log("FAIL the " + c.Name + " stands somewhere in each of its positions."); continue; }
+				double least = double.MaxValue, turned = 0.0;
+				for (int h = 0; h < 2; h++)
+				{
+					Vector3 first = Vector3.Zero;
+					for (int i = 0; i < c.Count; i++)
+					{
+						Matrix4D m = stands[i];
+						Overhand(c, m, h, forward, out Vector3 x, out Vector3 y, out Vector3 z);
+						Vector3 to = seat - ModelToWorld(m, c.GripLocal);
+						to.Y = 0.0;
+						bool along = Math.Abs(Vector3.Dot(Vector3.Normalize(DirectionToWorld(m, c.BarLocal)), forward)) > 0.7;
+						least = Math.Min(least, along ? Vector3.Dot(y, Vector3.Normalize(to)) : -Vector3.Dot(y, forward));
+						if ((Vector3.Cross(x, z) - y).Norm() > 1e-3 || Math.Abs(y.Norm() - 1.0) > 1e-3) least = -1.0;
+						if (i == 0) first = y;
+						turned = Math.Max(turned, Math.Acos(Math.Max(-1.0, Math.Min(1.0, Vector3.Dot(first, y)))));
+					}
+				}
+				bool ok = least > (c.BarLocal.Z > 0.5 ? 0.3 : 0.8) && turned < 1.4; // (it tilts with the lever: 26 degrees on the R142)
+				if (!ok) failures++;
+				log((ok ? "ok   " : "FAIL ") + string.Format(CultureInfo.InvariantCulture, "a hand on the {0} " + (c.BarLocal.Z > 0.5 ? "reaches it from the driver's side" : "faces the front window") + " in all {1} positions ({2:0} degrees off at the most, tilting {3:0} with it)" + (lies ? "; let go in emergency, its grip lies back." : "."),
+					c.Name, c.Count, Math.Acos(Math.Max(-1.0, Math.Min(1.0, least))) * 180.0 / Math.PI, turned * 180.0 / Math.PI));
+			}
+			return failures;
+		}
+
+		/// <summary>Self-test: a handle that has to be turned: lying, it runs fore and aft; turned, it stands across in every position and
+		/// both hands on it face the front window, palm down.</summary>
+		private static int FacingTest(TrainBase train, CabHandle c, Vector3 forward, Action<string> log)
+		{
+			Vector3 up = train.Cars[train.DriverCar].Up;
+			double lies = 0.0, across = 0.0, off = 0.0;
+			bool real = true;
+			double Off(Vector3 a, Vector3 b) => Math.Acos(Math.Max(-1.0, Math.Min(1.0, Vector3.Dot(Vector3.Normalize(a), Vector3.Normalize(b))))) * 180.0 / Math.PI;
+			for (int turned = 0; turned <= 1; turned++)
+			{
+				PoseTurn(train, c, turned);
+				Matrix4D[] stands = Stands(train, c);
+				if (stands == null) { log("FAIL the " + c.Name + " stands somewhere in each of its positions."); return 1; }
+				foreach (Matrix4D m in stands)
+				{
+					Vector3 bar = DirectionToWorld(m, c.BarLocal), near = Vector3.Cross(up, forward) * -FarSide(c, m); // (its front end comes round to the driver)
+					bar -= up * Vector3.Dot(bar, up);
+					if (turned == 0) { lies = Math.Max(lies, Off(bar, forward)); continue; }
+					across = Math.Max(across, Off(bar, near));
+					for (int h = 0; h < 2; h++)
+					{
+						Overhand(c, m, h, forward, out Vector3 x, out Vector3 y, out Vector3 z);
+						off = Math.Max(off, Math.Max(Off(-y, forward), Off(h == 1 ? x : -x, up)));
+						real &= (Vector3.Cross(x, z) - y).Norm() < 1e-3;
+					}
+				}
+			}
+			PoseTurn(train, c, 0.0);
+			bool ok = lies < 3.0 && across < 3.0 && off < 3.0 && real;
+			log((ok ? "ok   " : "FAIL ") + string.Format(CultureInfo.InvariantCulture, "the {0} lies fore and aft until it's turned; turned, it stands across and both hands on it face the front window in all {1} positions ({2:0}, {3:0} and {4:0} degrees off).",
+				c.Name, c.Count, lies, across, off));
+			return ok ? 0 : 1;
+		}
+
+		/// <summary>Self-test: the grip drawn turned this far, 0 to 1.</summary>
+		private static void PoseTurn(TrainBase train, CabHandle c, double turned)
+		{
+			if (!c.Turns) return;
+			c.Turned = c.Shown = turned;
+			c.Lie = LieUsual;
+			VrVariables.State[TurnControl] = turned;
+			PoseCab(train);
+		}
+
+		/// <summary>Self-test: a made-up hand that has hold of a handle turns it to face the window, if it's one that has to be.</summary>
+		private static void TurnFirst(CabHandle c, VrHandState[] hand, int h, Action frame)
+		{
+			if (c.Free) return;
+			for (int i = 1; i <= 16; i++)
+			{
+				Facing(c, CurrentMatrix(c), h, CarForward(TrainManager.PlayerTrain), LieUsual - 4.0 * i, out Vector3 x, out Vector3 y, out Vector3 z);
+				VrStress.Into(ref hand[h], VrRenderer.FromPlay(new Vector3(hand[h].Px, hand[h].Py, hand[h].Pz)), x, y, z);
+				frame();
 			}
 		}
 
 		// ---- for the stress test (VrStress) ----
 
 		internal static int HandleCount => handles.Count;
+
+		/// <summary>This hand is on a handle that it has to turn before it moves.</summary>
+		internal static bool ToTurn(int h) => holding[h] != null && !holding[h].Free;
+
+		/// <summary>How a hand on handle i is turned once it has turned it: a little past the window, as a wrist would.</summary>
+		internal static void TurnedAt(int i, int h, out Vector3 x, out Vector3 y, out Vector3 z) =>
+			Facing(handles[i], CurrentMatrix(handles[i]), h, CarForward(TrainManager.PlayerTrain), -12.0, out x, out y, out z);
 
 		/// <summary>The grip pose (world) of a hand that takes handle i.</summary>
 		internal static bool HoldAt(int i, int h, double scale, out Vector3 p, out Vector3 x, out Vector3 y, out Vector3 z, out bool pinched, out string name)
@@ -373,8 +606,14 @@ namespace OpenBve.Graphics
 		private static CabHandle Pinched(Vector3 palm, Vector3 pinch, double scale)
 		{
 			CabHandle knob = handles.Find(c => c.Knob);
-			if (knob == null || KeyDistance(knob, pinch) > KnobReach * scale) return null;
-			return handles.Exists(c => !c.Knob && (palm - ModelToWorld(CurrentMatrix(c), c.GripLocal)).Norm() < KnobPalm * scale) ? null : knob;
+			double far = knob == null ? double.MaxValue : KeyDistance(knob, pinch);
+			if (far > KnobReach * scale) return null;
+			return handles.Exists(c =>
+			{
+				if (c.Knob) return false;
+				double off = (palm - ModelToWorld(CurrentMatrix(c), c.GripLocal)).Norm();
+				return off < KnobPalm * scale && far > KnobOn * off;
+			}) ? null : knob;
 		}
 
 		/// <summary>The hand closes on the arrow: from here it's how far the hand twists or moves that counts.</summary>
@@ -398,6 +637,16 @@ namespace OpenBve.Graphics
 		{
 			// turning about this, the same way round as the cab's animation: forward is positive
 			Vector3 axis = Vector3.Normalize(DirectionToWorld(m, c.Object.RotateYDirection));
+			double twist = Twist(axis, from, to);
+			Vector3 round = Vector3.Normalize(Vector3.Cross(axis, DirectionToWorld(m, c.GripLocal)));
+			double slide = Vector3.Dot(moved, round) * c.SlideSense;
+			c.Travel = Math.Max(0.0, Math.Min(c.Count - 1, c.Travel + twist / KnobTwist + slide / (KnobSlide * scale)));
+			return c.Travel;
+		}
+
+		/// <summary>How far a hand turned about this axis between two poses (radians).</summary>
+		private static double Twist(Vector3 axis, Pose from, Pose to)
+		{
 			double sin = 0.0, cos = 0.0;
 			void Add(Vector3 v, Vector3 w)
 			{
@@ -406,11 +655,7 @@ namespace OpenBve.Graphics
 				sin += Vector3.Dot(axis, Vector3.Cross(a, b));
 			}
 			Add(from.X, to.X); Add(from.Y, to.Y); Add(from.Z, to.Z);
-			double twist = Math.Atan2(sin, cos);
-			Vector3 round = Vector3.Normalize(Vector3.Cross(axis, DirectionToWorld(m, c.GripLocal)));
-			double slide = Vector3.Dot(moved, round) * c.SlideSense;
-			c.Travel = Math.Max(0.0, Math.Min(c.Count - 1, c.Travel + twist / KnobTwist + slide / (KnobSlide * scale)));
-			return c.Travel;
+			return Math.Atan2(sin, cos);
 		}
 
 		/// <summary>The handle a grip here takes: a reverser key when the pinch is on it (anywhere along it), else the nearest
@@ -559,8 +804,21 @@ namespace OpenBve.Graphics
 		{
 			holding[h] = c;
 			c.Holder = h;
+			HoldAcross(c, true);
 			under[h] = null;
 			was[h] = now[h]; // it counts from here
+			if (!c.Free)
+			{
+				// how far the hand points away from the window: a hand laid along the grip turns till it faces it, one that faces it
+				// already turns it a little further
+				TrainBase own = TrainManager.PlayerTrain;
+				Vector3 ahead = CarForward(own), side = Vector3.Cross(own.Cars[own.DriverCar].Up, ahead) * FarSide(c, CurrentMatrix(c));
+				double off = Math.Atan2(-Vector3.Dot(now[h].Y, side), -Vector3.Dot(now[h].Y, ahead)) * 180.0 / Math.PI;
+				c.Need = Math.Max(TurnLeast, Math.Min(TurnMost, off - 5.0));
+				c.Lie = Math.Max(LieLeast, Math.Min(TurnMost, off));
+				c.Turned = c.Pushed = 0.0;
+				c.Told = false;
+			}
 			if (c.Motion == Motion.Push)
 			{
 				c.Travel = c.Position * NotchSpacing;
@@ -592,6 +850,17 @@ namespace OpenBve.Graphics
 			LetGo(h, true);
 		}
 
+		/// <summary>In a hand the grip stays across, whatever notch it's in: a cab that turns it fore and aft in emergency does so once
+		/// it's let go. (It twisted the hand on it round to the side; DESIGN §17.58.)</summary>
+		private static void HoldAcross(CabHandle c, bool held)
+		{
+			if (c.LieAxis < 0) return;
+			AnimationScript f = held ? new FunctionScript(Program.CurrentHost, "0", true) : c.LieFunction;
+			if (c.LieAxis == 0) c.Object.RotateXFunction = f;
+			else if (c.LieAxis == 1) c.Object.RotateYFunction = f;
+			else c.Object.RotateZFunction = f;
+		}
+
 		private static void LetGo(int h, bool letGo)
 		{
 			CabHandle c = holding[h];
@@ -601,6 +870,7 @@ namespace OpenBve.Graphics
 			}
 			holding[h] = null;
 			c.Holder = -1;
+			HoldAcross(c, false);
 			if (reverserFlick[h] != 0)
 			{
 				reverserFlick[h] = 0;
@@ -1041,12 +1311,54 @@ namespace OpenBve.Graphics
 					Apply(train, c, rest);
 					PoseCab(train);
 					Frames(1);
+					if (c.Turns)
+					{
+						// it's locked until it's turned: by a hand laid along it, and by one that faces the window already
+						foreach (int g in new[] { 1, 0 })
+						{
+							foreach (double lie in new[] { 45.0, 0.0 })
+							{
+								Vector3 grip = ModelToWorld(CurrentMatrix(c), c.GripLocal);
+								void Turned(double degrees, double ahead)
+								{
+									Facing(c, CurrentMatrix(c), g, forward, degrees, out Vector3 x, out Vector3 y, out Vector3 z);
+									VrStress.Into(ref hand[g], grip + forward * ahead, x, y, z);
+									hand[g].Grip = 1f;
+								}
+								double Along() => Math.Abs(Vector3.Dot(Vector3.Normalize(DirectionToWorld(CurrentMatrix(c), c.BarLocal)), forward));
+								Turned(lie, 0.0);
+								Frames(3);
+								bool has = holding[g] == c, told = false;
+								for (int i = 1; i <= 10; i++) { Turned(lie, 0.012 * i); Frames(1); }
+								bool stays = c.Position == rest && !c.Free;
+								told = c.Told;
+								Turned(lie, 0.0);
+								Frames(1);
+								double by = 0.0;
+								while (by < 90.0 && !c.Free) { by += 2.0; Turned(lie - by, 0.0); Frames(1); }
+								Frames(6);
+								PoseCab(train);
+								double across = Along();
+								for (int i = 1; i <= 10; i++) { Turned(lie - by, 0.0101 * i); Frames(1); }
+								int went = c.Position;
+								Away();
+								PoseCab(train);
+								int back = CurrentPosition(train, c);
+								Check(has && stays && told && by >= TurnLeast && by <= 46.0 && across < 0.05 && went == rest + 3 && back == rest && Along() > 0.95 && c.Shown == 0.0,
+									string.Format(inv, "a {0} hand {1} pushes the {2} in vain (it says why), turns it {3:0} degrees to the window, and then it goes to {4}; let go, it's at {5} and lies back.", g == 1 ? "right" : "left",
+										lie > 0.0 ? "laid along the grip" : "facing the window", c.Name, by, PositionName(train, c, went), PositionName(train, c, back)));
+								Apply(train, c, rest);
+								PoseCab(train);
+							}
+						}
+					}
 					Vector3 beside = key ? Vector3.Zero : side * 0.05 - forward * 0.03;
 					Hold(h, beside);
 					Frames(3);
 					bool took = holding[h] == c && c.Position == rest;
 					Check(took, "a " + (h == 0 ? "left" : "right") + " hand 6 cm off the middle of the " + c.Name + " takes it, and it stays at " + PositionName(train, c, rest) + " (" + Name(c) + ").");
 					if (!took) { Apply(train, c, start); continue; }
+					TurnFirst(c, hand, h, () => Frames(1));
 					// the view turned, moved, and the player's size changed: the hand hasn't moved, so neither does the handle
 					string worst = "";
 					foreach (double[] v in new[] { new[] { 0.1, 0.2, 0.3 + 0.52, 1.0 }, new[] { 0.1, 0.2, 0.3 - 0.52, 1.0 }, new[] { 0.1, 0.3, 0.3, 1.0 }, new[] { 0.0, 0.2, 0.3, 1.0 }, new[] { 0.1, 0.2, 0.3, 0.6 }, new[] { 0.1, 0.2, 0.3, 1.5 }, new[] { 0.1, 0.2, 0.3, 1.0 } })
@@ -1220,6 +1532,12 @@ namespace OpenBve.Graphics
 				VrStress.Into(ref hand, p + 0.05 * Vector3.Cross(train.Cars[train.DriverCar].Up, CarForward(train)), x, y, z);
 				hand.Grip = 1f;
 				for (int i = 0; i < 3; i++) Frame();
+				if (c.Turns)
+				{
+					VrHandState[] one = { hand };
+					TurnFirst(c, one, 0, () => { hand = one[0]; Frame(); });
+					if (!c.Free) { name += " (not turned)"; changes++; }
+				}
 				int last = c.Position;
 				if (holding[0] != c) { name += " (not taken hold of)"; changes++; }
 				for (int i = 0; i < steps; i++)
@@ -1288,6 +1606,7 @@ namespace OpenBve.Graphics
 				hand[h].Grip = 1f;
 				for (int i = 0; i < 3; i++) Frame(step);
 				if (holding[h] != c) lost += " the " + c.Name + " wasn't taken hold of;";
+				else TurnFirst(c, hand, h, () => Frame(step));
 			}
 			void Move(CabHandle c, int h, int goal)
 			{
@@ -1490,6 +1809,24 @@ namespace OpenBve.Graphics
 			return VrHands.ShowHeldForPicture(h);
 		}
 
+		/// <summary>Self-test: the master controller put in its first position (full brake), at rest or in its last (full power), as
+		/// `where` is -1, 0 or 1; and a hand drawn on it as it stands now (a hand of -1: none). False: this cab has none.</summary>
+		/// (`turned`: how far a grip that has to be turned is.)
+		internal static bool ShowOnMain(TrainBase train, int where, int h, out Vector3 grip, double turned = 1.0)
+		{
+			grip = Vector3.Zero;
+			CabHandle c = handles.Find(x => x.Role == Role.Combined) ?? handles.Find(x => x.Role == Role.Power);
+			if (c == null) return false;
+			if (h < 0) Apply(train, c, where < 0 ? 0 : where > 0 ? c.Count - 1 : c.Role == Role.Combined ? NeutralIndex(train) : 0);
+			if (h < 0) PoseTurn(train, c, turned);
+			if (h < 0) HoldAcross(c, turned > 0.0);
+			Matrix4D m = CurrentMatrix(c);
+			grip = ModelToWorld(m, c.GripLocal);
+			if (h < 0) return true;
+			Overhand(c, m, h, CarForward(train), out Vector3 x1, out Vector3 y1, out Vector3 z1);
+			return VrHands.ShowFist(h, grip, x1, y1, z1);
+		}
+
 		/// <summary>The reverser arrow: it points where the console's labels say in each position, and made-up hands work it
 		/// through the same code the real ones do.</summary>
 		private static int KnobTest(TrainBase train, CabHandle c, Vector3 forward, Action<string> log)
@@ -1566,6 +1903,25 @@ namespace OpenBve.Graphics
 				Play(0, Vector3.Zero, 0f, 0f, 0.05);
 				if (main != null)
 				{
+					// a hand on the handle, in any of its positions: its own pinch is never so near the arrow that it would take that,
+					// though it closes 2 cm beside the grip
+					double nearest = double.MaxValue;
+					int nearestAt = 0;
+					Matrix4D[] stands = Stands(train, main) ?? new Matrix4D[0];
+					for (int i = 0; i < stands.Length; i++)
+					{
+						Matrix4D mm = stands[i];
+						for (int turned = 0; turned <= (main.Turns ? 1 : 0); turned++) // (one that has to be turned: lying and turned)
+						{
+							main.Shown = turned;
+							Overhand(main, mm, h, forward, out Vector3 ox, out Vector3 oy, out Vector3 oz);
+							VrHands.KeyPinchAt(h, ModelToWorld(mm, main.GripLocal), ox, oy, oz, 1.0, out Vector3 own, out _, out _);
+							double away = KeyDistance(c, own);
+							if (away < nearest) { nearest = away; nearestAt = i; }
+						}
+					}
+					main.Shown = 0.0;
+					Check(stands.Length > 1 && nearest > KnobOn * 0.02 + 0.002, hand + string.Format(inv, "own pinch, with the hand on the {0}, stays off the arrow in all {1} positions ({2:0} mm at the nearest, position {3}).", main.Name, main.Count, 1000 * nearest, nearestAt));
 					// a fist on the handle, trigger and all, is still a fist on the handle; whichever closes first
 					foreach (bool triggerFirst in new[] { false, true })
 					{
@@ -1684,7 +2040,14 @@ namespace OpenBve.Graphics
 			CabHandle c = new CabHandle { Role = role, Object = o, Axis = axis };
 			// Combined handles that tilt fore and aft (the NTT handle) are pushed; anything turning about an upright
 			// axis, or a separate lever, is turned.
-			c.Motion = role == Role.Combined && axis == 0 ? Motion.Push : Motion.Turn;
+			// (the R160A's first turns about itself, so its tilt is its second rotation, about X all the same)
+			for (int k = 0; k < 3; k++)
+			{
+				if (k == axis || !OnlyEmergency(rotate[k])) continue;
+				c.LieAxis = k;
+				c.LieFunction = rotate[k];
+			}
+			c.Motion = role == Role.Combined && (axis == 0 || axis == 1 && Math.Abs(o.RotateYDirection.X) > 0.9) ? Motion.Push : Motion.Turn;
 			VertexTemplate[] v = mesh.Mesh.Vertices;
 			if (c.Motion == Motion.Push)
 			{
@@ -1733,6 +2096,19 @@ namespace OpenBve.Graphics
 
 		/// <summary>Does this animation read the power, brake or reverser handle (a cab part that moves with them)?</summary>
 		internal static bool ReadsHandle(AnimationScript script) => RoleOf(script) != null;
+
+		/// <summary>Does this animation read whether the handle is in emergency, and nothing else of it?</summary>
+		private static bool OnlyEmergency(AnimationScript script)
+		{
+			if (!(script is FunctionScript f) || f.InstructionSet == null) return false;
+			bool emergency = false;
+			foreach (Instructions i in f.InstructionSet)
+			{
+				if (i == Instructions.EmergencyBrake) emergency = true;
+				else if (i == Instructions.PowerNotch || i == Instructions.BrakeNotch || i == Instructions.BrakeNotchLinear || i == Instructions.ReverserNotch) return false;
+			}
+			return emergency;
+		}
 
 		private static Role? RoleOf(AnimationScript script)
 		{

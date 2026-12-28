@@ -3093,3 +3093,58 @@ train and role that noon (§17.56).
 After publishing: GitHub's checksum of the zip is the tested one's, and what an installed copy asks GitHub for gives
 1.5.2.
 **Not tried in a real headset**, and the release notes say so. Nobody has listened to the new sound yet either.
+
+### 17.58 The R160A gets its kit (2026-12-28)
+
+The owner downloaded a new train, "R160A Alstom FIND System", and asked for a VR train of it. It is the tenth folder with a kit
+(`assets/VrKit/R160A Alstom FIND System/`), a B Division train with one handle, as the R211A. Untouched it already ran; its
+cab was one model with photos on it, and nothing in it moved but the right-hand window and the lamps.
+
+- **The master controller is ours.** The cab only has it painted, on the console from above and on the wall from the side, and
+  pulled back to EMERGENCY. `vr-dev/tools/make_r160a.py` makes a real one (black grip on a chrome stem, drawn from nothing), the kit
+  attaches it, and the hand takes it as it takes the others. Its angles put the stem at the photo's own marks along the slot. Its
+  shaft is 20 cm down and not 10: this cab has a flat plate where the real console falls away behind, and at EMERGENCY the
+  grip would have gone into it (it clears it by 3 mm now).
+  **Its grip has to be turned first** (`<Handle turn="40">`, `VrCabHandle.TurnControl`). It lies fore and aft, as in the photo. At
+  first the hand lay over it from the side in every notch; the owner: "it should be facing the window not be twisted to the
+  wrong side ... your supposed to turn the handle then it's able to be moved". So that's how it works, as on the real one: take it, turn it to the
+  left until it stands across and your hand faces the front window (it clicks), and only then does it move. A hand laid
+  along the grip turns until it faces the window (60 degrees at most); one that faces it already turns 25 more. Pushed before
+  that, it buzzes and says why. Turned, it stays so until it's let go; then it lies back and the lever does what it did before (out of
+  power to coast, a brake stays). The hand on it is drawn palm down, facing the window, in every notch. The lever turns about its own
+  stem in its first rotation (vrstate[40]) and tilts in its second. New checks: how it lies and stands and how both hands are turned
+  in all ten notches, and both hands pushing it in vain, turning it and driving with it.
+  For a train's own bar that runs fore and aft and doesn't turn, the arm comes from the driver's side and a little from behind.
+  The check for the other trains' hands found the same fault on the older R142A: that cab's own animation turns the grip fore and
+  aft in emergency, and the hand on it went round to the side with it. In a hand the grip stays across now (`HoldAcross`); it
+  lies back in emergency once it's let go. The two R142s have the same animation and get the same (the test never saw theirs turn).
+  The reverser's arrow is so near that a right hand pinching it has its palm 5 cm from the lever's grip (19 on the R142), which
+  counted as a hand on the lever. Now it's the arrow when the pinch is clearly nearer to that than the palm to the grip, and a check
+  holds a hand on the lever in all ten notches to see that it never takes the arrow.
+- **`<Cover>`** (`VrCover`) paints something out of a cab's photo, with other pieces of the same photo: the faces that show
+  that piece are cut round it (`VrCabLift.PaintOver`) and get a picture of their own, made at load from the train's own file and
+  kept in the temporary folder. Each piece is shaded to meet what's round it (the difference along its edges, spread
+  over it like a stretched skin), so there's no seam. Both painted levers are gone that way. No picture of the train's is shipped.
+- **The conductor's cab**: car 5's body has none inside, only a partition. `<Conductor cab="…">` gives it the driver's,
+  turned round, under the same names, and both door panels work on that. A handhold on the outside of that car's corner stuck
+  into it, across the right door panel: `<Remove car="4" …>` takes it out (`car=` is new).
+- **Both door panels, HORN and BUZZER on the console, PA and ICS, the reverser arrow, the TOD**: made as on the R211A. This cab
+  shows its left panel flat on one face, so its buttons come straight out of the photo and it needs no model. The arrow's
+  console is two sheets, one just over the other: `top="1"` takes the upper one.
+- **The windows** come down along the leaning walls (`slide=`). The right one is in the train's cab twice, one in the other: the
+  second would have stayed behind, so it's switched off. The left one was first made from the wall's photo, as the R211A's (the very
+  same photo), and came out 15 cm too far out, on the wall's outer skin, with a gap all round and the photographer's own
+  reflection in the pane. But this cab has it modelled, frame, rubber and clear pane, as part of the wall: it's lifted out by its
+  box now. Look for that first.
+- **The signs** are layers here: a plate for the line, one for the text, one for each station, on top of each other, 50 to a
+  car. One of each sign's plates gets our picture and the others are switched off (`hide=`, `leave=`). Four new looks after the train's own:
+  amber lamps in the windows, red ones under the ceiling, the ring and letter on the front, and the FIND strip map with its slanting
+  station names. The window and ceiling signs show several lines in turn (`rows=`, `every=`).
+- **Behind you**, left of the cab's door, this cab has a plain black block, never seen from a desktop seat. It has a steel panel
+  of ours over it.
+
+`kit_cab.py` also wrote the R32s' roll signs into their `<Cab>` lines, which §17.53 had left out.
+
+**Tested** (nobody has tried it in a headset yet): the R160A driving, 455 checks, and as conductor, 212, all passed; with the
+pretend headset the basics and a minute of busy hands, no problems. Every other train with a kit passed too, driving, and the R142,
+the R211A, an R32 and the R62a as conductor; the last change (`HoldAcross`) was tested on the three trains it touches.

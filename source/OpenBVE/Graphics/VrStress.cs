@@ -615,6 +615,11 @@ namespace OpenBve.Graphics
 			bool byTrigger = pinched && Chance(0.5);
 			if (byTrigger) { h.Trigger = 1f; foreach (bool _ in Wait(0.12)) yield return true; }
 			else foreach (bool _ in Close(h, 1f, R(0.0, 0.2))) yield return true;
+			if (VrCabHandle.ToTurn(h.H) && !Chance(0.15)) // (one that has to be turned first; now and then it's forgotten)
+			{
+				Pose across = TurnedAt(i, h);
+				foreach (bool _ in Move(h, R(0.1, 0.5), () => across)) yield return true;
+			}
 			Pose from = h.At;
 			int moves = random.Next(1, 7);
 			for (int m = 0; m < moves; m++)
@@ -629,6 +634,13 @@ namespace OpenBve.Graphics
 			}
 			h.Trigger = 0f;
 			foreach (bool _ in Close(h, 0f, Chance(0.5) ? 0.0 : R(0.0, 0.3))) yield return true;
+		}
+
+		/// <summary>Where this hand is, turned as it is when it has turned handle i to the window.</summary>
+		private static Pose TurnedAt(int i, Hand h)
+		{
+			VrCabHandle.TurnedAt(i, h.H, out Vector3 x, out Vector3 y, out Vector3 z);
+			return new Pose { P = h.At.P, Q = FromWorld(Vector3.Zero, x, y, z).Q };
 		}
 
 		private static Quat Multiply(Quat a, Quat b) => Unit(new Quat
@@ -1403,6 +1415,12 @@ namespace OpenBve.Graphics
 					foreach (bool _ in Close(h, 1f, 0.1)) yield return true;
 					foreach (bool _ in Wait(0.2)) yield return true;
 					if (!VrCabHandle.Holds(1)) { Problem("handle", "the hand at the " + name + " can't take it" + (pinched ? " (pinched)" : "")); h.Open(); continue; }
+					if (VrCabHandle.ToTurn(1))
+					{
+						Pose across = TurnedAt(n, h);
+						foreach (bool _ in Move(h, 0.3, () => across)) yield return true;
+						if (VrCabHandle.ToTurn(1)) Problem("handle", "the hand on the " + name + " can't turn it to the window");
+					}
 					string was = VrCabHandle.StatusText.Replace("[", "").Replace("]", "");
 					string way = how == 0 ? "the pause panel opens and the hand lets go to point" : how == 1 ? "the headset comes off and the hand lets go" : "the controller drops out";
 					if (how == 0) { hands[0].Menu = true; foreach (bool _ in Wait(0.1)) yield return true; hands[0].Menu = false; }

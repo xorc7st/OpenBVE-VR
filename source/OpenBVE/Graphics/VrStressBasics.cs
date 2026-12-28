@@ -269,6 +269,12 @@ namespace OpenBve.Graphics
 				foreach (bool _ in Close(h, 1f, 0.1)) yield return true;
 				foreach (bool _ in Wait(0.2)) yield return true;
 				bool holds = VrCabHandle.Holds(1);
+				if (VrCabHandle.ToTurn(1)) // (the R160A's: turned to the window first)
+				{
+					Pose across = TurnedAt(main, h);
+					foreach (bool _ in Move(h, 0.4, () => across)) yield return true;
+					holds &= !VrCabHandle.ToTurn(1);
+				}
 				int brake = train.Handles.Brake.Driver;
 				Pose from = h.At;
 				foreach (bool _ in Move(h, 0.5, () => new Pose { P = from.P + front * 0.6, Q = from.Q })) yield return true;

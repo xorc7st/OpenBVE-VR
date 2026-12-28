@@ -1,0 +1,10 @@
+; OpenBVE VR kit: the R160A's master controller (made by vr-dev/tools/make_r160a.py). The cab only has it painted.
+; Its shaft is the origin; forwards is power: MAX PWR, MIN PWR, COAST, MIN BRK .. FS BRK, EMER at the photo's own marks.
+[Object]
+States = MasterController.csv
+; The grip lies fore and aft; a hand turns it across, to the left, before it moves (vr.xml's <Handle turn="40">).
+RotateXDirection = 0, 1, 0
+RotateXFunction = 0 - 1.5708 * vrstate[40]
+RotateYDirection = 1, 0, 0
+RotateYFunction = if[emergencyBrake == 1, 0 - 0.4398, if[brakeNotch > 0, 0 - 0.0589 - (brakeNotch - 1) * 0.0729, if[powerNotch > 0, 0.0589 + (powerNotch - 1) * 0.1202, 0]]]
+RotateYDamping = 24, 0.8

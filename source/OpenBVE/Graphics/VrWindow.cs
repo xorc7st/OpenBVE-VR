@@ -18,6 +18,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Xml;
+using LibRender2.Trains;
 using OpenBveApi.FunctionScripting;
 using OpenBveApi.Math;
 using OpenBveApi.Objects;
@@ -61,6 +62,8 @@ namespace OpenBve.Graphics
 
 		internal static readonly List<Window> Windows = new List<Window>();
 		internal static int Grabs;
+		/// <summary>Sashes the train has a second time in the same place, switched off.</summary>
+		internal static int Doubles;
 
 		/// <summary>Self-test: a fake right hand (no headset).</summary>
 		internal static VrKey.FakeHand? Fake;
@@ -72,6 +75,7 @@ namespace OpenBve.Graphics
 		{
 			Windows.Clear();
 			Grabs = 0;
+			Doubles = 0;
 			grips[0].Clear();
 			grips[1].Clear();
 		}
@@ -88,6 +92,7 @@ namespace OpenBve.Graphics
 				ConfigurePhoto(train, e, file, control);
 				return;
 			}
+			string which = e.HasAttribute("name") ? " (" + e.GetAttribute("name") + ")" : "";
 			bool boxed = e.HasAttribute("min") && e.HasAttribute("max");
 			Vector3 boxMin = VrCabKit.Vec(e, "min", Vector3.Zero), boxMax = VrCabKit.Vec(e, "max", Vector3.Zero);
 			if (boxed)
@@ -95,7 +100,7 @@ namespace OpenBve.Graphics
 				// the sash is built into a wall (the R211A's): lift what's inside the box out as a part of its own, which
 				// then stands for it here (its copies are made from it)
 				AnimatedObject lifted = VrCabLift.CutBox(train, -1, file, boxMin, boxMax,
-					e.HasAttribute("texture") ? e.GetAttribute("texture") : null, "driver's cab window sash");
+					e.HasAttribute("texture") ? e.GetAttribute("texture") : null, "driver's cab window sash" + which);
 				if (lifted == null) return;
 				VrCabKit.AddTo(train, -1, new List<AnimatedObject> { lifted });
 				file = lifted.StateFiles[0];
@@ -106,13 +111,17 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: window " + file + " isn't in the driver's cab; no windows.");
 				return;
 			}
+			// slide="x,y,z": it comes down along a leaning wall, by the train's own functions for x and y, which make way for the hand
+			Vector3 slide = VrCabKit.Vec(e, "slide", new Vector3(0.0, -1.0, 0.0));
+			if (e.HasAttribute("slide")) own.TranslateXFunction = own.TranslateYFunction = null;
+			Twice(train, own, file);
 			// the driver's cab's own sash: where the train had it, from its own animation
 			double was = 0.0;
 			if (own.TranslateZFunction != null)
 			{
 				was = Math.Max(0.0, Math.Min(travel, own.TranslateZFunction.LastResult * own.TranslateZDirection.Norm()));
 			}
-			Add(train, own, -1, control, travel, was, "driver's cab window");
+			Add(train, own, -1, control, travel, was, "driver's cab window" + which, slide);
 			if (e.HasAttribute("body"))
 			{
 				// the car body has walls of its own behind this window: open them too (DESIGN §17.41)
@@ -137,7 +146,7 @@ namespace OpenBve.Graphics
 			else if (!noOther)
 			{
 				if (e.HasAttribute("other")) Program.FileSystem.AppendToLogFile("VR: window " + e.GetAttribute("other") + " isn't in the driver's cab; mirroring " + file + " instead.");
-				Add(train, VrCabLift.CopyWhole(train, file, -1, null, true, false, "driver's cab window (other side)"), -1, control + 1, travel, 0.0, "driver's cab window (other side)");
+				Add(train, VrCabLift.CopyWhole(train, file, -1, null, true, false, "driver's cab window (other side)"), -1, control + 1, travel, 0.0, "driver's cab window (other side)", new Vector3(-slide.X, slide.Y, slide.Z));
 			}
 			if (VrConductor.Configured && !noConductor)
 			{
@@ -152,13 +161,14 @@ namespace OpenBve.Graphics
 					VrCabLift.CutBox(train, car, onto, lo, hi, e.HasAttribute("texture") ? e.GetAttribute("texture") : null, "conductor's cab's own window sash");
 				}
 				List<AnimatedObject> parts = new List<AnimatedObject>();
-				AnimatedObject a = VrCabLift.CopyWhole(train, file, car, onto, false, VrConductor.Mirrored, "conductor's cab window");
-				AnimatedObject b = VrCabLift.CopyWhole(train, file, car, onto, true, VrConductor.Mirrored, "conductor's cab window (other side)");
+				AnimatedObject a = VrCabLift.CopyWhole(train, file, car, onto, false, VrConductor.Mirrored, "conductor's cab window" + which);
+				AnimatedObject b = noOther ? null : VrCabLift.CopyWhole(train, file, car, onto, true, VrConductor.Mirrored, "conductor's cab window (other side)");
+				double turned = VrConductor.Mirrored ? -1.0 : 1.0;
 				if (a != null) parts.Add(a);
 				if (b != null) parts.Add(b);
 				VrCabKit.AddTo(train, car, parts);
-				Add(train, a, car, control + 2, travel, 0.0, "conductor's cab window");
-				Add(train, b, car, control + 3, travel, 0.0, "conductor's cab window (other side)");
+				Add(train, a, car, control + 2, travel, 0.0, "conductor's cab window" + which, new Vector3(turned * slide.X, slide.Y, turned * slide.Z));
+				Add(train, b, car, control + 3, travel, 0.0, "conductor's cab window (other side)", new Vector3(-turned * slide.X, slide.Y, turned * slide.Z));
 			}
 			Program.FileSystem.AppendToLogFile(string.Format(CultureInfo.InvariantCulture, "VR: {0} window(s) to pull down by hand ({1:0.00} m travel); the driver's own was {2:0.00} m down.",
 				Windows.Count, travel, was));
@@ -209,9 +219,27 @@ namespace OpenBve.Graphics
 			return n;
 		}
 
-		private static void Add(TrainBase train, AnimatedObject part, int car, int control, double travel, double open, string name)
+		/// <summary>The same sash listed twice in the cab, one in the other (the R160A's): the second would stay behind when you pull
+		/// the first one down, so it's switched off.</summary>
+		private static void Twice(TrainBase train, AnimatedObject own, string file)
+		{
+			if (!train.Cars[train.DriverCar].CarSections.TryGetValue(CarSectionType.Interior, out CarSection cab) || cab.Groups == null || cab.Groups.Length == 0 || own.StateFiles == null || own.StateFiles.Length == 0) return;
+			foreach (AnimatedObject o in cab.Groups[0].Elements)
+			{
+				if (o == null || o == own || o.States == null || o.States.Length == 0 || o.StateFiles == null || o.StateFiles.Length == 0 || !string.Equals(o.StateFiles[0], own.StateFiles[0], StringComparison.OrdinalIgnoreCase)) continue;
+				Vector3 apart = new Vector3(o.States[0].Translation.Row3.X - own.States[0].Translation.Row3.X, o.States[0].Translation.Row3.Y - own.States[0].Translation.Row3.Y, o.States[0].Translation.Row3.Z - own.States[0].Translation.Row3.Z);
+				if (apart.Norm() > 0.001) continue;
+				o.StateFunction = new FunctionScript(Program.CurrentHost, "0 - 1", true);
+				o.Initialize(-1, cab.Type, false);
+				Doubles++;
+				Program.FileSystem.AppendToLogFile("VR: window " + file + " is in the cab twice, in the same place: one is enough.");
+			}
+		}
+
+		private static void Add(TrainBase train, AnimatedObject part, int car, int control, double travel, double open, string name, Vector3? slide = null)
 		{
 			if (part == null) return;
+			Vector3 down = Vector3.Normalize(slide ?? new Vector3(0.0, -1.0, 0.0));
 			if (part.StateFiles == null || part.StateFiles.Length == 0 || !part.StateFiles[0].StartsWith("vr-copy:", StringComparison.Ordinal))
 			{
 				// the train's own part: added already, only its animation changes
@@ -221,7 +249,7 @@ namespace OpenBve.Graphics
 				VrCabKit.AddTo(train, -1, new List<AnimatedObject> { part });
 			}
 			part.TranslateZFunction = new FunctionScript(Program.CurrentHost, "vrstate[" + control.ToString(CultureInfo.InvariantCulture) + "]", true);
-			part.TranslateZDirection = new Vector3(0.0, -1.0, 0.0);
+			part.TranslateZDirection = down;
 			VrVariables.State[control] = open;
 			// its top bar's middle, on the inside (the face nearer the car's middle)
 			StaticObject s = part.States[0].Prototype;
@@ -247,7 +275,8 @@ namespace OpenBve.Graphics
 				Travel = travel,
 				Open = open,
 				Handle = new Vector3(outsideIsPlus ? lo.X : hi.X, hi.Y - 0.025, 0.5 * (lo.Z + hi.Z)),
-				Outward = new Vector3(outsideIsPlus ? 1.0 : -1.0, 0.0, 0.0)
+				Outward = new Vector3(outsideIsPlus ? 1.0 : -1.0, 0.0, 0.0),
+				Down = down
 			});
 		}
 

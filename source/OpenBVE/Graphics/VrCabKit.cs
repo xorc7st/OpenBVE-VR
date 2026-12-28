@@ -48,7 +48,8 @@
 //   cab's drop sash `part`, on the other side the cab's own sash `other` or else a mirror image of `part`, and (with a <Conductor>) both again in the conductor's
 //   car on its part `conductor`; vrstate[control .. control+3] is how far down each is (metres, up to `travel`).
 //   body ("a; b"), bodymin, bodymax: the car body's parts with walls behind the window, and the box to open in them (in
-//   the parts' own coordinates, the same for the cab and those parts).
+//   the parts' own coordinates, the same for the cab and those parts). slide="x,y,z": the way it comes down, along a wall
+//   that leans, instead of straight down.
 // <Window part photo size frame pane sill control conductor driver name>: a window only painted on the wall (DESIGN §17.41):
 //   a sash is made from the wall's picture `photo`; frame, pane, sill and cut (what the wall loses; the top bar if
 //   not given) are pixels of it (`size` wide and high). The
@@ -65,18 +66,24 @@
 //   what it turns about, `arrow` the painted top's corners (as in shape), `neutral` and `forward` where the tip points in
 //   those positions (reverse is as far the other way), `cover` the outline painted over so the flat arrow is gone, with
 //   the picture's `clean` (right, down) pixels away, `mark` the labels' dots the painted arrow hides, copied from
-//   others, seven numbers each: from x, y, half its width, height, to x, y, and 1 (or -1: turned left for right).
+//   others, seven numbers each: from x, y, half its width, height, to x, y, and 1 (or -1: turned left for right). top="1":
+//   the console is two sheets, and the upper one is meant.
+// <Handle turn>: the grip of the train's one handle lies fore and aft, and has to be turned across by hand, to face the front
+//   window, before it moves; vrstate[turn] is how far it's turned, 0 to 1 (VrCabHandle, DESIGN §17.58).
+// <Cover part photo size rect patches name>: something only painted on the cab's photo, painted out of it with other pieces of
+//   the same photo: where the kit has a real one, such as the R160A's master controller (VrCover, DESIGN §17.58).
 // <RollSign>, <FrontSign>: the older trains' roll signs and front sign, changed by hand (VrRollsign, VrFrontSign,
 //   DESIGN §17.53).
 // <ProgramSign>, <ProgramFront>, <ProgramRoute>: the newer trains' signs, and a train's own list of programs (VrProgram,
 //   DESIGN §17.54).
-// <Remove part texture>: what of the cab part `part` is drawn with the picture `texture` isn't drawn (nor in your way):
+// <Remove part texture car>: what of the cab part `part` (with car="n": of that car's body, 0 the first) is drawn with the picture `texture` isn't drawn (nor in your way):
 //   scenery made only for the seated desktop view, such as the R62a's painted picture of its own interior, which stands
 //   1.5 m long in the aisle behind the driver (DESIGN §17.42).
 // <Conductor> and its <Panel>s also take: shift="x,y,z", where the car body's own cab has that panel a little elsewhere
 //   than the driver's cab (added to every place on it, in the driver's cab's coordinates); only="a.png;b.png", the
 //   pictures to copy (else everything in the box); clear="a.png;b.png" with clearmin, clearmax: what of the body's own
-//   panel (its part `onto`, in that file's coordinates) the copy takes the place of (DESIGN §17.42).
+//   panel (its part `onto`, in that file's coordinates) the copy takes the place of (DESIGN §17.42). And cab="a;b": the car's
+//   body has no cab inside: it gets these parts of the driver's, under the same names (DESIGN §17.58).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -209,6 +216,8 @@ namespace OpenBve.Graphics
 			VrCabLift.Removals.Clear();
 			VrCord.Reset();
 			VrReverser.Reset();
+			VrCover.Reset();
+			VrCabHandle.TurnControl = -1;
 			VrIntercom.Close();
 			VrRadio.Reset();
 			VrRollsign.Reset();
@@ -253,6 +262,8 @@ namespace OpenBve.Graphics
 				VrWindow.Reset();
 				VrCord.Reset();
 				VrReverser.Reset();
+				VrCover.Reset();
+				VrCabHandle.TurnControl = -1;
 				VrTod.Reset();
 				VrRollsign.Reset();
 				VrFrontSign.Reset();
@@ -432,8 +443,18 @@ namespace OpenBve.Graphics
 				case "Reverser":
 					VrReverser.Configure(train, e);
 					break;
+				case "Cover":
+					VrCover.Configure(train, e);
+					break;
+				case "Handle":
+					int turn = (int)Num(e, "turn", -1);
+					if (!InRange(e, turn)) break;
+					VrCabHandle.TurnControl = turn;
+					OpenBveApi.FunctionScripting.VrVariables.State[turn] = 0.0;
+					break;
 				case "Remove":
-					VrCabLift.Remove(train, -1, e.GetAttribute("part"), null, null, e.GetAttribute("texture"), "the cab's " + e.GetAttribute("texture"));
+					int of = (int)Num(e, "car", -1);
+					VrCabLift.Remove(train, of, e.GetAttribute("part"), null, null, e.GetAttribute("texture"), (of < 0 ? "the cab's " : "car " + (of + 1) + "'s ") + e.GetAttribute("texture"));
 					break;
 				case "RollSign":
 					VrRollsign.Configure(train, e);

@@ -7,7 +7,7 @@ headset: Meta Quest and Rift, Valve Index, HTC Vive, Windows Mixed Reality and R
 (made on a Meta Quest 2 over Link; the list is in [INSTALL.md](INSTALL.md)).
 
 - **Drive with your hands.** Grip the real handles in the cab: one hand on an NTT combined handle (R142, R142A,
-  R211A), both hands on an SMEE car's master controller and brake (R32, R62a).
+  R211A, and the R160A, whose handle you turn before it moves), both hands on an SMEE car's master controller and brake (R32, R62a).
 - **Press real buttons** that move in and click, and **touch the TOD** screen with your fingertip.
 - **Walk the train.** Get up from the seat, walk back through the cars, and hold a button to sit down again.
 - **Work the doors** from 3D door panels with a door key you take off your belt, with the "stand clear of the closing
@@ -125,7 +125,7 @@ an `OpenBVE VR` comment, so `grep -rn "OpenBVE VR" source` finds them.
 
 | Where | What |
 |---|---|
-| `assets/VrKit/<train>/vr.xml` | Per-train VR kits (R142, R142A ×2, R211A, R32 ×3, R62a): handles, buttons, lamps, door panels, key, windows, conductor's panel, TOD |
+| `assets/VrKit/<train>/vr.xml` | Per-train VR kits (R142, R142A ×2, R211A, R160A, R32 ×3, R62a): handles, buttons, lamps, door panels, key, windows, conductor's panel, TOD |
 | `assets/VrKit/Common/` | The door key, the roll signs' crank, the radio and the camera, pushable light buttons, click sounds (all made for this project) |
 | `assets/VrHands/` | The hand model (WebXR generic hand, MIT) |
 | `vr-dev/tools/` | The test scripts; Blender and Python tools: the key, the radio, click sounds, `panel_from_photo` (turns a panel picture into a clickable 3D panel) |

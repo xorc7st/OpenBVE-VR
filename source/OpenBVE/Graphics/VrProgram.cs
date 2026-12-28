@@ -12,6 +12,13 @@
 // <ProgramSign look part state>  signs to light: in every car, the parts whose files' names have `part` in them ("Side LED/").
 //                                look: what's drawn on them (VrSignDrawing.Looks), by the plate's materials, parted by ";".
 //                                state: which of the part's own pictures has the plate to use (0 if not given).
+//   (`part` can have "*" in it: LEDs/Side/*/Lines/.) For signs made of layers, one picture on another (the R160A's, DESIGN §17.58):
+//                                hide: the other layers, parts like `part` parted by ";", which are switched off; leave: which of
+//                                those stay.
+//                                rows, every: the look has rows, shown in turn, each for so many seconds (the plate shows all of
+//                                its own picture; the R142A's and R211A's own parts move over theirs by themselves).
+//                                only: just the plate's faces drawn with these pictures ("a.png;b.png") get it.
+//                                own="1": the part keeps its own say on whether it shows (front signs: only the train's ends).
 // <ProgramFront part control>    a front sign with a model for each line, called after it ("6x.b3d"): vrstate[control] picks one.
 // <ProgramRoute line diamond from to by>  one of the train's own list of programs; to and by in capitals, in parts by "|".
 using System;
@@ -50,6 +57,11 @@ namespace OpenBve.Graphics
 			internal int Car;
 			internal AnimatedObject Part;
 			internal string[] Looks;
+			/// <summary>It keeps its own say on whether it shows; only some of the plate's faces have our picture.</summary>
+			internal bool Own, Some;
+			/// <summary>Which of the part's states has our picture.</summary>
+			internal int State;
+			internal bool Shows => Part.CurrentState == State;
 		}
 
 		/// <summary>The train's own list (its kit's), this route's own program, and the one set on our pages (null: none).</summary>
@@ -58,6 +70,8 @@ namespace OpenBve.Graphics
 		/// <summary>The signs it lights, and the front signs that have a model for each line.</summary>
 		internal static readonly List<Sign> Signs = new List<Sign>();
 		internal static readonly List<AnimatedObject> Fronts = new List<AnimatedObject>();
+		/// <summary>The layers of such signs that were switched off.</summary>
+		internal static readonly List<AnimatedObject> Hidden = new List<AnimatedObject>();
 		/// <summary>One picture for each kind of sign, by its look's name.</summary>
 		internal static readonly Dictionary<string, VrLivePicture> Pictures = new Dictionary<string, VrLivePicture>();
 		/// <summary>What the signs say now.</summary>
@@ -85,6 +99,7 @@ namespace OpenBve.Graphics
 			List.Clear();
 			Signs.Clear();
 			Fronts.Clear();
+			Hidden.Clear();
 			Own = Set = chosen = null;
 			Words = new VrSignWords();
 			FromPlugin = MapsOff = false;
@@ -106,8 +121,21 @@ namespace OpenBve.Graphics
 
 		private static IEnumerable<AnimatedObject> Showing(TrainBase train, int car, string within)
 		{
-			within = within.Replace('\\', '/');
-			return VrRollsign.Parts(train, car).Where(o => o.StateFiles != null && o.StateFiles.Any(f => f != null && f.Replace('\\', '/').IndexOf(within, StringComparison.OrdinalIgnoreCase) >= 0));
+			string[] pieces = within.Replace('\\', '/').Split('*');
+			return VrRollsign.Parts(train, car).Where(o => o.StateFiles != null && o.StateFiles.Any(f => f != null && Has(f.Replace('\\', '/'), pieces)));
+		}
+
+		/// <summary>The pieces are in it, in that order.</summary>
+		private static bool Has(string file, string[] pieces)
+		{
+			int at = 0;
+			foreach (string p in pieces)
+			{
+				int found = file.IndexOf(p, at, StringComparison.OrdinalIgnoreCase);
+				if (found < 0) return false;
+				at = found + p.Length;
+			}
+			return true;
 		}
 
 		/// <summary>&lt;ProgramSign&gt;: the plates of one kind of sign get its picture.</summary>
@@ -115,8 +143,13 @@ namespace OpenBve.Graphics
 		{
 			string[] looks = e.GetAttribute("look").Split(';').Select(l => l.Trim()).ToArray();
 			foreach (string l in looks) if (!VrSignDrawing.Looks.ContainsKey(l)) throw new ArgumentException("there's no look called " + l);
-			string within = e.GetAttribute("part");
-			int state = (int)VrCabKit.Num(e, "state", 0.0), found = 0, twice = 0;
+			string within = e.GetAttribute("part"), only = e.GetAttribute("only");
+			int state = (int)VrCabKit.Num(e, "state", 0.0), found = 0, twice = 0, hidden = 0, rows = Math.Max(1, (int)VrCabKit.Num(e, "rows", 1.0));
+			double every = VrCabKit.Num(e, "every", 2.0);
+			bool own = e.GetAttribute("own") == "1";
+			string[] Names(string of) => e.GetAttribute(of).Split(';').Select(n => n.Trim()).Where(n => n.Length > 0).ToArray();
+			string[] hide = Names("hide"), leave = Names("leave");
+			if (every < 0.1) throw new ArgumentException("every has to be 0.1 or more");
 			Dictionary<StaticObject, StaticObject> made = new Dictionary<StaticObject, StaticObject>();
 			for (int c = 0; c < train.Cars.Length; c++)
 			{
@@ -138,27 +171,66 @@ namespace OpenBve.Graphics
 						continue;
 					}
 					at.Add(middle);
-					if (!made.TryGetValue(plate, out StaticObject lit)) made[plate] = lit = Lit(plate, looks);
-					o.StateFiles = new[] { o.StateFiles[Math.Min(state, o.StateFiles.Length - 1)] };
-					o.States = new[] { new ObjectState(lit, s.Translation) };
-					o.StateFunction = null;
+					if (!made.TryGetValue(plate, out StaticObject lit)) made[plate] = lit = Lit(plate, looks, only, rows);
+					if (lit == null) continue; // (nothing on it is drawn with those pictures)
+					if (own)
+					{
+						// (its other looks stay as they are, so its own function still picks among them: none, on a car in the middle)
+						o.States = (ObjectState[])o.States.Clone();
+						o.States[Math.Min(state, o.States.Length - 1)] = new ObjectState(lit, s.Translation);
+					}
+					else
+					{
+						o.StateFiles = new[] { o.StateFiles[Math.Min(state, o.StateFiles.Length - 1)] };
+						o.States = new[] { new ObjectState(lit, s.Translation) };
+					}
+					if (!own) o.StateFunction = null;
+					if (rows > 1)
+					{
+						o.TextureShiftXFunction = null;
+						o.TextureShiftYFunction = new FunctionScript(Program.CurrentHost, string.Format(CultureInfo.InvariantCulture, "floor[mod[time / {0:0.0##}, {1}]] / {1}", every, rows), true);
+						o.TextureShiftYDirection = new Vector2(0.0, 1.0);
+					}
 					// (a part whose picture moves over it is drawn as it comes: nothing about its picture is looked up beforehand)
 					if (o.TextureShiftXFunction == null && o.TextureShiftYFunction == null) o.TextureShiftYFunction = new FunctionScript(Program.CurrentHost, "0", true);
 					o.Initialize(0, type, false);
-					Signs.Add(new Sign { Car = c, Part = o, Looks = looks });
+					Signs.Add(new Sign { Car = c, Part = o, Looks = looks, Own = own, State = own ? Math.Min(state, o.States.Length - 1) : 0, Some = only.Length > 0 });
 					found++;
+				}
+				if (at.Count == 0) continue;
+				foreach (AnimatedObject o in hide.SelectMany(h => Showing(train, c, h)).Distinct().Except(leave.SelectMany(l => Showing(train, c, l))).ToArray())
+				{
+					if (Signs.Exists(s => s.Part == o)) continue;
+					o.StateFunction = new FunctionScript(Program.CurrentHost, "0 - 1", true);
+					o.Initialize(-1, train.Cars[c].CarSections[CarSectionType.Exterior].Type, false);
+					Hidden.Add(o);
+					hidden++;
 				}
 			}
 			// (none: another train with this cab, whose signs are other files)
-			Log("program signs: " + (found == 0 ? "no car of this train has a part from " + within + "; left out." : found + " " + within + " part(s) show " + string.Join(" and ", looks) + (twice > 0 ? " (" + twice + " more in the same places are left out)" : "") + "."));
+			Log("program signs: " + (found == 0 ? "no car of this train has a part from " + within + "; left out." : found + " " + within + " part(s) show " + string.Join(" and ", looks) + (twice > 0 ? " (" + twice + " more in the same places are left out)" : "") + (hidden > 0 ? "; " + hidden + " layer(s) over them are switched off" : "") + "."));
 		}
 
-		/// <summary>The plate with our pictures on it instead of its own, lit from within.</summary>
-		private static StaticObject Lit(StaticObject plate, string[] looks)
+		/// <summary>The plate with our pictures on it instead of its own, lit from within. With `only`, just what is drawn with those
+		/// pictures (null: nothing is); with rows, a row of the picture at a time.</summary>
+		private static StaticObject Lit(StaticObject plate, string[] looks, string only, int rows)
 		{
 			StaticObject o = (StaticObject)plate.Clone();
+			Func<ushort, bool> uses = VrCabLift.DrawnWith(o.Mesh, only) ?? (m => true);
+			if (!o.Mesh.Materials.Where((m, i) => uses((ushort)i)).Any()) return null;
+			if (rows > 1)
+			{
+				HashSet<int> ours = new HashSet<int>();
+				foreach (MeshFace f in o.Mesh.Faces) if (uses(f.Material)) foreach (MeshFaceVertex v in f.Vertices) ours.Add(v.Index);
+				foreach (int i in ours)
+				{
+					Vector2 uv = o.Mesh.Vertices[i].TextureCoordinates;
+					o.Mesh.Vertices[i].TextureCoordinates = new Vector2(uv.X, uv.Y / rows);
+				}
+			}
 			for (int m = 0; m < o.Mesh.Materials.Length; m++)
 			{
+				if (!uses((ushort)m)) continue;
 				VrSignDrawing.Look look = VrSignDrawing.Looks[looks[Math.Min(m, looks.Length - 1)]];
 				string name = looks[Math.Min(m, looks.Length - 1)];
 				if (!Pictures.TryGetValue(name, out VrLivePicture p)) Pictures[name] = p = new VrLivePicture(name, look.Width, look.Height);
@@ -359,7 +431,7 @@ namespace OpenBve.Graphics
 			foreach (KeyValuePair<string, VrLivePicture> p in Pictures)
 			{
 				VrSignDrawing.Look look = VrSignDrawing.Looks[p.Key];
-				VrSignWords says = MapsOff && p.Key == "r211-map" ? new VrSignWords() : w;
+				VrSignWords says = MapsOff && IsMap(p.Key) ? new VrSignWords() : w;
 				p.Value.Ask(look.Key(says), () => look.Draw(says));
 			}
 		}
@@ -370,6 +442,7 @@ namespace OpenBve.Graphics
 		internal static bool Pages;
 		/// <summary>The strip maps were turned off on them.</summary>
 		internal static bool MapsOff;
+		internal static bool IsMap(string look) => look.EndsWith("-map", StringComparison.Ordinal);
 		/// <summary>How long a route takes to set (s).</summary>
 		internal const double Setting = 8.0;
 		/// <summary>vrstate[] that shows them: -1 not at all, 0 what goes in the operating screen's boxes, 1 a whole page.</summary>

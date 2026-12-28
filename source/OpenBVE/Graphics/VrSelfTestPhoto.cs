@@ -87,7 +87,8 @@ namespace OpenBve.Graphics
 		{
 			double same = Apart(a, b, out double mirrored, out double upsideDown, out double contrast);
 			how = string.Format(Inv, "{0:0.0} apart, {1:0.0} if mirrored, {2:0.0} if upside down, contrast {3:0}", same, mirrored, upsideDown, contrast);
-			return contrast > 6.0 && same < 0.45 * Math.Min(mirrored, upsideDown);
+			// (the R160A's view ahead looks much the same upside down: bright on the left, dark on the right, all the way up)
+			return contrast > 6.0 && same < 0.45 * mirrored && same < 0.6 * upsideDown;
 		}
 
 		/// <summary>Where the last View's camera really was, in the world.</summary>

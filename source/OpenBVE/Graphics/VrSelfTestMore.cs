@@ -285,7 +285,8 @@ namespace OpenBve.Graphics
 				return best;
 			}
 			KeyValuePair<Vector3, Vector3>? table = null, ledge = null;
-			if (levels.Count > 0)
+			// (a single spot is a ledge against the glass, as on the R160A's sloping console: the radio may hold on to the glass there)
+			if (levels.Exists(l => l.Count > 1))
 			{
 				List<KeyValuePair<Vector3, Vector3>> high = levels.Find(l => l.Count > 1) ?? levels[0];
 				List<KeyValuePair<Vector3, Vector3>> wide = levels.Where(l => l.Count > 2 && l[0].Key.Y < high[high.Count - 1].Key.Y - 0.03).OrderByDescending(l => l.Count).FirstOrDefault();
@@ -303,7 +304,7 @@ namespace OpenBve.Graphics
 				Look(file);
 			}
 
-			if (table == null) Skip("the radio on a table (nothing flat within reach)");
+			if (table == null) Skip("the radio on a table (nothing flat and wide enough within reach)");
 			else
 			{
 				Vector3 t = table.Value.Key, n = table.Value.Value, stood = t + n * VrRadio.Foot;
@@ -622,6 +623,9 @@ namespace OpenBve.Graphics
 				Made("Window", VrWindow.Windows.Count(w => w.Car < 0 || VrConductor.Active) + (VrConductor.Active ? 0 : x.GetElementsByTagName("Window").Cast<XmlElement>().Count(w => w.GetAttribute("driver") == "none")));
 				Made("Conductor", VrConductor.Configured ? Asked("Conductor") : 0);
 				Made("Reverser", VrReverser.Wanted ? Asked("Reverser") : 0);
+				Made("Cover", VrCover.All.Count);
+				Made("Handle", VrCabHandle.TurnControl >= 0 ? 1 : 0);
+				Made("Attach", VrCabKit.Attached);
 				Made("DoorPanel", VrDoorPanel.Locks.Count);
 				Made("Tod", VrTod.Configured && VrTod.PluginSwapped ? Asked("Tod") : 0);
 				Made("ProgramSign", VrProgram.Signs.Select(s => s.Looks).Distinct().Count());

@@ -58,7 +58,11 @@ namespace OpenBve.Graphics
 			{ "r211-side", new Look { Width = 628, Height = 1440, Key = w => w.KeyRun, Draw = ColourSide } },
 			{ "r211-front", new Look { Width = 578, Height = 194, Key = w => w.KeyRun, Draw = FrontText } },
 			{ "r211-bullet", new Look { Width = 512, Height = 512, Key = w => w.Dark ? "" : w.Line + (w.Diamond ? "x" : ""), Draw = FrontBullet } },
-			{ "r211-map", new Look { Width = 2166, Height = 390, Key = w => w.KeyMap, Draw = StripMap } }
+			{ "r211-map", new Look { Width = 2166, Height = 390, Key = w => w.KeyMap, Draw = StripMap } },
+			{ "r160-inside", new Look { Width = 1024, Height = 5 * 80, Key = w => w.KeyStop, Draw = LampsInside } },
+			{ "r160-side", new Look { Width = 1024, Height = 3 * 174, Key = w => w.KeyRun, Draw = LampsSide } },
+			{ "r160-front", new Look { Width = 512, Height = 396, Key = w => w.Dark ? "" : w.Line + (w.Diamond ? "x" : ""), Draw = LampsFront } },
+			{ "r160-map", new Look { Width = 2048, Height = 315, Key = w => w.KeyMap, Draw = LampsMap } }
 		};
 
 		// ---- the words ----
@@ -622,6 +626,218 @@ namespace OpenBve.Graphics
 			if (!w.Dark && w.Line.Length > 0) Bullet(b, w, 0.0, 0.0, 8.0, 8.0, across, across, Large(w.Line, across, across, w.Diamond ? 42f : 52f), White, Color.FromArgb(150, 150, 230), 0.45);
 			b.Into(into, 0, Color.Black, 3);
 			return into;
+		}
+
+		// ---- the R160A's: single lamps, amber and red (DESIGN §17.58) ----
+
+		private static readonly Color Amber = Color.FromArgb(255, 226, 74), AmberShine = Color.FromArgb(230, 96, 0), Lamp = Color.FromArgb(255, 74, 96), LampShine = Color.FromArgb(214, 0, 26), Fire = Color.FromArgb(255, 58, 44), FireShine = Color.FromArgb(190, 8, 4);
+
+		/// <summary>The line's letter filling a field of dots, as the big ones of these signs do.</summary>
+		private static bool[,] Tall(string line, int across, int down)
+		{
+			bool[,] on = new bool[across, down];
+			if (line.Length == 0) return on;
+			const int fine = 8;
+			using (Bitmap m = new Bitmap(across * fine, down * fine, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+			using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(m))
+			using (GraphicsPath path = new GraphicsPath())
+			using (FontFamily family = new FontFamily("Arial"))
+			{
+				g.Clear(Color.Black);
+				path.AddString(line, family, (int)FontStyle.Bold, 100f, new PointF(0f, 0f), StringFormat.GenericTypographic);
+				RectangleF r = path.GetBounds();
+				float sy = down * fine / r.Height, sx = Math.Min(across * fine / r.Width, 1.15f * sy); // (a 1 or an I isn't drawn out to the whole width)
+				using (Matrix move = new Matrix(sx, 0f, 0f, sy, 0.5f * across * fine - sx * (r.X + 0.5f * r.Width), -sy * r.Y)) path.Transform(move);
+				g.FillPath(Brushes.White, path);
+				for (int j = 0; j < down; j++)
+				{
+					for (int i = 0; i < across; i++)
+					{
+						int n = 0;
+						for (int y = 1; y < fine; y += 2) for (int x = 1; x < fine; x += 2) if (m.GetPixel(i * fine + x, j * fine + y).R > 127) n++;
+						on[i, j] = n >= 8;
+					}
+				}
+			}
+			return on;
+		}
+
+		/// <summary>In the car, under the ceiling at both ends: the line in amber, the text in red. Five rows, shown in turn.</summary>
+		private static int[] LampsInside(VrSignWords w)
+		{
+			const int wide = 1024, row = 80, space = 4;
+			const double pitch = 4.35, left = 92.0, top = 5.0;
+			int[] into = new int[wide * row * 5];
+			string[] rows = { "", "", "", "", "" };
+			bool Fits(string s) => Wide(s, space) * pitch <= wide - left - 8.0;
+			if (!w.Dark)
+			{
+				string to = Fit("TO " + string.Join("-", w.To), Fits);
+				string[] stop = Lines(w.Stop, Fits);
+				if (w.Stop.Length == 0) for (int i = 0; i < 5; i++) rows[i] = i == 0 ? Clock(w.Minute, false) : to;
+				else if (w.Here) rows = new[] { "THIS IS", stop[0], stop[stop.Length - 1], w.Last ? "THE LAST STOP" : "THIS IS", stop[0] };
+				else rows = new[] { Clock(w.Minute, false), to, "THE NEXT STOP IS", stop[0], stop[stop.Length - 1] };
+			}
+			for (int i = 0; i < 5; i++)
+			{
+				Board b = new Board(wide, row);
+				if (!w.Dark)
+				{
+					if (w.Line.Length > 0) Write(b, (w.Diamond ? "<" : "(") + w.Line + (w.Diamond ? ">" : ")"), 3.0, true, top, pitch, pitch, 16, 3, Amber, AmberShine, 0.80, 0.40);
+					Write(b, rows[i], 0.5 * (left + wide), false, top, pitch, pitch, 16, space, Lamp, LampShine, 0.80, 0.40);
+				}
+				b.Into(into, i * row, Color.Black, 1);
+			}
+			return into;
+		}
+
+		/// <summary>In the window, for the platform: the line, large, and a line of text, all amber. Three rows, shown in turn: how it goes,
+		/// and where.</summary>
+		private static int[] LampsSide(VrSignWords w)
+		{
+			const int wide = 1024, row = 174, space = 4;
+			const double pitch = 5.75, left = 122.0, big = 7.65;
+			int[] into = new int[wide * row * 3];
+			bool Fits(string t) => Wide(t, space) * pitch <= wide - left - 10.0;
+			string[] rows = { "", "", "" };
+			if (!w.Dark)
+			{
+				rows[2] = Fit(string.Join("-", w.To), Fits);
+				for (int k = 0; k < 2; k++) rows[k] = w.By.Length > k ? Fit(w.By[k], Fits) : w.By.Length > 0 ? rows[0] : rows[2];
+			}
+			bool[,] letter = w.Dark ? null : Tall(w.Line, 12, 20);
+			for (int i = 0; i < 3; i++)
+			{
+				Board b = new Board(wide, row);
+				if (!w.Dark)
+				{
+					for (int y = 0; y < 20; y++) for (int x = 0; x < 12; x++) if (letter[x, y]) b.Light(16.0 + (x + 0.5) * big, 11.0 + (y + 0.5) * big, 0.36 * big, 0.36 * big, Amber, AmberShine, 1.7);
+					Write(b, rows[i], 0.5 * (left + wide), false, 53.0, pitch, pitch, 12, space, Amber, AmberShine, 1.3, 0.40);
+				}
+				b.Into(into, i * row, Color.Black, 2);
+			}
+			return into;
+		}
+
+		/// <summary>On the front: the line's letter in a ring (or a diamond) of lamps, all red.</summary>
+		private static int[] LampsFront(VrSignWords w)
+		{
+			const int wide = 512, high = 396, across = 16, down = 26;
+			const double pitch = 7.45, cx = 256.0, cy = 199.0;
+			int[] into = new int[wide * high];
+			Board b = new Board(wide, high);
+			if (!w.Dark && w.Line.Length > 0)
+			{
+				bool[,] letter = Tall(w.Line, across, down);
+				double k = w.Diamond ? 0.86 : 1.0;
+				for (int y = 0; y < down; y++) for (int x = 0; x < across; x++) if (letter[x, y]) b.Light(cx + (x + 0.5 - 0.5 * across) * pitch * k, cy + (y + 0.5 - 0.5 * down) * pitch * k, 0.33 * pitch, 0.33 * pitch, Fire, FireShine, 1.5);
+				for (int ring = 0; ring < 3; ring++)
+				{
+					double r = 162.0 + 7.6 * ring;
+					int n = 104;
+					for (int i = 0; i < n; i++)
+					{
+						double a = 2.0 * Math.PI * (i + 0.5 * (ring % 2)) / n, dx = Math.Sin(a), dy = -Math.Cos(a);
+						if (w.Diamond) { double side = 1.07 / (Math.Abs(dx) + Math.Abs(dy)); dx *= side; dy *= side; }
+						b.Light(cx + r * dx, cy + r * dy, 2.5, 2.5, Fire, FireShine, 1.1);
+					}
+				}
+			}
+			b.Into(into, 0, Color.FromArgb(30, 30, 31), 3);
+			return into;
+		}
+
+		/// <summary>The strip map over the doors: on the left a small screen with the line, then the next ten stops on slanting strips
+		/// of lamps, the last ones of the line, and its end.</summary>
+		private static int[] LampsMap(VrSignWords w)
+		{
+			const float s = 2048f / 2073f;
+			using (Bitmap picture = new Bitmap(2048, 315, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+			using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(picture))
+			{
+				g.Clear(Color.Black);
+				g.SmoothingMode = SmoothingMode.AntiAlias;
+				g.TextRenderingHint = TextRenderingHint.AntiAlias;
+				g.ScaleTransform(s, s);
+				// the strips: the middle of each one's lower end; they go up to the right, 204 across and 204 up
+				float[] strips = { 417f, 508f, 593f, 677f, 762f, 847f, 932f, 1017f, 1102f, 1187f, 1324f, 1408f, 1493f, 1578f, 1662f, 1828f };
+				using (Pen glass = new Pen(Color.FromArgb(11, 11, 11), 44f)) foreach (float x in strips) g.DrawLine(glass, x, 259f, x + 204f, 55f);
+				if (w.Dark) return Pixels(picture);
+				Color colour = LineColour(w.Line, out bool dark);
+				using (FontFamily family = new FontFamily("Arial"))
+				using (Font large = new Font(family, 28f, FontStyle.Regular, GraphicsUnit.Pixel), small = new Font(family, 17f, FontStyle.Regular, GraphicsUnit.Pixel), what = new Font(family, 25f, FontStyle.Bold, GraphicsUnit.Pixel))
+				using (SolidBrush paint = new SolidBrush(colour), white = new SolidBrush(Color.FromArgb(226, 226, 244)), red = new SolidBrush(Color.FromArgb(255, 16, 44)), dim = new SolidBrush(Color.FromArgb(150, 150, 200)))
+				{
+					Text(g, w.By.Length > 0 ? Small(w.By[0]) : Small(string.Join("-", w.To)), large, white, 69f, 74f, 232f, false);
+					Text(g, "to " + string.Join("-", w.To.Select(Small)), small, white, 69f, 111f, 232f, false);
+					if (w.By.Length > 1) Text(g, Small(w.By[1]), small, white, 69f, 131f, 232f, false);
+					if (w.Line.Length > 0) Disc(g, w.Line, w.Diamond, new RectangleF(207f, 156f, 86f, 86f), paint, dark ? Brushes.Black : white);
+					// the first strip is where you're going, or are: a red frame, and what it is written beside it
+					if (w.Stop.Length > 0)
+					{
+						GraphicsState was = g.Save();
+						g.TranslateTransform(443f, 164f);
+						g.RotateTransform(-45f);
+						string says = w.Here ? w.Last ? "Last Stop" : "This Stop" : w.Last ? "Last Stop" : "Next Stop";
+						SizeF m = g.MeasureString(says, what, 9999, StringFormat.GenericTypographic);
+						g.ScaleTransform(1.35f, 1.35f);
+						g.DrawString(says, what, red, -0.5f * m.Width, -0.62f * m.Height, StringFormat.GenericTypographic);
+						g.Restore(was);
+						using (Pen frame = new Pen(Color.FromArgb(255, 16, 44), 6f) { LineJoin = LineJoin.Miter }) g.DrawPolygon(frame, new[] { new PointF(605f, 34f), new PointF(642f, 71f), new PointF(433f, 280f), new PointF(396f, 243f) });
+						string[] all = new[] { w.Stop }.Concat(w.Further).ToArray();
+						bool far = all.Length > 10;
+						for (int i = 0; i < Math.Min(10, all.Length); i++) Strip(g, all[i], strips[i]);
+						if (far)
+						{
+							string[] rest = all.Skip(10).ToArray(), before = rest.Take(rest.Length - 1).ToArray();
+							before = before.Skip(Math.Max(0, before.Length - 5)).ToArray();
+							for (int i = 0; i < before.Length; i++) Strip(g, before[i], strips[10 + i]);
+							Strip(g, rest[rest.Length - 1], strips[15]);
+							GraphicsState there = g.Save();
+							g.TranslateTransform(1331f, 184f);
+							g.RotateTransform(-45f);
+							SizeF f = g.MeasureString("Further Stops", what, 9999, StringFormat.GenericTypographic);
+							g.DrawString("Further Stops", what, dim, -0.5f * f.Width, -0.5f * f.Height, StringFormat.GenericTypographic);
+							g.Restore(there);
+						}
+					}
+				}
+				return Pixels(picture);
+			}
+		}
+
+		/// <summary>A station's name in amber lamps, up along a strip: written small in a field of dots, a hinted font's own ones.</summary>
+		private static void Strip(System.Drawing.Graphics g, string name, float x)
+		{
+			const int high = 14;
+			int wide;
+			bool[,] on;
+			using (Font f = new Font("Tahoma", 12f, FontStyle.Regular, GraphicsUnit.Pixel))
+			using (Bitmap m = new Bitmap(320, high + 4, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+			using (System.Drawing.Graphics d = System.Drawing.Graphics.FromImage(m))
+			{
+				d.Clear(Color.Black);
+				d.TextRenderingHint = TextRenderingHint.SingleBitPerPixelGridFit;
+				d.DrawString(name, f, Brushes.White, 0f, 0f, StringFormat.GenericTypographic);
+				wide = 0;
+				on = new bool[m.Width, m.Height];
+				for (int j = 0; j < m.Height; j++) for (int i = 0; i < m.Width; i++) if (m.GetPixel(i, j).R > 127) { on[i, j] = true; wide = Math.Max(wide, i + 1); }
+			}
+			if (wide == 0) return;
+			const float pitch = 2.45f, room = 268f;
+			float across = Math.Min(pitch, room / wide);
+			GraphicsState was = g.Save();
+			g.TranslateTransform(x, 259f);
+			g.RotateTransform(-45f);
+			using (SolidBrush shine = new SolidBrush(Color.FromArgb(70, 230, 96, 0)), lit = new SolidBrush(Color.FromArgb(255, 184, 44)))
+			{
+				for (int pass = 0; pass < 2; pass++)
+				{
+					float grow = pass == 0 ? 1.7f : 0f;
+					for (int j = 0; j < on.GetLength(1); j++) for (int i = 0; i < wide; i++) if (on[i, j]) g.FillEllipse(pass == 0 ? shine : lit, 10f + i * across - grow, (j - 7.5f) * pitch - grow, across + 0.3f + 2f * grow, pitch + 0.3f + 2f * grow);
+				}
+			}
+			g.Restore(was);
 		}
 
 		/// <summary>Capitals written small: "8 AV EXPRESS" is 8 Av Express.</summary>

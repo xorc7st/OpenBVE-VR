@@ -40,6 +40,7 @@ VR-ready trains (in a folder of any name: they are known by their cab):
   R142A (Pre-2020)                    (driver + conductor)
   2025 Kawasaki R142A by Apex         (driver + conductor)
   Kawasaki R211A 2025                 (driver + conductor)
+  R160A Alstom FIND System            (driver + conductor)
   1989-1994 R32 Phase II              (driver, two-handed + conductor)
   1994-1996 R32 Phase II              (driver, two-handed + conductor)
   2007-2010 R32 Phase I               (driver, two-handed + conductor)

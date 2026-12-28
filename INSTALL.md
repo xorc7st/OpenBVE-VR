@@ -33,8 +33,8 @@ download doesn't.
   RTX 3060 Ti with 8 GB, a Ryzen 5 3600, 16 GB of RAM) the R142, the R211A, the R62a and the R32s hold a Quest 2's 72 fps
   at its full resolution with a lot to spare, also with your head out of the window; only the R142's driver looking back
   along all ten cars gets 64. That was measured without the headset's own share of the card (DESIGN-LOG §17.44).
-  **Memory runs out first:** the R32s and the R62a take 2.5 GB, the R142 4 (5 while it loads) and the R211A 5.5 (7 while it
-  loads), on top of Windows, the headset's software and whatever else is open. When there isn't enough, the game goes back to
+  **Memory runs out first:** the R32s and the R62a take 2.5 GB, the R142 4 (5 while it loads), the R160A 5 and the R211A 5.5
+  (7 while it loads), on top of Windows, the headset's software and whatever else is open. When there isn't enough, the game goes back to
   its start menu and says so: close other programs, or pick another train.
 - **If it stutters** (≡, then Settings): turn the headset's resolution down first (in its own app), then *Anti-aliasing*
   to 2x, then *Scenery distance*; on a PC with few processor cores leave *OPTO cameras* off.
@@ -67,6 +67,7 @@ download doesn't.
   | `R142A (Pre-2020)` | NTT | one handle, turning reverser, TOD touch screen |
   | `2025 Kawasaki R142A by Apex` | NTT | one handle, turning reverser, TOD touch screen |
   | `Kawasaki R211A 2025` | NTT | one handle, turning reverser, TOD touch screen |
+  | `R160A Alstom FIND System` | NTT | one handle, turning reverser, TOD touch screen |
   | `1989-1994 R32 Phase II`, `1994-1996 R32 Phase II`, `2007-2010 R32 Phase I` | SMEE | two handles, reverser key, horn cord |
   | `1994 - 2001  R62a [Lenox Set]` | SMEE | two handles, reverser key |
 
@@ -184,7 +185,7 @@ Settings page. Vive wands have no X either: open the left doors on the cab's doo
 
 | Do this | To |
 |---|---|
-| **Grip** near a handle | take hold of it; push and pull to drive (NTT: forward = power, back = brake) |
+| **Grip** near a handle | take hold of it; push and pull to drive (NTT: forward = power, back = brake). The R160A's lies lengthwise: turn it to the left first, until your hand faces the front window, then it moves |
 | **Index finger off the trigger** | point; push buttons and touch the TOD with your fingertip |
 | **Grip** at your hip | take the door key; turn it in a door panel's keyhole (OFF / ON / CREW) |
 | **Grip** at your other hip | take the radio (once you've turned it on in Settings), with either hand; you see its screen when you look at your palm. The **trigger** is its talk button |
@@ -193,7 +194,7 @@ Settings page. Vive wands have no X either: open the left doors on the cab's doo
 | **Grip** the knob on the sign dial (R32s, by the right door panel) and turn your wrist | set the front sign |
 | **Grip** at your chest | take the camera (once you've turned it on in Settings). The **trigger** takes a photo |
 | **Grip** with your fingertips on the reverser key (SMEE: R32, R62a) | pinch it; swing it to forward / neutral / reverse (or, holding the master controller, flick that hand's stick forward or back) |
-| **Index trigger** with your fingertips on the reverser arrow (R142, R142As, R211A) | pinch it; twist your wrist, or slide your hand round, to forward / neutral / reverse; let go and it stays |
+| **Index trigger** with your fingertips on the reverser arrow (R142, R142As, R211A, R160A) | pinch it; twist your wrist, or slide your hand round, to forward / neutral / reverse; let go and it stays |
 | **Hold a PA or PTT button in** with your fingertip | talk to the passengers: your voice comes out of every car's speakers while it's in (IC / ICS: only the crew's cabs) |
 | **Left stick** | walk (standing up) |
 | **Hold left stick click (0.6 s)** | sit in the driver's seat / stand up |
@@ -201,7 +202,7 @@ Settings page. Vive wands have no X either: open the left doors on the cab's doo
 | **Right stick up / down** | raise or lower your view |
 | **Hold Y + right stick** | player size (how big the train feels); saved |
 | **Hold Y + left stick** | walking speed; saved |
-| **Grip a side window's top bar** and pull down | open it; lean out (every kit train has one on the right; the R142 family and the R211A on the left too) |
+| **Grip a side window's top bar** and pull down | open it; lean out (every kit train has one on the right; the R142 family, the R211A and the R160A on the left too) |
 | **Point at the zebra board** (conductor) | acknowledge it at a stop |
 | **X / A** | open or shut the left / right doors on any train you drive yourself, without the door key: only standing still, or to shut open ones; not with a conductor on the train |
 | **≡ menu button** (left controller), or the **Pause** key on the keyboard | pause: Resume, Settings, Back to the start menu (pick another train or route), Quit. The train is silent until you go on. Take the headset off for 3 seconds and the game pauses by itself |
@@ -232,7 +233,7 @@ train stands on the points.
 
 | Train | Where |
 |---|---|
-| R142, R142As, R211A | the communications panel on the wall ahead: green **PA** (second from the top) and **ICS** (third); they light up while you talk. The **PTT** buttons on the desk do the same as PA |
+| R142, R142As, R211A, R160A | the communications panel on the wall ahead: green **PA** (second from the top) and **ICS** (third); they light up while you talk. The **PTT** buttons on the desk do the same as PA |
 | R62a | the top of the right door panel: **PA** (black) and **IC** (white) |
 | R32s | the **PA** button over the right door panel |
 
@@ -256,10 +257,10 @@ your belt, bring its end to the hole and wind: clockwise for the next reading, o
 it. There are three boxes: north, south and the route. The R62a's front sign is wound at the panel beside the end door,
 inside, on the side away from the cab; the R32s' has a knob on the sign dial in the cab, by the right door panel.
 
-**Programs (R142, R142As, R211A):** the R142As' and the R211A's signs show your route from the start, the R142's once you set
+**Programs (R142, R142As, R211A, R160A):** the R142As', the R211A's and the R160A's signs show your route from the start, the R142's once you set
 a program. To set one, on the TOD: **DESTINATION**, **UP** or **DOWN** to the line, **ACCEPT**; then **UP** or **DOWN** to the
-route and **ACCEPT** again. PLEASE WAIT stays up for half a minute on the R142s (8 seconds on the R211A), and OPERATING SCREEN
-calls it off. The R142s know the lines 1 to 6, the R211A the lettered ones.
+route and **ACCEPT** again. PLEASE WAIT stays up for half a minute on the R142s (8 seconds on the R211A and the R160A), and OPERATING SCREEN
+calls it off. The R142s know the lines 1 to 6, the R211A and the R160A the lettered ones.
 
 **The camera** is off until you turn it on: Settings → *Camera*. Then it hangs on your chest. Grip it with either hand and it
 looks where your knuckles point; its screen shows what it sees. The trigger takes a photo, 1920 x 1080, and puts it in your

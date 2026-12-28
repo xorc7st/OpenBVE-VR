@@ -41,7 +41,7 @@ namespace OpenBve.Graphics
 				Program.FileSystem.AppendToLogFile("VR: vr.xml <Reverser> needs size, pivot, neutral, forward and clean (x,y) arrow and cover (three points or more) and a shape with arrow's corners; not made.");
 				return;
 			}
-			Arrow = VrCabLift.MakeArrow(train, e.GetAttribute("part"), e.GetAttribute("photo"), size, pivot, Array.ConvertAll(shape, mm => 0.001 * mm), arrow, neutral, forward, cover, clean, mark, VrCabKit.Num(e, "rise", 0.012));
+			Arrow = VrCabLift.MakeArrow(train, e.GetAttribute("part"), e.GetAttribute("photo"), size, pivot, Array.ConvertAll(shape, mm => 0.001 * mm), arrow, neutral, forward, cover, clean, mark, VrCabKit.Num(e, "rise", 0.012), e.GetAttribute("top") == "1");
 			if (Arrow != null) VrCabKit.AddTo(train, -1, new List<AnimatedObject> { Arrow.Cover, Arrow.Part });
 		}
 

@@ -21,7 +21,7 @@ namespace OpenBve.Graphics
 			for (int i = 0; i < 300; i++)
 			{
 				VrProgram.Update(train, i == 0 ? 0.3 : 0.05);
-				bool ready = VrProgram.Pictures.All(p => p.Value.Drawing == null && p.Value.Shown == VrSignDrawing.Looks[p.Key].Key(VrProgram.MapsOff && p.Key == "r211-map" ? new VrSignWords() : VrProgram.Words));
+				bool ready = VrProgram.Pictures.All(p => p.Value.Drawing == null && p.Value.Shown == VrSignDrawing.Looks[p.Key].Key(VrProgram.MapsOff && VrProgram.IsMap(p.Key) ? new VrSignWords() : VrProgram.Words));
 				if (i > 0 && ready && (done == null || done())) return true;
 				System.Threading.Thread.Sleep(10);
 			}
@@ -40,25 +40,37 @@ namespace OpenBve.Graphics
 			}
 			RouteNames();
 			// every car has each kind, the front ones both ends
+			bool settled = Settled(train);
+			for (int c = 0; c < train.Cars.Length; c++) VrWalk.Place(train, c);
 			string few = "";
 			foreach (IGrouping<string, VrProgram.Sign> kind in VrProgram.Signs.GroupBy(s => string.Join(" and ", s.Looks)))
 			{
-				int cars = kind.Select(s => s.Car).Distinct().Count(), want = kind.Key.Contains("front") ? 2 : train.Cars.Length;
+				int cars = kind.Where(s => !s.Own || s.Shows).Select(s => s.Car).Distinct().Count(), want = kind.Key.Contains("front") ? 2 : train.Cars.Length;
 				if (cars != want) few += " " + kind.Key + " in " + cars + " of " + want + " cars;";
 			}
 			if (VrProgram.Fronts.Count > 0 && VrProgram.Fronts.Count != 2) few += " " + VrProgram.Fronts.Count + " front signs;";
 			Check(few.Length == 0, "every car has its program signs (" + VrProgram.Signs.Count + " in all" + (VrProgram.Fronts.Count > 0 ? ", " + VrProgram.Fronts.Count + " front ones besides" : "") + ")" + (few.Length > 0 ? ":" + few.TrimEnd(';') + " instead" : "") + ".");
+			// (the R160A's are layers, one on another: DESIGN §17.58)
+			if (VrProgram.Hidden.Count > 0)
+			{
+				int shown = VrProgram.Hidden.Count(o => o.CurrentState >= 0);
+				Check(shown == 0, "the train's own layers over the signs are off (" + (VrProgram.Hidden.Count - shown) + " of " + VrProgram.Hidden.Count + ").");
+			}
 
-			bool settled = Settled(train);
-			for (int c = 0; c < train.Cars.Length; c++) VrWalk.Place(train, c);
 			string wrong = "";
 			foreach (VrProgram.Sign s in VrProgram.Signs)
 			{
+				if (s.Own && !s.Shows) continue;
 				ObjectState o = s.Part.internalObject;
+				if (s.Some) // (a frame round it keeps its own picture)
+				{
+					if (wrong.Length == 0 && (!s.Shows || !o.Prototype.Mesh.Materials.Any(m => m.DaytimeTexture == VrProgram.Pictures[s.Looks[0]].Texture))) wrong = "car " + (s.Car + 1) + "'s " + s.Looks[0] + " isn't on its plate";
+					continue;
+				}
 				for (int m = 0; m < o.Prototype.Mesh.Materials.Length && wrong.Length == 0; m++)
 				{
 					VrLivePicture p = VrProgram.Pictures[s.Looks[Math.Min(m, s.Looks.Length - 1)]];
-					if (s.Part.CurrentState != 0 || o.Prototype.Mesh.Materials[m].DaytimeTexture != p.Texture || o.Prototype.Mesh.Materials[m].NighttimeTexture != null) wrong = "car " + (s.Car + 1) + "'s " + p.Name + " shows something else";
+					if (!s.Shows || o.Prototype.Mesh.Materials[m].DaytimeTexture != p.Texture || o.Prototype.Mesh.Materials[m].NighttimeTexture != null) wrong = "car " + (s.Car + 1) + "'s " + p.Name + " shows something else";
 				}
 			}
 			string[] dark = VrProgram.Pictures.Where(p => p.Value.Times == 0 || p.Value.Light < 2.0).Select(p => p.Key).ToArray();
@@ -116,7 +128,7 @@ namespace OpenBve.Graphics
 			foreach (IGrouping<string, VrProgram.Sign> kind in VrProgram.Signs.GroupBy(s => string.Join(" and ", s.Looks)))
 			{
 				VrProgram.Sign sign = kind.FirstOrDefault(s => s.Car == (kind.Key.Contains("front") ? 0 : 1)) ?? kind.First();
-				if (!Plate(sign.Part, out Vector3 middle, out Vector3 facing, out double size)) continue;
+				if (!Plate(sign.Part, sign.State, out Vector3 middle, out Vector3 facing, out double size)) continue;
 				// which way it's read from: inside the car from its middle, outside from away
 				bool outside = kind.Key.Contains("side") && !kind.Key.Contains("inside") || kind.Key.Contains("front");
 				Vector3 from = new Vector3(0.0, 1.6, 0.0) - middle;
@@ -132,14 +144,18 @@ namespace OpenBve.Graphics
 		}
 
 		/// <summary>One of a part's plates, in its car: what lies within 1.5 m of its first corner (a model has several, in one face).</summary>
-		private static bool Plate(AnimatedObject part, out Vector3 middle, out Vector3 facing, out double size)
+		private static bool Plate(AnimatedObject part, int state, out Vector3 middle, out Vector3 facing, out double size)
 		{
-			ObjectState s = part.States[0];
+			ObjectState s = part.States[state];
 			middle = facing = Vector3.Zero;
 			size = 0.0;
 			if (s.Prototype.Mesh.Faces.Length == 0) return false;
 			Vector3 shift = new Vector3(s.Translation.Row3.X, s.Translation.Row3.Y, -s.Translation.Row3.Z);
-			Vector3[] all = s.Prototype.Mesh.Faces[0].Vertices.Select(v => s.Prototype.Mesh.Vertices[v.Index].Coordinates + shift).ToArray(), c = all.Where(p => (p - all[0]).Norm() < 1.5).ToArray();
+			// (the one with our picture: the R160A's map has a frame of its own round it, and is 1.6 m wide)
+			MeshFace face = s.Prototype.Mesh.Faces.FirstOrDefault(x => VrProgram.Pictures.Values.Any(p => s.Prototype.Mesh.Materials[x.Material].DaytimeTexture == p.Texture));
+			if (face.Vertices == null) face = s.Prototype.Mesh.Faces[0];
+			Vector3[] all = face.Vertices.Select(v => s.Prototype.Mesh.Vertices[v.Index].Coordinates + shift).ToArray(), c = all.Where(p => (p - all[0]).Norm() < 1.5).ToArray();
+			if (c.Select(p => new Vector3(Math.Round(p.X, 3), Math.Round(p.Y, 3), Math.Round(p.Z, 3))).Distinct().Count() < 3) c = all.Where(p => (p - all[0]).Norm() < 1.8).ToArray();
 			Vector3 low = c[0], high = c[0];
 			foreach (Vector3 p in c)
 			{
@@ -319,7 +335,8 @@ namespace OpenBve.Graphics
 					double other = Differs(home, DisplayPicture(train, "tod-page1"), 40);
 					Check(other > 0.03, "and it's what you see on the glass (" + (100.0 * other).ToString("0", Inv) + " % of the picture is another than the operating screen's).");
 					// the strip maps, off and on again
-					if (VrProgram.Pictures.TryGetValue("r211-map", out VrLivePicture map))
+					VrLivePicture map = VrProgram.Pictures.Where(p => VrProgram.IsMap(p.Key)).Select(p => p.Value).FirstOrDefault();
+					if (map != null)
 					{
 						Settled(train);
 						double lit = map.Light;

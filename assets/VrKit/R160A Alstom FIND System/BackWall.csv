@@ -1,0 +1,22 @@
+; The R160A's cab: the panel left of the door behind you.
+; Made by vr-dev/tools/make_r160a.py; metres, the cab part's own places.
+CreateMeshBuilder
+AddVertex, -1.152000, 1.045000, 7.326500, 0.000, 0.000, 1.000
+AddVertex, -1.152000, 3.205000, 7.326500, 0.000, 0.000, 1.000
+AddVertex, -0.248500, 3.205000, 7.326500, 0.000, 0.000, 1.000
+AddVertex, -0.248500, 1.045000, 7.326500, 0.000, 0.000, 1.000
+AddVertex, -0.248500, 1.045000, 7.326500, 1.000, 0.000, 0.000
+AddVertex, -0.248500, 3.205000, 7.326500, 1.000, 0.000, 0.000
+AddVertex, -0.248500, 3.205000, 7.225500, 1.000, 0.000, 0.000
+AddVertex, -0.248500, 1.045000, 7.225500, 1.000, 0.000, 0.000
+AddFace, 3, 2, 1, 0
+AddFace, 7, 6, 5, 4
+LoadTexture, BackWall.png
+SetTextureCoordinates, 0, 0.90000, 1.00000
+SetTextureCoordinates, 1, 0.90000, 0.00000
+SetTextureCoordinates, 2, 0.00000, 0.00000
+SetTextureCoordinates, 3, 0.00000, 1.00000
+SetTextureCoordinates, 4, 0.90000, 1.00000
+SetTextureCoordinates, 5, 0.90000, 0.00000
+SetTextureCoordinates, 6, 1.00000, 0.00000
+SetTextureCoordinates, 7, 1.00000, 1.00000
